@@ -5,9 +5,11 @@ import { useFeature } from "../../features";
 import { listBackends } from "../../backendAdmin";
 import type { BackendProfile } from "../../backendProfiles";
 import {
+  DEFAULT_DELEGATE_LIMITS,
   getOrchestrationPolicy,
   parsePolicyModels,
   setOrchestrationPolicy,
+  type DelegateLimits,
   type DelegatePolicyTarget,
 } from "../../orchestrationPolicy";
 
@@ -54,6 +56,7 @@ export function OrchestrationPolicySettings() {
   const zoderMcpEnabled = useFeature("ZoderMcp");
   const [rows, setRows] = useState<RowState[]>([]);
   const [extra, setExtra] = useState<DelegatePolicyTarget[]>([]);
+  const [limits, setLimits] = useState<DelegateLimits>(DEFAULT_DELEGATE_LIMITS);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +75,7 @@ export function OrchestrationPolicySettings() {
         getOrchestrationPolicy(),
       ]);
       setRows(rowsFromPolicy(list.profiles ?? [], policy.targets ?? []));
+      setLimits(policy.limits ?? DEFAULT_DELEGATE_LIMITS);
     } catch (cause) {
       setError(
         translate(
@@ -114,9 +118,10 @@ export function OrchestrationPolicySettings() {
         })),
         ...extra.filter((target) => !profileIds.has(target.backendId)),
       ];
-      const policy = await setOrchestrationPolicy(targets);
+      const policy = await setOrchestrationPolicy(targets, limits);
       setExtra(policy.targets ?? []);
       setRows(rowsFromPolicy(rows.map((row) => row.profile), policy.targets ?? []));
+      setLimits(policy.limits ?? limits);
       setSaved(true);
     } catch (cause) {
       setError(
@@ -145,6 +150,37 @@ export function OrchestrationPolicySettings() {
         <p className="text-xs text-muted-foreground">{t("加载中…")}</p>
       ) : (
         <div className="space-y-3">
+          <div className="space-y-2 rounded border border-border/60 p-3">
+            <p className="text-xs font-medium">{t("委派上限")}</p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {(
+                [
+                  ["maxChildren", "最大子线程数", 1, 32],
+                  ["maxDepth", "最大委派深度", 1, 8],
+                  ["maxConcurrency", "最大并发委派数", 1, 16],
+                ] as const
+              ).map(([key, label, min, max]) => (
+                <label key={key} className="block text-xs">
+                  <span className="text-muted-foreground">{t(label)}</span>
+                  <input
+                    type="number"
+                    min={min}
+                    max={max}
+                    aria-label={t(label)}
+                    className="mt-1 w-full rounded border border-border bg-background px-2 py-1 text-sm"
+                    value={limits[key]}
+                    onChange={(event) => {
+                      setSaved(false);
+                      setLimits((current) => ({
+                        ...current,
+                        [key]: Number(event.target.value),
+                      }));
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
           {rows.map((row) => (
             <div
               key={row.profile.id}

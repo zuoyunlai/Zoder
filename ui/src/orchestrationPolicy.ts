@@ -13,9 +13,22 @@ export type DelegatePolicyTarget = {
   models: string[];
 };
 
+export type DelegateLimits = {
+  maxChildren: number;
+  maxDepth: number;
+  maxConcurrency: number;
+};
+
+export const DEFAULT_DELEGATE_LIMITS: DelegateLimits = {
+  maxChildren: 8,
+  maxDepth: 2,
+  maxConcurrency: 4,
+};
+
 export type DelegatePolicyFile = {
   version: number;
   targets: DelegatePolicyTarget[];
+  limits?: DelegateLimits;
 };
 
 export function getOrchestrationPolicy(): Promise<DelegatePolicyFile> {
@@ -24,8 +37,12 @@ export function getOrchestrationPolicy(): Promise<DelegatePolicyFile> {
 
 export function setOrchestrationPolicy(
   targets: DelegatePolicyTarget[],
+  limits?: DelegateLimits,
 ): Promise<DelegatePolicyFile> {
-  return invoke<DelegatePolicyFile>("orchestration_policy_set", { targets });
+  return invoke<DelegatePolicyFile>("orchestration_policy_set", {
+    targets,
+    limits: limits ?? null,
+  });
 }
 
 export function parsePolicyModels(raw: string): string[] {

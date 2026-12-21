@@ -721,6 +721,7 @@ pub fn load_delegate_targets(root: &std::path::Path) -> Vec<DelegateTarget> {
 pub struct ServiceContext {
     pub root: std::path::PathBuf,
     pub targets: Vec<DelegateTarget>,
+    pub limits: crate::orchestration::DelegateLimits,
     pub parent_busy: bool,
     pub requires_human: bool,
     pub now_iso: String,
@@ -728,9 +729,13 @@ pub struct ServiceContext {
 
 impl ServiceContext {
     pub fn new(root: std::path::PathBuf, targets: Vec<DelegateTarget>, now_iso: &str) -> Self {
+        let limits = crate::orchestration::load_policy(&root)
+            .map(|policy| policy.limits)
+            .unwrap_or_default();
         Self {
             root,
             targets,
+            limits,
             parent_busy: false,
             requires_human: false,
             now_iso: now_iso.to_string(),
@@ -934,11 +939,14 @@ fn tool_delegate_task(
         .iter()
         .filter(|thread| thread.parent_thread_id.as_deref() == Some(caller_thread))
         .count();
-    if children >= MAX_CHILDREN {
-        return Err(format!("超过子线程数量上限（{MAX_CHILDREN}）"));
+    if children >= context.limits.max_children {
+        return Err(format!(
+            "超过子线程数量上限（{}）",
+            context.limits.max_children
+        ));
     }
-    if thread_depth(&threads, caller_thread) >= MAX_DEPTH {
-        return Err(format!("超过委派深度上限（{MAX_DEPTH}）"));
+    if thread_depth(&threads, caller_thread) >= context.limits.max_depth {
+        return Err(format!("超过委派深度上限（{}）", context.limits.max_depth));
     }
     let file = crate::orchestration::load(&context.root)?;
     let active = file
@@ -954,8 +962,11 @@ fn tool_delegate_task(
             )
         })
         .count();
-    if active >= MAX_CONCURRENCY {
-        return Err(format!("超过并发委派上限（{MAX_CONCURRENCY}）"));
+    if active >= context.limits.max_concurrency {
+        return Err(format!(
+            "超过并发委派上限（{}）",
+            context.limits.max_concurrency
+        ));
     }
     let mode = opt_str(args, "mode").unwrap_or_else(|| "async".to_string());
     if mode != "async" && mode != "sync" {
@@ -1328,9 +1339,9 @@ pub fn call_tool(
         "orchestrator_capabilities" => Ok(json!({
             "tools": TOOL_NAMES,
             "limits": {
-                "maxChildren": MAX_CHILDREN,
-                "maxDepth": MAX_DEPTH,
-                "maxConcurrency": MAX_CONCURRENCY
+                "maxChildren": context.limits.max_children,
+                "maxDepth": context.limits.max_depth,
+                "maxConcurrency": context.limits.max_concurrency
             },
             "asyncByDefault": true,
             "syncBudgetMaxSecs": MAX_SYNC_BUDGET_SECS,
@@ -2298,6 +2309,115 @@ mod tests {
         )
         .is_err());
         assert!(call_tool(&context, &scope, "approve_permission", &json!({})).is_err());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn delegation_limits_are_loaded_from_policy_and_enforced_per_request() {
+        let root = service_root(
+            "limits-policy",
+            &[
+                test_thread("p1", "claude-code", None, "Parent"),
+                test_thread("c1", "codex", Some("p1"), "Child"),
+            ],
+        );
+        let policy_targets = vec![crate::orchestration::DelegatePolicyTarget {
+            backend_id: "codex".to_string(),
+            trusted: true,
+            enabled: true,
+            delegable: true,
+            models: vec!["gpt-5".to_string()],
+        }];
+        crate::orchestration::save_policy_with_limits(
+            &root,
+            policy_targets.clone(),
+            crate::orchestration::DelegateLimits {
+                max_children: 3,
+                max_depth: 1,
+                max_concurrency: 1,
+            },
+        )
+        .unwrap();
+        let context = ServiceContext::new(root.clone(), test_targets(), "25");
+        assert_eq!(context.limits.max_children, 3);
+        assert_eq!(context.limits.max_depth, 1);
+        assert_eq!(context.limits.max_concurrency, 1);
+        let caps = call_tool(
+            &context,
+            &parent_scope(),
+            "orchestrator_capabilities",
+            &json!({}),
+        )
+        .unwrap();
+        assert_eq!(
+            caps["limits"],
+            json!({"maxChildren": 3, "maxDepth": 1, "maxConcurrency": 1})
+        );
+
+        call_tool(
+            &context,
+            &parent_scope(),
+            "delegate_task",
+            &delegate_args("t1", "d1", json!({"childThreadId": "child1"})),
+        )
+        .unwrap();
+        let concurrency = call_tool(
+            &context,
+            &parent_scope(),
+            "delegate_task",
+            &delegate_args("t2", "d2", json!({"childThreadId": "child2"})),
+        )
+        .unwrap_err();
+        assert!(concurrency.contains("并发委派上限（1）"), "{concurrency}");
+
+        let child_scope = CallerScope {
+            backend_id: "codex".to_string(),
+            incarnation: 2,
+            thread_id: Some("c1".to_string()),
+            cross_backend: false,
+        };
+        let depth = call_tool(
+            &context,
+            &child_scope,
+            "delegate_task",
+            &delegate_args("t3", "d3", json!({"childThreadId": "child3"})),
+        )
+        .unwrap_err();
+        assert!(depth.contains("委派深度上限（1）"), "{depth}");
+
+        // The next production request context picks up an updated policy file.
+        crate::orchestration::save_policy_with_limits(
+            &root,
+            policy_targets,
+            crate::orchestration::DelegateLimits {
+                max_children: 4,
+                max_depth: 2,
+                max_concurrency: 2,
+            },
+        )
+        .unwrap();
+        let updated = ServiceContext::new(root.clone(), test_targets(), "26");
+        assert_eq!(updated.limits.max_children, 4);
+        assert_eq!(updated.limits.max_depth, 2);
+        assert_eq!(updated.limits.max_concurrency, 2);
+        let caps = call_tool(
+            &updated,
+            &parent_scope(),
+            "orchestrator_capabilities",
+            &json!({}),
+        )
+        .unwrap();
+        assert_eq!(
+            caps["limits"],
+            json!({"maxChildren": 4, "maxDepth": 2, "maxConcurrency": 2})
+        );
+        call_tool(
+            &updated,
+            &parent_scope(),
+            "delegate_task",
+            &delegate_args("t4", "d4", json!({"childThreadId": "child4"})),
+        )
+        .unwrap();
         std::fs::remove_dir_all(root).ok();
     }
 

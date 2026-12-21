@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrchestrationPolicySettings } from "./OrchestrationPolicySettings";
 import { setFeatureEnabled } from "../../features";
+import type { DelegateLimits } from "../../orchestrationPolicy";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
@@ -18,6 +19,7 @@ type Policy = {
     delegable: boolean;
     models: string[];
   }>;
+  limits?: DelegateLimits;
 };
 
 describe("OrchestrationPolicySettings", () => {
@@ -55,7 +57,13 @@ describe("OrchestrationPolicySettings", () => {
       }
       if (command === "orchestration_policy_get") return policy;
       if (command === "orchestration_policy_set") {
-        policy = { version: 1, targets: (args?.targets as Policy["targets"]) ?? [] };
+        policy = {
+          version: 1,
+          targets: (args?.targets as Policy["targets"]) ?? [],
+          limits:
+            (args?.limits as DelegateLimits | null | undefined) ??
+            policy.limits,
+        };
         return policy;
       }
       throw new Error(`unexpected command ${command}`);
@@ -107,6 +115,36 @@ describe("OrchestrationPolicySettings", () => {
     await waitFor(() => expect(screen.getByDisplayValue("gpt-5")).toBeTruthy());
     const toggles = screen.getAllByLabelText("允许被委派") as HTMLInputElement[];
     expect(toggles[1].checked).toBe(true);
+  });
+
+  it("hydrates and persists configurable delegation limits", async () => {
+    policy = {
+      version: 1,
+      targets: [],
+      limits: { maxChildren: 3, maxDepth: 1, maxConcurrency: 2 },
+    };
+    render(<OrchestrationPolicySettings />);
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("最大子线程数") as HTMLInputElement).value,
+      ).toBe("3"),
+    );
+    fireEvent.change(screen.getByLabelText("最大子线程数"), {
+      target: { value: "5" },
+    });
+    fireEvent.change(screen.getByLabelText("最大委派深度"), {
+      target: { value: "3" },
+    });
+    fireEvent.change(screen.getByLabelText("最大并发委派数"), {
+      target: { value: "6" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存委派策略" }));
+    await waitFor(() => expect(screen.getByText("已保存委派策略")).toBeTruthy());
+    expect(policy.limits).toEqual({
+      maxChildren: 5,
+      maxDepth: 3,
+      maxConcurrency: 6,
+    });
   });
 
   it("shows save failures without clearing the form", async () => {

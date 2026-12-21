@@ -850,12 +850,61 @@ pub struct DelegatePolicyTarget {
     pub models: Vec<String>,
 }
 
+fn default_max_children() -> usize {
+    crate::zoder_mcp::MAX_CHILDREN
+}
+
+fn default_max_depth() -> usize {
+    crate::zoder_mcp::MAX_DEPTH
+}
+
+fn default_max_concurrency() -> usize {
+    crate::zoder_mcp::MAX_CONCURRENCY
+}
+
+/// Configurable delegation limits (FR-014). Defaults remain 8 / 2 / 4.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DelegateLimits {
+    #[serde(default = "default_max_children")]
+    pub max_children: usize,
+    #[serde(default = "default_max_depth")]
+    pub max_depth: usize,
+    #[serde(default = "default_max_concurrency")]
+    pub max_concurrency: usize,
+}
+
+impl Default for DelegateLimits {
+    fn default() -> Self {
+        Self {
+            max_children: default_max_children(),
+            max_depth: default_max_depth(),
+            max_concurrency: default_max_concurrency(),
+        }
+    }
+}
+
+fn validate_limits(limits: &DelegateLimits) -> Result<(), String> {
+    if !(1..=32).contains(&limits.max_children) {
+        return Err("最大子线程数必须在 1–32 之间".to_string());
+    }
+    if !(1..=8).contains(&limits.max_depth) {
+        return Err("最大委派深度必须在 1–8 之间".to_string());
+    }
+    if !(1..=16).contains(&limits.max_concurrency) {
+        return Err("最大并发委派数必须在 1–16 之间".to_string());
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DelegatePolicyFile {
     pub version: u32,
     #[serde(default)]
     pub targets: Vec<DelegatePolicyTarget>,
+    #[serde(default)]
+    pub limits: DelegateLimits,
 }
 
 impl Default for DelegatePolicyFile {
@@ -863,6 +912,7 @@ impl Default for DelegatePolicyFile {
         Self {
             version: POLICY_VERSION,
             targets: Vec::new(),
+            limits: DelegateLimits::default(),
         }
     }
 }
@@ -897,6 +947,15 @@ pub fn save_policy(
     root: &Path,
     targets: Vec<DelegatePolicyTarget>,
 ) -> Result<DelegatePolicyFile, String> {
+    save_policy_with_limits(root, targets, DelegateLimits::default())
+}
+
+pub fn save_policy_with_limits(
+    root: &Path,
+    targets: Vec<DelegatePolicyTarget>,
+    limits: DelegateLimits,
+) -> Result<DelegatePolicyFile, String> {
+    validate_limits(&limits)?;
     if targets.len() > MAX_POLICY_TARGETS {
         return Err(format!("编排策略最多允许 {MAX_POLICY_TARGETS} 个后端"));
     }
@@ -934,6 +993,7 @@ pub fn save_policy(
     let file = DelegatePolicyFile {
         version: POLICY_VERSION,
         targets: normalized,
+        limits,
     };
     crate::persist::save_json(&policy_path(root), &file, MAX_BYTES)?;
     Ok(file)
@@ -947,9 +1007,16 @@ pub fn orchestration_policy_get() -> Result<DelegatePolicyFile, String> {
 #[tauri::command]
 pub fn orchestration_policy_set(
     targets: Vec<DelegatePolicyTarget>,
+    limits: Option<DelegateLimits>,
 ) -> Result<DelegatePolicyFile, String> {
     crate::features::require(crate::features::ZODER_MCP)?;
-    save_policy(&crate::data_root()?, targets)
+    let root = crate::data_root()?;
+    let limits = limits.unwrap_or_else(|| {
+        load_policy(&root)
+            .map(|policy| policy.limits)
+            .unwrap_or_default()
+    });
+    save_policy_with_limits(&root, targets, limits)
 }
 
 #[cfg(test)]
@@ -1001,6 +1068,58 @@ mod tests {
             }]
         )
         .is_err());
+    }
+
+    #[test]
+    fn policy_limits_default_round_trip_and_validate_bounds() {
+        let root = temp_root("policy-limits");
+        let empty = load_policy(&root).unwrap();
+        assert_eq!(
+            empty.limits,
+            DelegateLimits {
+                max_children: crate::zoder_mcp::MAX_CHILDREN,
+                max_depth: crate::zoder_mcp::MAX_DEPTH,
+                max_concurrency: crate::zoder_mcp::MAX_CONCURRENCY,
+            }
+        );
+
+        // Older policy files without a limits block load the documented defaults.
+        crate::persist::save_json(
+            &policy_path(&root),
+            &serde_json::json!({ "version": POLICY_VERSION, "targets": [] }),
+            MAX_BYTES,
+        )
+        .unwrap();
+        assert_eq!(
+            load_policy(&root).unwrap().limits,
+            DelegateLimits::default()
+        );
+
+        let custom = DelegateLimits {
+            max_children: 2,
+            max_depth: 1,
+            max_concurrency: 1,
+        };
+        let saved = save_policy_with_limits(&root, Vec::new(), custom.clone()).unwrap();
+        assert_eq!(saved.limits, custom);
+        assert_eq!(load_policy(&root).unwrap().limits, custom);
+
+        for bad in [
+            DelegateLimits {
+                max_children: 0,
+                ..custom.clone()
+            },
+            DelegateLimits {
+                max_depth: 99,
+                ..custom.clone()
+            },
+            DelegateLimits {
+                max_concurrency: 0,
+                ..custom
+            },
+        ] {
+            assert!(save_policy_with_limits(&root, Vec::new(), bad).is_err());
+        }
     }
 
     #[test]

@@ -2128,6 +2128,10 @@ const EN: Record<string, string> = {
   "有损：仅包含用户与助手文本，不含推理、工具输出和附件；源线程 {source} 会保留。":
     "Lossy: only user and assistant text is included — no reasoning, tool output or attachments; source thread {source} is kept.",
   "目标后端": "Target backend",
+  "委派上限": "Delegation limits",
+  "最大子线程数": "Maximum child threads",
+  "最大委派深度": "Maximum delegation depth",
+  "最大并发委派数": "Maximum concurrent delegations",
   "外部后端保护范围": "External backend protection scope",
   "外部后端以当前用户权限运行，不继承 Zoder 的 goose 补丁：工作区信任、命令策略和工具输出脱敏需由你自行把关。":
     "External backends run with your user privileges and do not inherit Zoder's goose patches: review workspace trust, command policy and tool-output redaction yourself.",
