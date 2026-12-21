@@ -252,6 +252,7 @@ enum Upstream {
     /// second connection while it runs finds `None` and is refused.
     ChildStdio {
         pipes: Arc<Mutex<Option<ChildStdioPipes>>>,
+        pending: Arc<Mutex<Vec<u8>>>,
         credentials: Option<Arc<BridgeCredentialContext>>,
         audit: BridgeAudit,
     },
@@ -343,6 +344,7 @@ impl AcpBridge {
         Self::start_with(
             Upstream::ChildStdio {
                 pipes: Arc::new(Mutex::new(Some(pipes))),
+                pending: Arc::new(Mutex::new(Vec::new())),
                 credentials: None,
                 audit: BridgeAudit::memory("unknown"),
             },
@@ -360,6 +362,7 @@ impl AcpBridge {
         Self::start_with(
             Upstream::ChildStdio {
                 pipes: Arc::new(Mutex::new(Some(pipes))),
+                pending: Arc::new(Mutex::new(Vec::new())),
                 credentials: Some(Arc::new(credentials)),
                 audit,
             },
@@ -575,11 +578,13 @@ fn handle_client(
         ),
         Upstream::ChildStdio {
             pipes,
+            pending,
             credentials,
             audit,
         } => relay_child_stdio(
             client,
             pipes,
+            pending,
             credentials.as_ref(),
             audit,
             &head,
@@ -890,6 +895,7 @@ impl Drop for PipeReservation {
 fn relay_child_stdio(
     mut client: TcpStream,
     pipes: &Arc<Mutex<Option<ChildStdioPipes>>>,
+    pending: &Arc<Mutex<Vec<u8>>>,
     credentials: Option<&Arc<BridgeCredentialContext>>,
     audit: &BridgeAudit,
     head: &str,
@@ -960,6 +966,7 @@ fn relay_child_stdio(
     let stdout_activity = Arc::clone(&activity);
     let stdout_done = Arc::clone(&done);
     let stdout_finish = stop_tx.clone();
+    let stdout_pending = Arc::clone(pending);
     let stdout_pump = thread::spawn(move || {
         let mut stdout = stdout;
         let result = pump_child_lines(
@@ -968,6 +975,7 @@ fn relay_child_stdio(
             &stdout_done,
             &stdout_activity,
             pipe_has_data,
+            &stdout_pending,
         );
         let stop = classify_child_stop(stdout_done.load(Ordering::SeqCst), result);
         let _ = stdout_finish.send(stop);
@@ -2104,7 +2112,10 @@ mod tests {
         (result, writer.into_inner().unwrap(), receiver)
     }
 
-    fn run_child_pump(bytes: &[u8]) -> (io::Result<()>, Vec<u8>) {
+    fn run_child_pump_with_pending(
+        bytes: &[u8],
+        pending: &Mutex<Vec<u8>>,
+    ) -> (io::Result<()>, Vec<u8>) {
         let mut reader = std::io::Cursor::new(bytes.to_vec());
         let writer = Mutex::new(Vec::new());
         let result = pump_child_lines(
@@ -2113,8 +2124,13 @@ mod tests {
             &AtomicBool::new(false),
             &Mutex::new(Instant::now()),
             |_| Ok(true),
+            pending,
         );
         (result, writer.into_inner().unwrap())
+    }
+
+    fn run_child_pump(bytes: &[u8]) -> (io::Result<()>, Vec<u8>) {
+        run_child_pump_with_pending(bytes, &Mutex::new(Vec::new()))
     }
 
     #[test]
@@ -2395,6 +2411,28 @@ mod tests {
             written,
             [0x81, 3, b'o', b'n', b'e', 0x81, 4, b' ', b't', b'w', b'o']
         );
+    }
+
+    #[test]
+    fn resumes_a_partial_line_after_pump_restart() {
+        let pending = Mutex::new(Vec::new());
+        let (result, first) = run_child_pump_with_pending(b"done\n{\"id\":1", &pending);
+        result.unwrap();
+        assert_eq!(first, [0x81, 4, b'd', b'o', b'n', b'e']);
+        assert_eq!(
+            pending.lock().unwrap().as_slice(),
+            br#"{"id":1"#,
+            "the unread half line stays buffered for the next tunnel"
+        );
+
+        let (result, second) = run_child_pump_with_pending(b"}\nnext\n", &pending);
+        result.unwrap();
+        let mut expected = vec![0x81, 8];
+        expected.extend_from_slice(br#"{"id":1}"#);
+        expected.extend_from_slice(&[0x81, 4]);
+        expected.extend_from_slice(b"next");
+        assert_eq!(second, expected);
+        assert!(pending.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -3120,6 +3158,7 @@ mod tests {
         let result = relay_child_stdio(
             server,
             &slot,
+            &Arc::new(Mutex::new(Vec::new())),
             None,
             &BridgeAudit::memory("test"),
             &head,
@@ -3202,6 +3241,7 @@ mod tests {
         let result = relay_child_stdio(
             server,
             &slot,
+            &Arc::new(Mutex::new(Vec::new())),
             None,
             &BridgeAudit::memory("test"),
             &head,

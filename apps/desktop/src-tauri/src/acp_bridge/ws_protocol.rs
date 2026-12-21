@@ -880,8 +880,12 @@ pub(crate) fn pump_child_lines<R: Read, W: Write>(
     stop: &AtomicBool,
     activity: &Mutex<Instant>,
     wait_for_data: impl Fn(&R) -> io::Result<bool>,
+    pending: &Mutex<Vec<u8>>,
 ) -> io::Result<()> {
-    let mut pending: Vec<u8> = Vec::new();
+    let mut pending_guard = pending
+        .lock()
+        .map_err(|_| io::Error::other("stdio line buffer poisoned"))?;
+    let pending = &mut *pending_guard;
     let mut chunk = [0u8; 8192];
     loop {
         if stop.load(Ordering::SeqCst) {
