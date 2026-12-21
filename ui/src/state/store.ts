@@ -647,7 +647,7 @@ function createState(
 
   function syncQueued() {
     const id = get().currentId;
-    set({ queued: id ? (queuedBySession.get(id)?.length ?? 0) : 0 });
+    set({ queued: id ? (queuedBySession.get(queuedKey(id))?.length ?? 0) : 0 });
     saveQueued(queuedBySession);
   }
   const idleWaiters = new Map<string, Set<() => void>>();
@@ -673,9 +673,10 @@ function createState(
       rejectInactivity = reject;
     });
     const startedAt = Date.now();
-    lastActivityBySession.set(sessionId, startedAt);
+    const activityKey = scopedKey(sessionId);
+    lastActivityBySession.set(activityKey, startedAt);
     const watchdog = setInterval(() => {
-      const last = lastActivityBySession.get(sessionId) ?? startedAt;
+      const last = lastActivityBySession.get(activityKey) ?? startedAt;
       if (Date.now() - last < PROMPT_INACTIVITY_MS) return;
       clearInterval(watchdog);
       void conn
@@ -697,7 +698,11 @@ function createState(
   }
 
   function syncRunning() {
-    const running = [...runningSessions].sort();
+    const prefix = `${backendScope()}:`;
+    const running = [...runningSessions]
+      .filter((key) => key.startsWith(prefix))
+      .map((key) => key.slice(prefix.length))
+      .sort();
     if (
       running.length !== get().running.length ||
       running.some((id, index) => id !== get().running[index])
@@ -719,52 +724,69 @@ function createState(
     set(patch);
   }
 
-  function isIdleSession(sessionId: string): boolean {
-    if (activeRunBySession.get(sessionId)) return false;
-    if (get().currentId === sessionId && get().status === "streaming") {
+  function isIdleSession(
+    sessionId: string,
+    backendId: string = backendScope(),
+  ): boolean {
+    if (activeRunBySession.has(scopedKey(sessionId, backendId))) return false;
+    if (
+      backendId === backendScope() &&
+      get().currentId === sessionId &&
+      get().status === "streaming"
+    ) {
       return false;
     }
     return true;
   }
 
-  function notifyIdle(sessionId: string) {
-    if (!isIdleSession(sessionId)) return;
-    const waiters = idleWaiters.get(sessionId);
+  function notifyIdle(
+    sessionId: string,
+    backendId: string = backendScope(),
+  ) {
+    if (!isIdleSession(sessionId, backendId)) return;
+    const key = scopedKey(sessionId, backendId);
+    const waiters = idleWaiters.get(key);
     if (!waiters) return;
-    idleWaiters.delete(sessionId);
+    idleWaiters.delete(key);
     for (const resolve of waiters) resolve();
   }
 
-  function awaitIdle(sessionId: string, timeoutMs = 10000): Promise<boolean> {
-    if (isIdleSession(sessionId)) return Promise.resolve(true);
+  function awaitIdle(
+    sessionId: string,
+    timeoutMs = 10000,
+    backendId: string = backendScope(),
+  ): Promise<boolean> {
+    if (isIdleSession(sessionId, backendId)) return Promise.resolve(true);
+    const key = scopedKey(sessionId, backendId);
     return new Promise((resolve) => {
-      const waiters = idleWaiters.get(sessionId) ?? new Set<() => void>();
-      idleWaiters.set(sessionId, waiters);
+      const waiters = idleWaiters.get(key) ?? new Set<() => void>();
+      idleWaiters.set(key, waiters);
       let timer: ReturnType<typeof setTimeout>;
       const onIdle = () => {
         clearTimeout(timer);
         waiters.delete(onIdle);
-        if (waiters.size === 0) idleWaiters.delete(sessionId);
+        if (waiters.size === 0) idleWaiters.delete(key);
         resolve(true);
       };
       waiters.add(onIdle);
       timer = setTimeout(() => {
         waiters.delete(onIdle);
-        if (waiters.size === 0) idleWaiters.delete(sessionId);
+        if (waiters.size === 0) idleWaiters.delete(key);
         resolve(false);
       }, timeoutMs);
     });
   }
 
   async function quiesceSession(sessionId: string) {
-    queuedBySession.delete(sessionId);
+    const key = scopedKey(sessionId);
+    queuedBySession.delete(queuedKey(sessionId));
     if (get().currentId === sessionId) {
       syncQueued();
     } else {
       saveQueued(queuedBySession);
     }
     const running =
-      activeRunBySession.get(sessionId) ||
+      activeRunBySession.get(key) ||
       (get().currentId === sessionId && get().status === "streaming");
     if (!running) return;
     if (get().currentId === sessionId) {
@@ -775,8 +797,8 @@ function createState(
       } catch {
         // The run may already have ended; waiting below is still safe.
       }
-      activeRunBySession.delete(sessionId);
-      runningSessions.delete(sessionId);
+      activeRunBySession.delete(key);
+      runningSessions.delete(key);
       syncRunning();
       notifyIdle(sessionId);
     }
@@ -787,19 +809,22 @@ function createState(
     sessionId: string,
     text: string,
     attachments: PromptAttachment[],
+    backendId: string = backendScope(),
   ) {
-    const pending = queuedBySession.get(sessionId) ?? [];
+    const key = queuedKey(sessionId, backendId);
+    const pending = queuedBySession.get(key) ?? [];
     pending.push({ text, attachments });
-    queuedBySession.set(sessionId, pending);
+    queuedBySession.set(key, pending);
     syncQueued();
     set({ notice: "已加入队列，本轮结束后发送" });
   }
 
   function takeQueued(sessionId: string) {
-    const pending = queuedBySession.get(sessionId);
+    const key = queuedKey(sessionId);
+    const pending = queuedBySession.get(key);
     const next = pending?.shift();
     if (pending && pending.length === 0) {
-      queuedBySession.delete(sessionId);
+      queuedBySession.delete(key);
     }
     syncQueued();
     return next ?? null;
@@ -808,7 +833,7 @@ function createState(
   async function drainQueue(sessionId: string) {
     if (get().currentId !== sessionId) return;
     if (get().status === "streaming") return;
-    if (activeRunBySession.get(sessionId)) return;
+    if (activeRunBySession.has(scopedKey(sessionId))) return;
     const next = takeQueued(sessionId);
     if (next) await promptNow(next.text, next.attachments);
   }
@@ -839,7 +864,7 @@ function createState(
   async function maybeSuggestQuestion(sessionId: string) {
     if (!getNextQuestionEnabled() || get().readOnly) return;
     if (get().currentId !== sessionId || get().status !== "ready") return;
-    if ((queuedBySession.get(sessionId)?.length ?? 0) > 0) return;
+    if ((queuedBySession.get(queuedKey(sessionId))?.length ?? 0) > 0) return;
     const context = suggestionContext(get().items);
     if (!context) return;
     let conn: AcpConnection;
@@ -861,7 +886,7 @@ function createState(
       ]);
       if (!suggestion) return;
       if (get().currentId !== sessionId || get().status !== "ready") return;
-      if ((queuedBySession.get(sessionId)?.length ?? 0) > 0) return;
+      if ((queuedBySession.get(queuedKey(sessionId))?.length ?? 0) > 0) return;
       set({ suggestion });
     } catch {
       // Suggestions are best effort; failures stay silent.
@@ -1008,7 +1033,7 @@ function createState(
         if (epoch !== actionEpoch) return;
         const currentId = get().currentId;
         if (!currentId) return;
-        if (!loadingSessions.has(currentId)) {
+        if (!loadingSessions.has(scopedKey(currentId))) {
           try {
             set({ items: [] });
             await conn.loadSession(
@@ -1293,6 +1318,25 @@ function createState(
     return bootstrap?.backendId || BUNDLED_BACKEND_ID;
   }
 
+  /** Scopes runtime-only session maps so equal ACP session ids on different
+   * backends never share running, run, queue or capture state. */
+  function scopedKey(sessionId: string, backendId: string = backendScope()): string {
+    return `${backendId}:${sessionId}`;
+  }
+
+  function queuedKey(
+    sessionId: string,
+    backendId: string = backendScope(),
+  ): string {
+    const key = scopedKey(sessionId, backendId);
+    if (!queuedBySession.has(key) && queuedBySession.has(sessionId)) {
+      const legacy = queuedBySession.get(sessionId);
+      queuedBySession.delete(sessionId);
+      if (legacy) queuedBySession.set(key, legacy);
+    }
+    return key;
+  }
+
   /** Stable Zoder thread id for an ACP session on a backend (defaults active). */
   function threadIdFor(
     sessionId: string,
@@ -1451,14 +1495,17 @@ function createState(
     if (backendScope() === scope && get().currentId) {
       known.add(get().currentId as string);
     }
-    const runningIds = [...runningSessions].filter((sessionId) =>
-      known.has(sessionId),
-    );
+    const prefix = `${scope}:`;
+    const runningIds = [...runningSessions]
+      .filter((key) => key.startsWith(prefix))
+      .map((key) => key.slice(prefix.length))
+      .filter((sessionId) => known.has(sessionId));
     for (const sessionId of runningIds) {
+      const key = scopedKey(sessionId, scope);
       void settleDelegationTurn(sessionId, "disconnected", scope);
-      activeRunBySession.delete(sessionId);
-      runningSessions.delete(sessionId);
-      notifyIdle(sessionId);
+      activeRunBySession.delete(key);
+      runningSessions.delete(key);
+      notifyIdle(sessionId, scope);
     }
     if (runningIds.length > 0) syncRunning();
   }
@@ -1554,6 +1601,7 @@ function createState(
         );
       },
       backendId: scope,
+      runtimeKey: (sessionId) => scopedKey(sessionId, scope),
       isActiveBackend: () => backendScope() === scope,
     });
     conn.onPermissionRequest((request) => {
@@ -1955,19 +2003,19 @@ function createState(
         return;
       }
 
+      const activeKey = scopedKey(sessionId);
       checkpoint = checkpointTurn(startWorkspace, sessionId);
-      pendingCheckpoints.add(sessionId);
-      const checkpointSessionId = sessionId;
+      pendingCheckpoints.add(activeKey);
       const checkpointPromise = checkpoint;
-      pendingCheckpointPromises.set(checkpointSessionId, checkpointPromise);
+      pendingCheckpointPromises.set(activeKey, checkpointPromise);
       void checkpointPromise.then(() => {
         if (
-          pendingCheckpointPromises.get(checkpointSessionId) === checkpointPromise
+          pendingCheckpointPromises.get(activeKey) === checkpointPromise
         ) {
-          pendingCheckpoints.delete(checkpointSessionId);
+          pendingCheckpoints.delete(activeKey);
         }
       });
-      racedCheckpoints.delete(sessionId);
+      racedCheckpoints.delete(activeKey);
 
       const localUserId = uniqueId("user");
       set((state) => ({
@@ -1993,7 +2041,7 @@ function createState(
           },
         ],
       }));
-      runningSessions.add(sessionId);
+      runningSessions.add(activeKey);
       syncRunning();
       set((state) => ({
         usageBySession: {
@@ -2031,7 +2079,7 @@ function createState(
         }));
       }
       await loadSessions(conn, sessionEpoch);
-      activeRunBySession.delete(sessionId);
+      activeRunBySession.delete(activeKey);
       if (get().currentId === sessionId) {
         if (get().status === "streaming") {
           set({ status: "ready" });
@@ -2045,8 +2093,8 @@ function createState(
     } catch (error) {
       if (sessionId) {
         void settleDelegationTurn(sessionId, "error");
-        activeRunBySession.delete(sessionId);
-        failedSessions.add(sessionId);
+        activeRunBySession.delete(scopedKey(sessionId));
+        failedSessions.add(scopedKey(sessionId));
       }
       if (get().currentId === sessionId) {
         patchActiveSession(sessionId, {
@@ -2080,15 +2128,17 @@ function createState(
       }
     } finally {
       if (sessionId) {
-        runningSessions.delete(sessionId);
+        const key = scopedKey(sessionId);
+        runningSessions.delete(key);
         syncRunning();
         notifyIdle(sessionId);
       }
       if (sessionId && checkpoint) {
+        const key = scopedKey(sessionId);
         const checkpointId = await checkpoint;
-        pendingCheckpoints.delete(sessionId);
-        pendingCheckpointPromises.delete(sessionId);
-        const raced = racedCheckpoints.delete(sessionId);
+        pendingCheckpoints.delete(key);
+        pendingCheckpointPromises.delete(key);
+        const raced = racedCheckpoints.delete(key);
         if (checkpointId) {
           if (raced) {
             await markSnapshotRaced(startWorkspace, sessionId, checkpointId);
@@ -2096,9 +2146,10 @@ function createState(
           await finishTurn(startWorkspace, sessionId, checkpointId);
         }
       } else if (sessionId) {
-        pendingCheckpoints.delete(sessionId);
-        pendingCheckpointPromises.delete(sessionId);
-        racedCheckpoints.delete(sessionId);
+        const key = scopedKey(sessionId);
+        pendingCheckpoints.delete(key);
+        pendingCheckpointPromises.delete(key);
+        racedCheckpoints.delete(key);
       }
     }
   }
@@ -2957,8 +3008,8 @@ function createState(
           notice: null,
         });
         syncPermissionState();
-        activeRunBySession.delete(created.sessionId);
-        runningSessions.delete(created.sessionId);
+        activeRunBySession.delete(scopedKey(created.sessionId));
+        runningSessions.delete(scopedKey(created.sessionId));
         syncRunning();
 
         const preferredMode = getDefaultMode();
@@ -3618,7 +3669,7 @@ function createState(
             }
             continue;
           }
-          const idle = isIdleSession(sessionId);
+          const idle = isIdleSession(sessionId, parent.backendId);
           const mode = idle ? "prompt" : "queued";
           const claimed = await core.invoke<DelegationWakeMessage | null>(
             "orchestration_claim_wake",
@@ -3626,7 +3677,7 @@ function createState(
           );
           if (!claimed) continue;
           if (mode === "queued") {
-            enqueueMessage(sessionId, message.body, []);
+            enqueueMessage(sessionId, message.body, [], parent.backendId);
             await core.invoke("orchestration_ack_wake", {
               messageId: message.messageId,
               state: "queued",
@@ -3781,7 +3832,7 @@ function createState(
       if (
         !currentId ||
         get().status === "streaming" ||
-        activeRunBySession.has(currentId)
+        activeRunBySession.has(scopedKey(currentId))
       ) {
         return;
       }
@@ -3862,9 +3913,9 @@ function createState(
         const removingCurrent = get().currentId === id;
         await loadSessions(conn, sessionEpoch);
         if (removingCurrent) {
-          queuedBySession.delete(id);
-          activeRunBySession.delete(id);
-          runningSessions.delete(id);
+          queuedBySession.delete(queuedKey(id));
+          activeRunBySession.delete(scopedKey(id));
+          runningSessions.delete(scopedKey(id));
           syncRunning();
           saveQueued(queuedBySession);
           set({
@@ -3911,9 +3962,9 @@ function createState(
         const archivingCurrent = get().currentId === id;
         await loadSessions(conn, sessionEpoch);
         if (archivingCurrent) {
-          queuedBySession.delete(id);
-          activeRunBySession.delete(id);
-          runningSessions.delete(id);
+          queuedBySession.delete(queuedKey(id));
+          activeRunBySession.delete(scopedKey(id));
+          runningSessions.delete(scopedKey(id));
           syncRunning();
           saveQueued(queuedBySession);
           set({
@@ -3995,23 +4046,25 @@ function createState(
       if (get().currentId === id) return get().items;
       const conn = await ensureConnection();
       const items: TranscriptItem[] = [];
-      replayCaptures.set(id, items);
+      const key = scopedKey(id);
+      replayCaptures.set(key, items);
       try {
         await conn.loadSession(
           id,
           cwdForSession(id),
           await resolveMcpServers(),
         );
-        return replayCaptures.get(id) ?? items;
+        return replayCaptures.get(key) ?? items;
       } finally {
-        replayCaptures.delete(id);
+        replayCaptures.delete(key);
       }
     },
 
     async openSession(id: string) {
       if (get().currentId === id && get().status === "streaming") return;
       if (get().sideChat && get().currentId !== id) void get().closeSideChat();
-      const inFlight = loadingSessions.get(id);
+      const key = scopedKey(id);
+      const inFlight = loadingSessions.get(key);
       if (inFlight) {
         if (get().currentId !== id) {
           // Its own load is replaying right now, so the view stays empty and
@@ -4030,12 +4083,12 @@ function createState(
             error: null,
             notice: null,
             suggestion: null,
-            status: activeRunBySession.has(id) ? "streaming" : "ready",
+            status: activeRunBySession.has(key) ? "streaming" : "ready",
           });
           syncQueued();
           syncPermissionState();
           markSessionAttentionRead(id);
-          resumedLoads.add(id);
+          resumedLoads.add(key);
         }
         return inFlight;
       }
@@ -4043,7 +4096,7 @@ function createState(
       const done = new Promise<void>((resolve) => {
         release = resolve;
       });
-      loadingSessions.set(id, done);
+      loadingSessions.set(key, done);
       cancelReconnect();
       set((state) => {
         const usageBySession = { ...state.usageBySession };
@@ -4063,7 +4116,7 @@ function createState(
         error: null,
         notice: snapshot?.notice ?? null,
         suggestion: snapshot?.suggestion ?? null,
-        status: activeRunBySession.has(id) ? "streaming" : "ready",
+        status: activeRunBySession.has(key) ? "streaming" : "ready",
       });
       syncQueued();
       syncPermissionState();
@@ -4073,7 +4126,7 @@ function createState(
       let openCapture: TranscriptItem[] | null = null;
       if (snapshot) {
         openCapture = [];
-        openReplayCaptures.set(id, openCapture);
+        openReplayCaptures.set(key, openCapture);
       }
       try {
         const capabilityTarget = capabilityIdentity();
@@ -4091,8 +4144,8 @@ function createState(
           recordCapabilityProbeFor("configOptions", true, capabilityTarget);
         }
         if (openCapture) {
-          const capturedReplay = openReplayCaptures.get(id) ?? openCapture;
-          openReplayCaptures.delete(id);
+          const capturedReplay = openReplayCaptures.get(key) ?? openCapture;
+          openReplayCaptures.delete(key);
           openCapture = null;
           // Server-authoritative: the replay replaces the preview wholesale
           // rather than being merged, because applyUpdate/appendText does not
@@ -4134,7 +4187,7 @@ function createState(
           }
         }
         if (get().currentId !== id) return;
-        const resumed = resumedLoads.has(id);
+        const resumed = resumedLoads.has(key);
         set({
           modes: loaded.modes ?? get().modes,
           configOptions,
@@ -4144,7 +4197,7 @@ function createState(
           !resumed &&
           get().currentId === id &&
           get().status !== "streaming" &&
-          !activeRunBySession.get(id)
+          !activeRunBySession.has(key)
         ) {
           const marker = interruptedMarker(get().items);
           if (marker) {
@@ -4163,11 +4216,11 @@ function createState(
           set({ status: "error", error: errorMessage(error) });
         }
       } finally {
-        if (openCapture) openReplayCaptures.delete(id);
+        if (openCapture) openReplayCaptures.delete(key);
         const needsRefresh =
-          resumedLoads.delete(id) && get().currentId === id;
+          resumedLoads.delete(key) && get().currentId === id;
         release();
-        if (loadingSessions.get(id) === done) loadingSessions.delete(id);
+        if (loadingSessions.get(key) === done) loadingSessions.delete(key);
         if (needsRefresh) {
           setTimeout(() => {
             void get().openSession(id);
@@ -4214,7 +4267,10 @@ function createState(
       saveWorkspace(path, backendScope(), get().workspaceScope);
       resolveAllPermissions({ outcome: { outcome: "cancelled" } });
       if (activeConnection()) {
-        for (const sessionId of activeRunBySession.keys()) {
+        const activePrefix = `${backendScope()}:`;
+        for (const key of [...activeRunBySession.keys()]) {
+          if (!key.startsWith(activePrefix)) continue;
+          const sessionId = key.slice(activePrefix.length);
           try {
             await activeConnection()!.cancel(sessionId);
           } catch {
@@ -4383,13 +4439,15 @@ function createState(
         return;
       }
       const sessionId = get().currentId;
-      const runId = sessionId ? activeRunBySession.get(sessionId) : undefined;
+      const runId = sessionId
+        ? activeRunBySession.get(scopedKey(sessionId))
+        : undefined;
       if (sessionId && (get().status === "streaming" || runId)) {
         enqueueMessage(sessionId, text, attachments);
         return;
       }
       if (sessionId) {
-        const pending = queuedBySession.get(sessionId);
+        const pending = queuedBySession.get(queuedKey(sessionId));
         if (pending && pending.length > 0) {
           pending.push({ text, attachments });
           const next = takeQueued(sessionId);
@@ -4410,7 +4468,9 @@ function createState(
         return;
       }
       const sessionId = get().currentId;
-      const runId = sessionId ? activeRunBySession.get(sessionId) : undefined;
+      const runId = sessionId
+        ? activeRunBySession.get(scopedKey(sessionId))
+        : undefined;
       if (
         !sessionId ||
         !runId
@@ -4439,7 +4499,7 @@ function createState(
       } catch {
         // The run may have finished between the update and this request.
         // Queue it as a normal follow-up instead of losing the message.
-        activeRunBySession.delete(sessionId);
+        activeRunBySession.delete(scopedKey(sessionId));
         enqueueMessage(sessionId, text, attachments);
         void drainQueue(sessionId);
       }
@@ -4494,7 +4554,7 @@ function createState(
             await loadSessions(conn, sessionEpoch);
             set({ status: "ready" });
           }
-          activeRunBySession.delete(sessionId);
+          activeRunBySession.delete(scopedKey(sessionId));
           const notice = stopNotice(response);
           if (notice) set({ notice });
           await drainQueue(sessionId);
@@ -4512,9 +4572,10 @@ function createState(
       if (get().readOnly) return;
       const sessionId = get().currentId;
       if (sessionId) {
-        activeRunBySession.delete(sessionId);
-        queuedBySession.delete(sessionId);
-        runningSessions.delete(sessionId);
+        const key = scopedKey(sessionId);
+        activeRunBySession.delete(key);
+        queuedBySession.delete(queuedKey(sessionId));
+        runningSessions.delete(key);
         syncQueued();
         syncRunning();
       }

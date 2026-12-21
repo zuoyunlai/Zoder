@@ -59,7 +59,7 @@ export interface ConnectionNotificationDeps {
   /** Maps an ACP session id to its Zoder thread id for transcript snapshots (P0 T007). */
   threadIdFor?: (sessionId: string, backendId?: string) => string;
   syncRunning: () => void;
-  notifyIdle: (sessionId: string) => void;
+  notifyIdle: (sessionId: string, backendId?: string) => void;
   resolvePermissionsForSession: (
     sessionId: string,
     response: RequestPermissionResponse,
@@ -76,6 +76,8 @@ export interface ConnectionNotificationDeps {
   onTurnEnded?: (sessionId: string, failed: boolean) => void;
   /** Backend that owns this connection, for per-backend usage aggregation. */
   backendId?: string;
+  /** Scopes runtime-only maps by backend so equal session ids never collide. */
+  runtimeKey?: (sessionId: string) => string;
   /** True while this connection's backend is the one shown in the UI. */
   isActiveBackend?: () => boolean;
 }
@@ -107,10 +109,13 @@ export function registerConnectionNotifications(
     addAttention,
     onTurnEnded,
     backendId: connectionBackendId = "bundled",
+    runtimeKey,
     isActiveBackend = () => true,
   } = deps;
   const resolveThreadId = (sessionId: string) =>
     threadIdFor(sessionId, connectionBackendId);
+  const sessionKey = (sessionId: string) =>
+    runtimeKey ? runtimeKey(sessionId) : `${connectionBackendId}:${sessionId}`;
 
   conn.onSessionUpdate((notification: SessionNotification) => {
     if (
@@ -121,30 +126,31 @@ export function registerConnectionNotifications(
     ) {
       return;
     }
-    const openReplay = openReplayCaptures.get(notification.sessionId);
+    const notificationKey = sessionKey(notification.sessionId);
+    const openReplay = openReplayCaptures.get(notificationKey);
     if (
       openReplay &&
       !OPEN_REPLAY_LIVE_UPDATES.has(notification.update.sessionUpdate)
     ) {
       openReplayCaptures.set(
-        notification.sessionId,
+        notificationKey,
         applyUpdate(openReplay, notification, {
           forceNewUserMessage: false,
         }),
       );
       return;
     }
-    const capture = replayCaptures.get(notification.sessionId);
+    const capture = replayCaptures.get(notificationKey);
     if (capture) {
       replayCaptures.set(
-        notification.sessionId,
+        notificationKey,
         applyUpdate(capture, notification, {
           forceNewUserMessage: false,
         }),
       );
       return;
     }
-    lastActivityBySession.set(notification.sessionId, Date.now());
+    lastActivityBySession.set(notificationKey, Date.now());
     const activeSideChat = isActiveBackend() ? get().sideChat : null;
     if (
       activeSideChat &&
@@ -226,10 +232,10 @@ export function registerConnectionNotifications(
     }
     if (notification.update.sessionUpdate === "tool_call") {
       if (
-        pendingCheckpoints.has(notification.sessionId) &&
+        pendingCheckpoints.has(notificationKey) &&
         toolMayWrite(notification.update.kind)
       ) {
-        racedCheckpoints.add(notification.sessionId);
+        racedCheckpoints.add(notificationKey);
       }
       publishLocalEvent("tool.start", notification.sessionId, {
         name: notification.update.title,
@@ -254,32 +260,37 @@ export function registerConnectionNotifications(
       if (goose && "activeRunId" in goose) {
         const runId = goose.activeRunId;
         const sessionId = notification.sessionId;
+        const key = notificationKey;
         if (typeof runId === "string" && runId) {
-          const started = !activeRunBySession.has(sessionId);
-          failedSessions.delete(sessionId);
-          activeRunBySession.set(sessionId, runId);
-          runningSessions.add(sessionId);
+          const started = !activeRunBySession.has(key);
+          failedSessions.delete(key);
+          activeRunBySession.set(key, runId);
+          runningSessions.add(key);
           syncRunning();
           if (started) {
             publishLocalEvent("turn.start", sessionId, { runId });
           }
         } else {
-          const hadActiveRun = activeRunBySession.has(sessionId);
-          const failed = failedSessions.delete(sessionId);
+          const hadActiveRun = activeRunBySession.has(key);
+          const failed = failedSessions.delete(key);
           if (hadActiveRun) {
             publishLocalEvent("turn.end", sessionId, { failed });
             onTurnEnded?.(sessionId, failed);
           }
-          activeRunBySession.delete(sessionId);
-          runningSessions.delete(sessionId);
+          activeRunBySession.delete(key);
+          runningSessions.delete(key);
           syncRunning();
-          notifyIdle(sessionId);
+          notifyIdle(sessionId, connectionBackendId);
           resolvePermissionsForSession(
             sessionId,
             { outcome: { outcome: "cancelled" } },
             connectionBackendId,
           );
-          if (hadActiveRun && !failed && sessionId !== get().currentId) {
+          if (
+            hadActiveRun &&
+            !failed &&
+            (!isActiveBackend() || sessionId !== get().currentId)
+          ) {
             addAttention({
               id: uniqueId("attention"),
               sessionId,

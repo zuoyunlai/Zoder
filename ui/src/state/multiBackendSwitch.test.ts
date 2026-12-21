@@ -435,6 +435,91 @@ describe("multi-backend active switch", () => {
     expect(store.getState().usageByBackend.alpha?.totals.total).toBe(99);
   });
 
+  it("isolates running state and wake idleness for colliding session ids", async () => {
+    const alpha = new PoolConnection("alpha", "shared-session");
+    const beta = new PoolConnection("beta", "shared-session");
+    const store = createAppStore(
+      async () => (activeId === "alpha" ? alpha : beta),
+      async () => bootFor(activeId),
+    );
+    await store.getState().init();
+    store.setState({
+      currentId: "shared-session",
+      currentThreadId: "alpha-thread",
+      sessions: [
+        {
+          sessionId: "shared-session",
+          cwd: "C:\\work",
+          title: "Alpha thread",
+        } as never,
+      ],
+      items: [{ kind: "user", id: "u1", text: "hello" }],
+    });
+    store.getState().openHandoffPreview({
+      backendId: "beta",
+      backendName: "Beta",
+    });
+    await store.getState().confirmHandoff();
+    expect(activeId).toBe("beta");
+    expect(store.getState().currentId).toBe("shared-session");
+
+    alpha.emitRun("shared-session", "alpha-run");
+    expect(store.getState().running).toEqual([]);
+    beta.emitRun("shared-session", "beta-run");
+    expect(store.getState().running).toEqual(["shared-session"]);
+    alpha.emitRun("shared-session", null);
+    expect(store.getState().running).toEqual(["shared-session"]);
+
+    const baseImplementation = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (...callArgs: unknown[]) => {
+      const command = String(callArgs[0]);
+      if (command === "orchestration_claim_wake") {
+        const input = callArgs[1] as { messageId: string; mode: string };
+        return {
+          messageId: input.messageId,
+          parentThreadId: "alpha-thread",
+          kind: "wake",
+          body: "alpha wake",
+          deliveryState: `claimed:${input.mode}`,
+        };
+      }
+      if (command === "orchestration_ack_wake") {
+        return { messageId: "w-alpha", deliveryState: "delivered" };
+      }
+      return baseImplementation?.(...callArgs);
+    });
+    await store.getState().deliverDelegationWakes(
+      [
+        {
+          messageId: "w-alpha",
+          parentThreadId: "alpha-thread",
+          kind: "wake",
+          body: "alpha wake",
+          deliveryState: "pending",
+        },
+      ],
+      [
+        {
+          threadId: "alpha-thread",
+          backendId: "alpha",
+          title: "Alpha thread",
+          acpSessionId: "shared-session",
+        },
+      ],
+    );
+    expect(alpha.prompts).toEqual([
+      { sessionId: "shared-session", text: "alpha wake" },
+    ]);
+    expect(
+      invokeMock.mock.calls.filter(
+        ([command]) => command === "orchestration_claim_wake",
+      )[0]?.[1],
+    ).toEqual({ messageId: "w-alpha", mode: "prompt" });
+
+    beta.emitRun("shared-session", null);
+    expect(store.getState().running).toEqual([]);
+  });
+
   it("routes colliding approvals and elicitations by owning backend", async () => {
     const alpha = new PoolConnection("alpha", "shared-session");
     const beta = new PoolConnection("beta", "shared-session");
