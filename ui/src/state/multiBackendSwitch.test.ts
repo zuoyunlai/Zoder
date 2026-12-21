@@ -24,6 +24,7 @@ class PoolConnection implements AcpConnection {
   prompts: Array<{ sessionId: string; text: string }> = [];
   closed = false;
   sessions = 0;
+  sessionList: Array<Record<string, unknown>> = [];
   private updateHandler = (_notification: SessionNotification) => {};
   private permissionHandler:
     | ((request: unknown) => Promise<unknown>)
@@ -49,6 +50,16 @@ class PoolConnection implements AcpConnection {
         content: { type: "text", text },
       },
     });
+  }
+
+  emitRun(sessionId: string, runId: string | null) {
+    this.updateHandler({
+      sessionId,
+      update: {
+        sessionUpdate: "session_info_update",
+        _meta: { goose: { activeRunId: runId } },
+      },
+    } as SessionNotification);
   }
 
   requestPermission(sessionId: string) {
@@ -81,7 +92,7 @@ class PoolConnection implements AcpConnection {
     return { protocolVersion: 1 };
   }
   async listSessions() {
-    return { sessions: [] } as never;
+    return { sessions: this.sessionList } as never;
   }
   async newSession() {
     this.sessions += 1;
@@ -339,6 +350,37 @@ describe("multi-backend active switch", () => {
 
     beta.emit("beta-session-1", "from beta");
     expect(texts()).toContain("from beta");
+  });
+
+  it("activates another backend's attention item by switching to its owner", async () => {
+    const alpha = new PoolConnection("alpha");
+    const beta = new PoolConnection("beta");
+    alpha.sessionList = [
+      {
+        sessionId: "alpha-session-1",
+        cwd: "C:\\work",
+        title: "Alpha session",
+      },
+    ];
+    const store = createAppStore(
+      async () => (activeId === "alpha" ? alpha : beta),
+      async () => bootFor(activeId),
+    );
+    await store.getState().init();
+    alpha.emitRun("alpha-session-1", "run-1");
+    alpha.emitRun("alpha-session-1", null);
+    const item = store.getState().attention.find(
+      (entry) => entry.backendId === "alpha",
+    );
+    expect(item).toBeTruthy();
+
+    await store.getState().newSession(undefined, undefined, "beta");
+    expect(activeId).toBe("beta");
+    await store.getState().activateAttention(item!.id);
+
+    expect(activeId).toBe("alpha");
+    expect(alpha.closed).toBe(false);
+    expect(store.getState().currentId).toBe("alpha-session-1");
   });
 
   it("keeps inactive backend message usage out of the active session view", async () => {

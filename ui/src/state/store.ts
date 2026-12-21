@@ -4625,6 +4625,22 @@ function createState(
     async activateAttention(id) {
       const item = attentionItems.find((entry) => entry.id === id);
       if (!item) return;
+      if (
+        item.backendId &&
+        item.backendId !== backendScope() &&
+        isTauri() &&
+        isFeatureEnabled("MultiBackend")
+      ) {
+        try {
+          const core = await import("@tauri-apps/api/core");
+          await core.invoke("backend_select", { id: item.backendId });
+          await get().resetBackend();
+          if (get().status === "error" || get().error) return;
+        } catch (error) {
+          set({ error: errorMessage(error) });
+          return;
+        }
+      }
       const session = get().sessions.find(
         (entry) => entry.sessionId === item.sessionId,
       );
