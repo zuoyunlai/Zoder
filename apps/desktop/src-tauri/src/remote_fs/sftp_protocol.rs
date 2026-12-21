@@ -40,10 +40,12 @@ pub(crate) const FX_NO_CONNECTION: u32 = 6;
 pub(crate) const FX_CONNECTION_LOST: u32 = 7;
 pub(crate) const FX_OP_UNSUPPORTED: u32 = 8;
 
+/// `S_IFMT`: the file type mask in ATTRS.permissions.
+pub(crate) const MODE_IFMT: u32 = 0o170000;
 /// `S_IFDIR` from the st_mode bits carried in ATTRS.permissions.
 pub(crate) const MODE_IFDIR: u32 = 0o40000;
 /// `S_IFREG` from the st_mode bits carried in ATTRS.permissions.
-pub(crate) const MODE_IFREG: u32 = 0o10000;
+pub(crate) const MODE_IFREG: u32 = 0o100000;
 
 /// OPEN pflags. Only READ is defined here: anything else would be a write.
 pub(crate) const FXF_READ: u32 = 0x0000_0001;
@@ -439,13 +441,13 @@ pub(crate) struct Attrs {
 
 impl Attrs {
     pub fn is_dir(&self) -> bool {
-        matches!(self.permissions, Some(mode) if mode & MODE_IFDIR == MODE_IFDIR)
+        matches!(self.permissions, Some(mode) if mode & MODE_IFMT == MODE_IFDIR)
     }
 
     /// The mirror of [`Attrs::is_dir`], for the caller that has to know a read is
     /// meaningful before it asks for one.
     pub fn is_file(&self) -> bool {
-        matches!(self.permissions, Some(mode) if mode & MODE_IFREG == MODE_IFREG)
+        matches!(self.permissions, Some(mode) if mode & MODE_IFMT == MODE_IFREG)
     }
 }
 

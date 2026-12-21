@@ -481,6 +481,20 @@ impl SftpChannel {
             .map_err(|e| format!("SFTP write failed: {e}"))
     }
 
+    /// Installs one shared operation deadline around a complete multi-packet
+    /// command and clears it afterwards. Every production caller enters through
+    /// `SftpState::with_channel`, so a slow server cannot reset the budget per
+    /// packet.
+    fn run_operation<R>(
+        &mut self,
+        operation: impl FnOnce(&mut Self) -> Result<R, String>,
+    ) -> Result<R, String> {
+        self.op_deadline = Some(Instant::now() + REQUEST_TIMEOUT);
+        let outcome = operation(self);
+        self.op_deadline = None;
+        outcome
+    }
+
     /// Reads one whole packet, giving up at the deadline. A failed read means the
     /// stream cannot be trusted any more, so the channel retires itself and the
     /// child is reaped rather than left for the next caller to trip over.
@@ -926,7 +940,7 @@ impl SftpState {
         let cached = guard
             .as_mut()
             .ok_or_else(|| "远程文件通道不可用".to_string())?;
-        let outcome = use_channel(&mut cached.channel);
+        let outcome = cached.channel.run_operation(use_channel);
         let outcome = outcome.map_err(|reason| {
             // A channel that had to be retired takes `ssh.exe`'s own words with
             // it: "the reply never came" and "connection reset by peer" are
@@ -1324,6 +1338,37 @@ mod tests {
         assert_eq!(attrs.mtime, None);
         assert!(attrs.is_file());
         assert!(!attrs.is_dir());
+    }
+
+    #[test]
+    fn sftp_attrs_use_standard_posix_file_type_bits() {
+        let regular = Attrs {
+            permissions: Some(0o100644),
+            ..Default::default()
+        };
+        assert!(regular.is_file());
+        assert!(!regular.is_dir());
+
+        let directory = Attrs {
+            permissions: Some(0o040755),
+            ..Default::default()
+        };
+        assert!(directory.is_dir());
+        assert!(!directory.is_file());
+
+        let fifo = Attrs {
+            permissions: Some(0o010644),
+            ..Default::default()
+        };
+        assert!(!fifo.is_file());
+        assert!(!fifo.is_dir());
+
+        let symlink = Attrs {
+            permissions: Some(0o120777),
+            ..Default::default()
+        };
+        assert!(!symlink.is_file());
+        assert!(!symlink.is_dir());
     }
 
     #[test]
@@ -2298,6 +2343,57 @@ mod tests {
     }
 
     #[test]
+    fn fetch_text_accepts_regular_files_and_refuses_other_types_by_real_mode() {
+        let mut opens = 0usize;
+        let mut closes = 0usize;
+        let contents = b"remote text".to_vec();
+        let regular = Attrs {
+            size: Some(contents.len() as u64),
+            permissions: Some(0o100644),
+            ..Default::default()
+        };
+        let outcome = fetch_text(
+            &regular,
+            &mut || {
+                opens += 1;
+                Ok(())
+            },
+            &mut |offset, len| {
+                let start = offset as usize;
+                let end = (start + len as usize).min(contents.len());
+                Ok(contents[start..end].to_vec())
+            },
+            &mut || {
+                closes += 1;
+                Ok(())
+            },
+        );
+        assert_eq!(outcome.unwrap(), "remote text");
+        assert_eq!((opens, closes), (1, 1));
+
+        for mode in [0o010644u32, 0o040755, 0o120777] {
+            let mut opened = 0usize;
+            let other = Attrs {
+                size: Some(5),
+                permissions: Some(mode),
+                ..Default::default()
+            };
+            let error = fetch_text(
+                &other,
+                &mut || {
+                    opened += 1;
+                    Ok(())
+                },
+                &mut |_, _| Ok(Vec::new()),
+                &mut || Ok(()),
+            )
+            .expect_err("non-regular file types are refused");
+            assert!(error.contains("远程目标不是文件"), "{error}");
+            assert_eq!(opened, 0, "mode {mode:o} must fail before OPEN");
+        }
+    }
+
+    #[test]
     fn read_text_returns_the_whole_file_when_it_fits() {
         assert_eq!(MAX_TEXT_BYTES, 200 * 1024, "the local command's text cap");
         let small = b"hello remote".to_vec();
@@ -2567,21 +2663,30 @@ mod tests {
 
     #[test]
     fn one_operation_shares_a_deadline_across_all_its_packets() {
-        // `TECH.md:128` bounds an *operation* to 5 seconds, and an operation is
-        // however many packets the server deigns to answer with. Per-packet
-        // deadlines alone would let a server that dribbles one reply every four
-        // seconds run a single listing for minutes.
+        // `TECH.md:131` bounds an *operation* to 5 seconds, and an operation is
+        // however many packets the server deigns to answer with. The production
+        // wrapper installs the shared deadline; per-packet deadlines alone would
+        // let a server that dribbles replies run a listing for minutes.
         let mut channel = fake_channel();
-        channel.op_deadline = Some(Instant::now());
         let started = Instant::now();
         let err = channel
-            .stat("/srv/app/x.txt")
+            .run_operation(|channel| {
+                let deadline = channel
+                    .op_deadline
+                    .expect("run_operation must install the shared deadline");
+                assert!(deadline > started);
+                assert!(deadline <= Instant::now() + REQUEST_TIMEOUT);
+                // Simulate the operation budget elapsing before a later packet.
+                channel.op_deadline = Some(Instant::now());
+                channel.stat("/srv/app/x.txt")
+            })
             .expect_err("an expired operation cannot keep asking");
         assert!(err.contains("timed out"), "{err}");
         assert!(
             started.elapsed() < Duration::from_millis(500),
             "the shared deadline was ignored and a full packet timeout was spent"
         );
+        assert!(channel.op_deadline.is_none(), "deadline must be cleared");
         channel.shutdown();
     }
 
