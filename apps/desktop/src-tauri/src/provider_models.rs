@@ -94,11 +94,25 @@ fn key_for(account: &str) -> Option<String> {
     crate::secrets::get_service_key(account)
 }
 
+const RESERVED_KEY_ACCOUNTS: [&str; 2] = ["asr-openai", "typesafe"];
+
+fn reserved_key_account(account: &str) -> bool {
+    RESERVED_KEY_ACCOUNTS
+        .iter()
+        .any(|reserved| account.eq_ignore_ascii_case(reserved))
+}
+
 fn set_key(account: &str, key: &str) -> Result<(), String> {
+    if reserved_key_account(account) {
+        return Err(format!("供应商 ID 与保留账号冲突：{account}"));
+    }
     crate::secrets::set_service_key(account, key)
 }
 
 fn clear_key(account: &str) -> Result<(), String> {
+    if reserved_key_account(account) {
+        return Err(format!("供应商 ID 与保留账号冲突：{account}"));
+    }
     crate::secrets::clear_service_key(account)
 }
 
@@ -222,6 +236,9 @@ fn validate_input(input: &ProviderInput) -> Result<(), String> {
         .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
     {
         return Err("供应商 ID 只能包含字母、数字、- 和 _".into());
+    }
+    if reserved_key_account(id) {
+        return Err(format!("供应商 ID 与保留账号冲突：{id}"));
     }
     if input.display_name.trim().is_empty() {
         return Err("显示名称不能为空".into());
@@ -459,7 +476,10 @@ pub fn delete_model_provider(id: String, file: Option<String>) -> Result<(), Str
     let account = find_provider(&id, file)
         .map(|provider| provider.key_account)
         .unwrap_or_else(|_| id.clone());
-    if let Err(error) = clear_key(&account) {
+    if reserved_key_account(&account) {
+        // A legacy custom provider may still point at a reserved account; delete
+        // its config without clearing the other module's credential.
+    } else if let Err(error) = clear_key(&account) {
         crate::log_info!("provider", "clear key for {id} failed: {error}");
     }
     std::fs::remove_file(path).map_err(|error| error.to_string())
@@ -731,6 +751,21 @@ mod tests {
     fn refuses_to_delete_builtin_providers() {
         let dir = temp_dir();
         assert!(deletable_provider_path(&dir, "zoder-deepseek", None).is_err());
+    }
+
+    #[test]
+    fn rejects_reserved_keyring_account_ids() {
+        let dir = temp_dir();
+        for id in ["asr-openai", "ASR-OpenAI", "typesafe", "TypeSafe"] {
+            let error = save_to_dir(&dir, &input(id)).unwrap_err();
+            assert!(error.contains("保留账号"), "{error}");
+            assert!(!dir.join(format!("{id}.json")).exists());
+        }
+        assert!(set_key("asr-openai", "x").is_err());
+        assert!(set_key("typesafe", "x").is_err());
+        assert!(clear_key("asr-openai").is_err());
+        assert!(clear_key("typesafe").is_err());
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
