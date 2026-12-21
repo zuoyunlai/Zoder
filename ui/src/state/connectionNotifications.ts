@@ -387,18 +387,24 @@ export function registerConnectionNotifications(
     ) {
       const sessionId = custom.sessionId;
       const usage = update.usage;
+      const activeBackend = isActiveBackend();
       const messageId =
         typeof update.messageId === "string" ? update.messageId : null;
-      const previousCompactions =
-        get().usageBySession[sessionId]?.session.compactions ?? 0;
+      const previousCompactions = activeBackend
+        ? get().usageBySession[sessionId]?.session.compactions ?? 0
+        : 0;
       set((state) => ({
-        usageBySession: {
-          ...state.usageBySession,
-          [sessionId]: addSessionUsage(
-            state.usageBySession[sessionId],
-            usage,
-          ),
-        },
+        ...(activeBackend
+          ? {
+              usageBySession: {
+                ...state.usageBySession,
+                [sessionId]: addSessionUsage(
+                  state.usageBySession[sessionId],
+                  usage,
+                ),
+              },
+            }
+          : {}),
         usageByBackend: {
           ...state.usageByBackend,
           [connectionBackendId]: mergeBackendUsage(
@@ -420,11 +426,12 @@ export function registerConnectionNotifications(
           connectionBackendId,
         );
       }
-      const compactions =
-        get().usageBySession[sessionId]?.session.compactions ?? 0;
+      const compactions = activeBackend
+        ? get().usageBySession[sessionId]?.session.compactions ?? 0
+        : 0;
       if (
+        activeBackend &&
         compactions > previousCompactions &&
-        isActiveBackend() &&
         sessionId === get().currentId
       ) {
         const items = get().items;

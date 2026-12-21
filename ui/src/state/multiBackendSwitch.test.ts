@@ -33,6 +33,7 @@ class PoolConnection implements AcpConnection {
         request: CreateElicitationRequest,
       ) => Promise<CreateElicitationResponse>)
     | undefined;
+  private customHandler: ((params: unknown) => void) | undefined;
   private closeHandlers: Array<() => void> = [];
 
   constructor(
@@ -56,6 +57,10 @@ class PoolConnection implements AcpConnection {
       toolCall: { title: "Edit", kind: "edit" },
       options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
     });
+  }
+
+  emitCustom(params: unknown) {
+    this.customHandler?.(params);
   }
 
   requestElicitation(sessionId: string) {
@@ -119,6 +124,9 @@ class PoolConnection implements AcpConnection {
     ) => Promise<CreateElicitationResponse>,
   ) {
     this.elicitationHandler = handler;
+  }
+  onCustomNotification(handler: (params: unknown) => void) {
+    this.customHandler = handler;
   }
   onClosed(handler: () => void) {
     this.closeHandlers.push(handler);
@@ -331,6 +339,58 @@ describe("multi-backend active switch", () => {
 
     beta.emit("beta-session-1", "from beta");
     expect(texts()).toContain("from beta");
+  });
+
+  it("keeps inactive backend message usage out of the active session view", async () => {
+    const alpha = new PoolConnection("alpha", "shared-session");
+    const beta = new PoolConnection("beta", "shared-session");
+    const store = createAppStore(
+      async () => (activeId === "alpha" ? alpha : beta),
+      async () => bootFor(activeId),
+    );
+    await store.getState().init();
+    store.setState({
+      currentId: "shared-session",
+      currentThreadId: "source-thread",
+      sessions: [
+        {
+          sessionId: "shared-session",
+          cwd: "C:\\work",
+          title: "Source thread",
+        } as never,
+      ],
+      items: [{ kind: "user", id: "u1", text: "carry this over" }],
+    });
+    store.getState().openHandoffPreview({
+      backendId: "beta",
+      backendName: "Beta",
+    });
+    await store.getState().confirmHandoff();
+    expect(activeId).toBe("beta");
+
+    beta.emitCustom({
+      sessionId: "shared-session",
+      update: {
+        sessionUpdate: "message_usage",
+        usage: { inputTokens: 5, outputTokens: 5, totalTokens: 10 },
+      },
+    });
+    expect(store.getState().usageBySession["shared-session"]?.session.total).toBe(
+      10,
+    );
+    expect(store.getState().usageByBackend.beta?.totals.total).toBe(10);
+
+    alpha.emitCustom({
+      sessionId: "shared-session",
+      update: {
+        sessionUpdate: "message_usage",
+        usage: { inputTokens: 99, totalTokens: 99 },
+      },
+    });
+    expect(store.getState().usageBySession["shared-session"]?.session.total).toBe(
+      10,
+    );
+    expect(store.getState().usageByBackend.alpha?.totals.total).toBe(99);
   });
 
   it("routes colliding approvals and elicitations by owning backend", async () => {
