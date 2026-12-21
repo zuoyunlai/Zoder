@@ -1,5 +1,6 @@
 import type { ZoderThread } from "./threads";
 import type {
+  DelegationAsk,
   DelegationDispatch,
   DelegationGate,
   DelegationTask,
@@ -51,4 +52,36 @@ export function toDelegationNodes(
     parentThreadId: thread.parentThreadId,
     readOnly: Boolean(thread.parentThreadId) && thread.threadId !== rootThreadId,
   }));
+}
+
+export function childThreadTitles(threads: ZoderThread[]): Record<string, string> {
+  const childMap: Record<string, string> = {};
+  for (const thread of threads) {
+    if (thread.parentThreadId && thread.acpSessionId) {
+      childMap[`${thread.backendId}:${thread.acpSessionId}`] = thread.title;
+    }
+  }
+  return childMap;
+}
+
+export function mapDelegationAsks(
+  messages: OrchestrationFile["messages"] | undefined,
+  dispatches: OrchestrationFile["dispatches"] | undefined,
+): DelegationAsk[] {
+  return (messages ?? [])
+    .filter((message) => message.kind === "ask" && !message.answer)
+    .map((message) => {
+      const dispatch = (dispatches ?? []).find(
+        (item) => item.dispatchId === message.dispatchId,
+      );
+      return {
+        messageId: message.messageId,
+        taskId: message.taskId,
+        dispatchId: message.dispatchId,
+        threadId: dispatch?.threadId,
+        body: message.body,
+        answer: message.answer,
+        answeredBy: message.answeredBy,
+      };
+    });
 }

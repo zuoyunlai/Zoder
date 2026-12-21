@@ -4,7 +4,9 @@ import { logError } from "../log";
 import { listThreads } from "../threads";
 import { useAppStore } from "../state/store";
 import {
+  childThreadTitles,
   deliverableMessages,
+  mapDelegationAsks,
   toDelegationNodes,
   type OrchestrationFile,
 } from "../delegationRuntime";
@@ -21,6 +23,10 @@ export function DelegationDispatcher() {
   const deliverDelegationDispatches = useAppStore(
     (state) => state.deliverDelegationDispatches,
   );
+  const setDelegationState = useAppStore((state) => state.setDelegationState);
+  const setDelegatedSessions = useAppStore(
+    (state) => state.setDelegatedSessions,
+  );
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -36,6 +42,11 @@ export function DelegationDispatcher() {
         ]);
         if (disposed) return;
         const nodes = toDelegationNodes(file.threads);
+        setDelegatedSessions(childThreadTitles(file.threads));
+        setDelegationState(
+          mapDelegationAsks(orchestration.messages, orchestration.dispatches),
+          orchestration.gates ?? [],
+        );
         void deliverDelegationWakes(
           deliverableMessages(orchestration.messages),
           nodes,
@@ -73,7 +84,12 @@ export function DelegationDispatcher() {
       unlisten?.();
       window.clearInterval(timer);
     };
-  }, [deliverDelegationWakes, deliverDelegationDispatches]);
+  }, [
+    deliverDelegationWakes,
+    deliverDelegationDispatches,
+    setDelegationState,
+    setDelegatedSessions,
+  ]);
 
   return null;
 }

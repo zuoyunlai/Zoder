@@ -29,6 +29,9 @@ afterEach(() => {
   useAppStore.setState({
     deliverDelegationWakes: originalWakes,
     deliverDelegationDispatches: originalDispatches,
+    delegationAsks: [],
+    delegationGates: [],
+    delegatedSessions: {},
   });
   vi.clearAllMocks();
 });
@@ -136,6 +139,20 @@ describe("DelegationDispatcher", () => {
       { threadId: "c1", acpSessionId: "child-session" },
     ]);
     expect(dispatches).toHaveBeenCalledWith(tasks, dispatchesList, threads);
+    expect(useAppStore.getState().delegatedSessions).toEqual({
+      "beta:child-session": "Child",
+    });
+    expect(useAppStore.getState().delegationAsks).toEqual([
+      {
+        messageId: "ask-1",
+        taskId: undefined,
+        dispatchId: undefined,
+        threadId: undefined,
+        body: "question",
+        answer: undefined,
+        answeredBy: undefined,
+      },
+    ]);
   });
 
   it("does nothing outside Tauri", async () => {

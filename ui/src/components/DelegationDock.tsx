@@ -12,6 +12,8 @@ import type {
   DelegationThreadNode,
 } from "../delegation";
 import {
+  childThreadTitles,
+  mapDelegationAsks,
   toDelegationNodes as toNodes,
   type OrchestrationFile,
 } from "../delegationRuntime";
@@ -41,28 +43,11 @@ export function DelegationDock({ rootThreadId }: { rootThreadId: string }) {
         invoke<OrchestrationFile>("orchestration_list"),
       ]);
       const nodes = toNodes(file.threads, rootThreadId);
-      const childMap: Record<string, string> = {};
-      for (const thread of file.threads) {
-        if (thread.parentThreadId && thread.acpSessionId) {
-          childMap[`${thread.backendId}:${thread.acpSessionId}`] = thread.title;
-        }
-      }
-      const mappedAsks: DelegationAsk[] = orchestration.messages
-        .filter((message) => message.kind === "ask" && !message.answer)
-        .map((message) => {
-          const dispatch = orchestration.dispatches.find(
-            (item) => item.dispatchId === message.dispatchId,
-          );
-          return {
-            messageId: message.messageId,
-            taskId: message.taskId,
-            dispatchId: message.dispatchId,
-            threadId: dispatch?.threadId,
-            body: message.body,
-            answer: message.answer,
-            answeredBy: message.answeredBy,
-          };
-        });
+      const childMap = childThreadTitles(file.threads);
+      const mappedAsks: DelegationAsk[] = mapDelegationAsks(
+        orchestration.messages,
+        orchestration.dispatches,
+      );
       setThreads(nodes);
       setTasks(orchestration.tasks);
       setDispatches(orchestration.dispatches);
