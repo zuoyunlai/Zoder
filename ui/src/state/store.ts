@@ -1205,10 +1205,12 @@ function createState(
   }
 
   function markSessionAttentionRead(sessionId: string) {
+    const scope = backendScope();
     let changed = false;
     attentionItems = attentionItems.map((item) => {
       if (
         item.sessionId === sessionId &&
+        (item.backendId === undefined || item.backendId === scope) &&
         !isTransientAttentionKind(item.kind) &&
         !item.read
       ) {

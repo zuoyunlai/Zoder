@@ -34,6 +34,7 @@ import { AttentionCenter } from "./components/AttentionCenter";
 import { DelegationDock } from "./components/DelegationDock";
 import { HandoffPreview } from "./components/HandoffPreview";
 import { TerminalBackendPanel } from "./components/TerminalBackendPanel";
+import { BackendProtectionNotice } from "./components/BackendProtectionNotice";
 import { ContinuationPreview } from "./components/ContinuationPreview";
 import { NewProjectDialog } from "./components/NewProjectDialog";
 import { ArchiveManager } from "./components/ArchiveManager";
@@ -405,8 +406,8 @@ export default function App() {
   );
   const dismissAttention = useAppStore((state) => state.dismissAttention);
   const attentionBySession = useMemo(
-    () => attentionKindsBySession(attention),
-    [attention],
+    () => attentionKindsBySession(attention, backendStatus?.activeId),
+    [attention, backendStatus?.activeId],
   );
   const init = useAppStore((state) => state.init);
   const newSession = useAppStore((state) => state.newSession);
@@ -2023,6 +2024,8 @@ export default function App() {
               onTrust={() => void trustWorkspaceFromBanner()}
               onExplain={() => setTrustExplainOpen(true)}
             />
+
+            <BackendProtectionNotice kind={backendStatus?.kind} />
 
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
               {visibleGuardrails.length > 0 ? (

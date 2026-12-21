@@ -2128,6 +2128,11 @@ const EN: Record<string, string> = {
   "有损：仅包含用户与助手文本，不含推理、工具输出和附件；源线程 {source} 会保留。":
     "Lossy: only user and assistant text is included — no reasoning, tool output or attachments; source thread {source} is kept.",
   "目标后端": "Target backend",
+  "外部后端保护范围": "External backend protection scope",
+  "外部后端以当前用户权限运行，不继承 Zoder 的 goose 补丁：工作区信任、命令策略和工具输出脱敏需由你自行把关。":
+    "External backends run with your user privileges and do not inherit Zoder's goose patches: review workspace trust, command policy and tool-output redaction yourself.",
+  "Zoder 桥仍提供：MCP 凭据在桥内解析且不写入日志、方法级审计、按后端隔离的审批路由与 Zoder MCP 授权。":
+    "The Zoder bridge still provides: MCP credential resolution without logging, method-level audit, backend-isolated approval routing and Zoder MCP grants.",
   "有损接力": "Lossy handoff",
   "有损接力：{source}": "Lossy handoff: {source}",
   "请选择接力目标后端": "Select a handoff target backend",

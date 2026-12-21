@@ -228,6 +228,22 @@ describe("attention items", () => {
       s2: ["error"],
     });
   });
+
+  it("filters attention badges and removals by owning backend", () => {
+    const items = [
+      item({ id: "a1", sessionId: "s1", kind: "permission", backendId: "alpha" }),
+      item({ id: "b1", sessionId: "s1", kind: "error", backendId: "beta" }),
+    ];
+    expect(attentionKindsBySession(items, "alpha")).toEqual({
+      s1: ["permission"],
+    });
+    expect(attentionKindsBySession(items, "beta")).toEqual({
+      s1: ["error"],
+    });
+    expect(
+      removeAttentionForSession(items, "s1", "permission", "alpha"),
+    ).toEqual([items[1]]);
+  });
 });
 
 describe("attention persistence", () => {

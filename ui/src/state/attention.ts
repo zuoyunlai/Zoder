@@ -168,10 +168,18 @@ export function unreadAttentionCount(items: AttentionItem[]): number {
 
 export function attentionKindsBySession(
   items: AttentionItem[],
+  backendId?: string,
 ): Record<string, AttentionKind[]> {
   const grouped: Record<string, AttentionKind[]> = {};
   for (const item of items) {
     if (item.read) continue;
+    if (
+      backendId &&
+      item.backendId !== undefined &&
+      item.backendId !== backendId
+    ) {
+      continue;
+    }
     const kinds = (grouped[item.sessionId] ??= []);
     if (!kinds.includes(item.kind)) kinds.push(item.kind);
   }
