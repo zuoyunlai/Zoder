@@ -3,6 +3,7 @@ import { hasEnglishTranslation } from "./i18n";
 import {
   backendProfileKey,
   describeBackendTarget,
+  isAcpBackendProfile,
   shortFingerprint,
   type BackendProfile,
   type BackendTransport,
@@ -171,6 +172,26 @@ describe("backendProfileKey", () => {
     for (const variant of variants) {
       expect(backendProfileKey(variant)).not.toBe(base);
     }
+  });
+
+  it("keeps terminal-hosted profiles out of structured ACP pickers", () => {
+    expect(
+      isAcpBackendProfile({ id: "bundled", name: "goose", transport: { kind: "bundled" } }),
+    ).toBe(true);
+    expect(isAcpBackendProfile({ id: "claude", name: "Claude", transport: stdio })).toBe(true);
+    expect(
+      isAcpBackendProfile({
+        id: "cli",
+        name: "CLI",
+        transport: {
+          kind: "terminal",
+          command: "node",
+          args: ["agent.mjs"],
+          cwd: "",
+          envNames: [],
+        },
+      }),
+    ).toBe(false);
   });
 
   it("keyed on the URL for a WebSocket profile", () => {

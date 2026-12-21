@@ -42,6 +42,14 @@ export type BackendProfile = {
   trustedHash?: string | null;
 };
 
+/**
+ * Terminal-hosted profiles do not speak ACP and are started from the managed
+ * terminal panel, so structured chat/fanout pickers must not offer them.
+ */
+export function isAcpBackendProfile(profile: BackendProfile): boolean {
+  return profile.transport.kind !== "terminal";
+}
+
 /** The `initialize` handshake a live stdio probe reported (FR-008). */
 export type BackendLiveTestView = {
   agentName?: string | null;

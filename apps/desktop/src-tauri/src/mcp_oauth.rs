@@ -412,7 +412,7 @@ fn store_tokens(host_id: &str, server_id: &str, tokens: &TokenSet) -> Result<(),
     Ok(())
 }
 
-fn clear_tokens(host_id: &str, server_id: &str) {
+pub(crate) fn clear_tokens(host_id: &str, server_id: &str) {
     for kind in [
         "token",
         "refresh",

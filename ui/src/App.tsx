@@ -21,7 +21,10 @@ import type {
   MentionEntry,
 } from "./components/Composer";
 import { listBackends, setDefaultBackend } from "./backendAdmin";
-import type { BackendListView } from "./backendProfiles";
+import {
+  isAcpBackendProfile,
+  type BackendListView,
+} from "./backendProfiles";
 import { BranchChip } from "./components/BranchChip";
 import { SessionBranchChip } from "./components/SessionBranchChip";
 import { ExtensionChip } from "./components/ExtensionChip";
@@ -260,12 +263,16 @@ export default function App() {
     if (!multiBackendEnabled || !backendList) return undefined;
     const options = [
       { value: BUNDLED_BACKEND_ID, label: t("内置 goose") },
-      ...backendList.profiles.map((profile) => ({
-        value: profile.id,
-        label: profile.name,
-      })),
+      ...backendList.profiles
+        .filter(isAcpBackendProfile)
+        .map((profile) => ({
+          value: profile.id,
+          label: profile.name,
+        })),
     ];
-    const value = backendList.activeId;
+    const value = options.some((option) => option.value === backendList.activeId)
+      ? backendList.activeId
+      : BUNDLED_BACKEND_ID;
     return {
       value,
       label: options.find((option) => option.value === value)?.label ?? value,
@@ -284,8 +291,7 @@ export default function App() {
       ...(backendList?.profiles ?? [])
         .filter(
           (profile) =>
-            profile.transport.kind !== "terminal" &&
-            Boolean(profile.trustedHash),
+            isAcpBackendProfile(profile) && Boolean(profile.trustedHash),
         )
         .map((profile) => ({
           backendId: profile.id,
@@ -300,10 +306,12 @@ export default function App() {
     return {
       backends: [
         { value: BUNDLED_BACKEND_ID, label: t("内置 goose") },
-        ...backendList.profiles.map((profile) => ({
-          value: profile.id,
-          label: profile.name,
-        })),
+        ...backendList.profiles
+          .filter(isAcpBackendProfile)
+          .map((profile) => ({
+            value: profile.id,
+            label: profile.name,
+          })),
       ],
       selected: fanoutBackends,
       onChange: setFanoutBackends,

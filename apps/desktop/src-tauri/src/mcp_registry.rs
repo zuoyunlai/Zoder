@@ -299,11 +299,44 @@ pub fn upsert_entry(root: &Path, entry: McpRegistryEntry) -> Result<McpRegistryF
     })
 }
 
+pub fn credential_fields(entry: &McpRegistryEntry) -> Vec<String> {
+    entry
+        .env_names
+        .iter()
+        .map(|name| format!("env.{name}"))
+        .chain(
+            entry
+                .header_names
+                .iter()
+                .map(|name| format!("header.{name}")),
+        )
+        .collect()
+}
+
+/// True when any backend/workspace grant still references this server.
+pub fn has_grants_for_server(grants: &McpGrantsFile, host_id: &str, server_id: &str) -> bool {
+    grants
+        .grants
+        .iter()
+        .any(|grant| grant.host_id == host_id && grant.server_id == server_id)
+}
+
+#[cfg(test)]
 pub fn delete_entry(
     root: &Path,
     host_id: &str,
     server_id: &str,
 ) -> Result<McpRegistryFile, String> {
+    delete_entry_with_removed(root, host_id, server_id).map(|(registry, _)| registry)
+}
+
+/// Deletes an entry and its grants under both file locks and also returns the
+/// removed entry so the caller can clear credentials stored outside the registry.
+pub fn delete_entry_with_removed(
+    root: &Path,
+    host_id: &str,
+    server_id: &str,
+) -> Result<(McpRegistryFile, Option<McpRegistryEntry>), String> {
     let registry_file = registry_path(root);
     let grants_file = grants_path(root);
     // Hold both locks for the whole read-modify-write so a concurrent
@@ -312,6 +345,11 @@ pub fn delete_entry(
     crate::persist::with_file_locks(&[&registry_file, &grants_file], || {
         let mut registry = load_registry(root)?;
         let mut grants = load_grants(root)?;
+        let removed = registry
+            .entries
+            .iter()
+            .find(|entry| entry.host_id == host_id && entry.server_id == server_id)
+            .cloned();
         registry
             .entries
             .retain(|entry| !(entry.host_id == host_id && entry.server_id == server_id));
@@ -324,7 +362,7 @@ pub fn delete_entry(
         // with fewer grants, never a grant pointing at a deleted server.
         crate::persist::save_json_unlocked(&grants_file, &grants, MAX_BYTES)?;
         crate::persist::save_json_unlocked(&registry_file, &registry, MAX_BYTES)?;
-        Ok(registry)
+        Ok((registry, removed))
     })
 }
 
@@ -558,7 +596,22 @@ pub fn mcp_registry_save(entry: McpRegistryEntry) -> Result<McpRegistryFile, Str
 #[tauri::command]
 pub fn mcp_registry_delete(host_id: String, server_id: String) -> Result<McpRegistryFile, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
-    delete_entry(&crate::data_root()?, &host_id, &server_id)
+    let root = crate::data_root()?;
+    let (registry, removed) = delete_entry_with_removed(&root, &host_id, &server_id)?;
+    if let Some(entry) = removed {
+        for field in credential_fields(&entry) {
+            if let Err(error) = crate::secrets::clear_mcp_secret(&host_id, &server_id, &field) {
+                crate::log_warn!(
+                    "mcp",
+                    "failed to clear MCP secret {host_id}/{server_id}/{field}: {error}"
+                );
+            }
+        }
+        if entry.oauth {
+            crate::mcp_oauth::clear_tokens(&host_id, &server_id);
+        }
+    }
+    Ok(registry)
 }
 
 #[tauri::command(async)]
@@ -621,13 +674,29 @@ pub fn mcp_grant_clear(
     server_id: String,
 ) -> Result<McpGrantsFile, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
-    grant_clear(
-        &crate::data_root()?,
+    let root = crate::data_root()?;
+    let grants = grant_clear(
+        &root,
         &host_id,
         &backend_id,
         workspace_id.as_deref(),
         &server_id,
-    )
+    )?;
+    if !has_grants_for_server(&grants, &host_id, &server_id) {
+        let oauth_entry = load_registry(&root)
+            .ok()
+            .and_then(|registry| {
+                registry
+                    .entries
+                    .into_iter()
+                    .find(|entry| entry.host_id == host_id && entry.server_id == server_id)
+            })
+            .is_some_and(|entry| entry.oauth);
+        if oauth_entry {
+            crate::mcp_oauth::clear_tokens(&host_id, &server_id);
+        }
+    }
+    Ok(grants)
 }
 
 #[tauri::command]
@@ -884,6 +953,32 @@ mod tests {
             .entries
             .iter()
             .any(|item| item.server_id == "files"));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn deleted_entry_is_returned_for_credential_cleanup_and_grant_presence_is_detected() {
+        let root = temp_root("delete-cleanup");
+        let mut entry = entry("files", "npx");
+        entry.env_names = vec!["API_KEY".to_string()];
+        entry.header_names = vec!["Authorization".to_string()];
+        assert_eq!(
+            credential_fields(&entry),
+            vec![
+                "env.API_KEY".to_string(),
+                "header.Authorization".to_string()
+            ]
+        );
+        upsert_entry(&root, entry.clone()).unwrap();
+        let grants = grant_set(&root, "local", "claude", None, "files", None).unwrap();
+        assert!(has_grants_for_server(&grants, "local", "files"));
+        let (registry, removed) = delete_entry_with_removed(&root, "local", "files").unwrap();
+        assert!(registry.entries.is_empty());
+        assert_eq!(removed, Some(entry));
+        let remaining = load_grants(&root).unwrap();
+        assert!(!has_grants_for_server(&remaining, "local", "files"));
+        let (_, removed_again) = delete_entry_with_removed(&root, "local", "files").unwrap();
+        assert!(removed_again.is_none());
         fs::remove_dir_all(root).ok();
     }
 
