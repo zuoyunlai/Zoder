@@ -37,6 +37,7 @@ use serde::Serialize;
 use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 use tauri::State;
@@ -885,6 +886,9 @@ struct CachedChannel {
 #[derive(Clone, Default)]
 pub struct SftpState {
     slot: std::sync::Arc<Mutex<Option<CachedChannel>>>,
+    /// Bumped whenever `close_all` retires the session so an authorized read
+    /// waiting for the lock cannot open a fresh `ssh.exe` after disconnect.
+    authority_epoch: std::sync::Arc<AtomicU64>,
 }
 
 impl SftpState {
@@ -892,6 +896,10 @@ impl SftpState {
         self.slot
             .lock()
             .map_err(|_| "远程文件通道状态不可用".to_string())
+    }
+
+    pub fn authorization_epoch(&self) -> u64 {
+        self.authority_epoch.load(Ordering::SeqCst)
     }
 
     /// Runs `use_channel` against the channel for `profile_id`, opening one when
@@ -907,9 +915,13 @@ impl SftpState {
         &self,
         profile_id: &str,
         transport: &BackendTransport,
+        authorized_epoch: u64,
         use_channel: impl FnOnce(&mut SftpChannel) -> Result<R, String>,
     ) -> Result<R, String> {
         let mut guard = self.lock()?;
+        if authorized_epoch != self.authorization_epoch() {
+            return Err("远程文件会话已断开，请重新连接".to_string());
+        }
         let mut retired: Vec<CachedChannel> = Vec::new();
 
         let reusable = matches!(
@@ -976,7 +988,17 @@ impl SftpState {
     /// released; the only thing that can make this wait is an in-flight request,
     /// which itself ends at the request timeout.
     pub fn close_all(&self) {
-        let retired = self.lock().ok().and_then(|mut guard| guard.take());
+        let retired = match self.lock() {
+            Ok(mut guard) => {
+                let taken = guard.take();
+                self.authority_epoch.fetch_add(1, Ordering::SeqCst);
+                taken
+            }
+            Err(_) => {
+                self.authority_epoch.fetch_add(1, Ordering::SeqCst);
+                None
+            }
+        };
         // The slot is released before the child is reaped, so a wedged
         // `terminate` can never block another caller's lock acquisition.
         if let Some(mut cached) = retired {
@@ -1130,8 +1152,9 @@ pub async fn remote_fs_list(
 ) -> Result<RemoteListing, String> {
     let transport = authorize_remote_read(&profile_id, &backend)?;
     let sftp = (*sftp).clone();
+    let authorized_epoch = sftp.authorization_epoch();
     tauri::async_runtime::spawn_blocking(move || {
-        sftp.with_channel(&profile_id, &transport, |channel| {
+        sftp.with_channel(&profile_id, &transport, authorized_epoch, |channel| {
             let dir = resolve_within(channel.root(), &path)?;
             let (entries, truncated) = channel.read_dir(&dir, MAX_LIST_ENTRIES)?;
             Ok(RemoteListing {
@@ -1160,8 +1183,9 @@ pub async fn remote_fs_read_text(
 ) -> Result<RemoteTextFile, String> {
     let transport = authorize_remote_read(&profile_id, &backend)?;
     let sftp = (*sftp).clone();
+    let authorized_epoch = sftp.authorization_epoch();
     tauri::async_runtime::spawn_blocking(move || {
-        sftp.with_channel(&profile_id, &transport, |channel| {
+        sftp.with_channel(&profile_id, &transport, authorized_epoch, |channel| {
             let target = resolve_within(channel.root(), &path)?;
             let text = channel.read_text(&target)?;
             Ok(RemoteTextFile { path: target, text })
@@ -1181,8 +1205,9 @@ pub async fn remote_fs_stat(
 ) -> Result<RemoteEntryView, String> {
     let transport = authorize_remote_read(&profile_id, &backend)?;
     let sftp = (*sftp).clone();
+    let authorized_epoch = sftp.authorization_epoch();
     tauri::async_runtime::spawn_blocking(move || {
-        sftp.with_channel(&profile_id, &transport, |channel| {
+        sftp.with_channel(&profile_id, &transport, authorized_epoch, |channel| {
             let target = resolve_within(channel.root(), &path)?;
             let attrs = channel.stat(&target)?;
             Ok(attrs_view(&target, &attrs))
@@ -1203,8 +1228,11 @@ pub async fn remote_fs_realpath(
 ) -> Result<String, String> {
     let transport = authorize_remote_read(&profile_id, &backend)?;
     let sftp = (*sftp).clone();
+    let authorized_epoch = sftp.authorization_epoch();
     tauri::async_runtime::spawn_blocking(move || {
-        sftp.with_channel(&profile_id, &transport, |channel| channel.realpath(&path))
+        sftp.with_channel(&profile_id, &transport, authorized_epoch, |channel| {
+            channel.realpath(&path)
+        })
     })
     .await
     .map_err(|error| error.to_string())?
@@ -1756,8 +1784,9 @@ mod tests {
     #[test]
     fn a_channel_that_never_opened_is_not_cached() {
         let state = SftpState::default();
+        let epoch = state.authorization_epoch();
         let err = state
-            .with_channel("ssh-prod", &BackendTransport::Bundled, |channel| {
+            .with_channel("ssh-prod", &BackendTransport::Bundled, epoch, |channel| {
                 channel.stat("/srv/app")
             })
             .expect_err("a non-SSH profile cannot carry an SFTP channel");
@@ -1767,6 +1796,27 @@ mod tests {
             "a failed open left an entry behind"
         );
         state.close_all();
+        state.close_all();
+    }
+
+    #[test]
+    fn stale_authorization_epoch_is_refused_before_opening_a_channel() {
+        let state = SftpState::default();
+        let authorized_epoch = state.authorization_epoch();
+        state.close_all();
+        let err = state
+            .with_channel(
+                "ssh-prod",
+                &BackendTransport::Bundled,
+                authorized_epoch,
+                |channel| channel.stat("/srv/app"),
+            )
+            .expect_err("a request authorized before disconnect must not open a channel");
+        assert!(err.contains("远程文件会话已断开"), "{err}");
+        assert!(
+            state.lock().unwrap().is_none(),
+            "a stale request must not cache a new channel"
+        );
         state.close_all();
     }
 
