@@ -140,18 +140,37 @@ describe("ContextInspector", () => {
     await waitFor(() =>
       expect(screen.getByText("查看归档")).toBeInTheDocument(),
     );
-    expect(transcriptMocks.list).toHaveBeenCalledWith("s1");
+    expect(transcriptMocks.list).toHaveBeenCalledWith("s1", undefined);
 
     fireEvent.click(screen.getByRole("button", { name: "查看归档" }));
 
     await waitFor(() =>
-      expect(transcriptMocks.read).toHaveBeenCalledWith("s1", "1-abc"),
+      expect(transcriptMocks.read).toHaveBeenCalledWith(
+        "s1",
+        "1-abc",
+        undefined,
+      ),
     );
     expect(
       await screen.findByText(/显示时已脱敏，文件保存在应用数据目录/),
     ).toBeInTheDocument();
     expect(screen.queryByText(new RegExp(SECRET))).not.toBeInTheDocument();
     expect(screen.getByText(/\*{20,}/)).toBeInTheDocument();
+  });
+
+  it("loads archives for the owning backend", async () => {
+    renderInspector(
+      <ContextInspector
+        report={report}
+        sessionId="s1"
+        backendId="alpha"
+        onClose={() => {}}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(transcriptMocks.list).toHaveBeenCalledWith("s1", "alpha"),
+    );
   });
 
   it("closes with the button and Escape", () => {

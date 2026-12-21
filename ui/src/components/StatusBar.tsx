@@ -17,6 +17,7 @@ export interface StatusBarProps {
   onLoadContextReport?: () => void;
   messageItems?: TranscriptItem[];
   sessionId?: string | null;
+  backendId?: string;
   indexing?: boolean;
   onUndoFiles?: () => void;
 }
@@ -49,6 +50,7 @@ export function StatusBar({
   onLoadContextReport,
   messageItems,
   sessionId,
+  backendId,
   indexing = false,
   onUndoFiles,
 }: StatusBarProps) {
@@ -281,10 +283,11 @@ export function StatusBar({
       ) : null}
       {inspectorOpen && contextReport ? (
         <ContextInspector
-          key={sessionId ?? "no-session"}
+          key={`${backendId ?? ""}:${sessionId ?? "no-session"}`}
           report={contextReport}
           messageItems={items}
           sessionId={sessionId}
+          backendId={backendId}
           onClose={() => setInspectorOpen(false)}
         />
       ) : null}

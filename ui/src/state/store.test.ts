@@ -955,6 +955,7 @@ describe("app store sessions", () => {
     expect(transcriptMocks.writeTranscriptArchive).toHaveBeenCalledWith(
       sessionId,
       "{}",
+      "bundled",
     );
 
     connection.emitCustom({

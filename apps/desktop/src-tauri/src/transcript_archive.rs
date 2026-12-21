@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MAX_ARCHIVE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ARCHIVES_PER_SESSION: usize = 20;
 const MAX_SESSION_ID: usize = 200;
+const MAX_BACKEND_ID: usize = 200;
 const ARCHIVE_DIR: &str = "transcripts";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,11 +25,23 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn session_dir(root: &Path, session_id: &str) -> Result<PathBuf, String> {
+fn session_dir(root: &Path, session_id: &str, backend_id: Option<&str>) -> Result<PathBuf, String> {
     if session_id.trim().is_empty() || session_id.chars().count() > MAX_SESSION_ID {
         return Err("会话标识无效".to_string());
     }
-    Ok(root.join(ARCHIVE_DIR).join(fnv_hex(session_id)))
+    let key = match backend_id
+        .map(str::trim)
+        .filter(|backend| !backend.is_empty() && *backend != "bundled")
+    {
+        None => session_id.to_string(),
+        Some(backend) => {
+            if backend.chars().count() > MAX_BACKEND_ID {
+                return Err("后端标识无效".to_string());
+            }
+            format!("{backend}\u{1f}{session_id}")
+        }
+    };
+    Ok(root.join(ARCHIVE_DIR).join(fnv_hex(&key)))
 }
 
 fn valid_id(id: &str) -> bool {
@@ -42,9 +55,19 @@ fn created_at_from_id(id: &str) -> u64 {
         .unwrap_or(0)
 }
 
+#[cfg(test)]
 pub(crate) fn write_at(
     root: &Path,
     session_id: &str,
+    content: &str,
+) -> Result<TranscriptArchiveMeta, String> {
+    write_scoped_at(root, session_id, None, content)
+}
+
+pub(crate) fn write_scoped_at(
+    root: &Path,
+    session_id: &str,
+    backend_id: Option<&str>,
     content: &str,
 ) -> Result<TranscriptArchiveMeta, String> {
     if content.trim().is_empty() {
@@ -53,14 +76,14 @@ pub(crate) fn write_at(
     if content.len() > MAX_ARCHIVE_BYTES {
         return Err("归档内容超过 16 MB".to_string());
     }
-    let dir = session_dir(root, session_id)?;
+    let dir = session_dir(root, session_id, backend_id)?;
     fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let created_at = now_ms();
     let id = format!("{created_at}-{}", crate::goose::generate_token());
     let bytes = content.as_bytes();
     crate::fsutil::atomic_write(&dir.join(format!("{id}.json")), bytes)
         .map_err(|error| error.to_string())?;
-    prune_at(root, session_id)?;
+    prune_at(root, session_id, backend_id)?;
     Ok(TranscriptArchiveMeta {
         id,
         created_at,
@@ -68,8 +91,17 @@ pub(crate) fn write_at(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn list_at(root: &Path, session_id: &str) -> Result<Vec<TranscriptArchiveMeta>, String> {
-    let dir = session_dir(root, session_id)?;
+    list_scoped_at(root, session_id, None)
+}
+
+pub(crate) fn list_scoped_at(
+    root: &Path,
+    session_id: &str,
+    backend_id: Option<&str>,
+) -> Result<Vec<TranscriptArchiveMeta>, String> {
+    let dir = session_dir(root, session_id, backend_id)?;
     let entries = match fs::read_dir(&dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -100,11 +132,21 @@ pub(crate) fn list_at(root: &Path, session_id: &str) -> Result<Vec<TranscriptArc
     Ok(archives)
 }
 
+#[cfg(test)]
 pub(crate) fn read_at(root: &Path, session_id: &str, id: &str) -> Result<String, String> {
+    read_scoped_at(root, session_id, None, id)
+}
+
+pub(crate) fn read_scoped_at(
+    root: &Path,
+    session_id: &str,
+    backend_id: Option<&str>,
+    id: &str,
+) -> Result<String, String> {
     if !valid_id(id) {
         return Err("归档标识无效".to_string());
     }
-    let path = session_dir(root, session_id)?.join(format!("{id}.json"));
+    let path = session_dir(root, session_id, backend_id)?.join(format!("{id}.json"));
     let bytes = fs::read(&path).map_err(|error| error.to_string())?;
     if bytes.len() > MAX_ARCHIVE_BYTES {
         return Err("归档内容超过 16 MB".to_string());
@@ -112,9 +154,9 @@ pub(crate) fn read_at(root: &Path, session_id: &str, id: &str) -> Result<String,
     String::from_utf8(bytes).map_err(|_| "归档不是有效的 UTF-8".to_string())
 }
 
-fn prune_at(root: &Path, session_id: &str) -> Result<(), String> {
-    let archives = list_at(root, session_id)?;
-    let dir = session_dir(root, session_id)?;
+fn prune_at(root: &Path, session_id: &str, backend_id: Option<&str>) -> Result<(), String> {
+    let archives = list_scoped_at(root, session_id, backend_id)?;
+    let dir = session_dir(root, session_id, backend_id)?;
     for archive in archives.into_iter().skip(MAX_ARCHIVES_PER_SESSION) {
         let _ = fs::remove_file(dir.join(format!("{}.json", archive.id)));
     }
@@ -129,18 +171,26 @@ fn root() -> Result<PathBuf, String> {
 pub fn archive_transcript_write(
     session_id: String,
     content: String,
+    backend_id: Option<String>,
 ) -> Result<TranscriptArchiveMeta, String> {
-    write_at(&root()?, &session_id, &content)
+    write_scoped_at(&root()?, &session_id, backend_id.as_deref(), &content)
 }
 
 #[tauri::command(async)]
-pub fn archive_transcript_list(session_id: String) -> Result<Vec<TranscriptArchiveMeta>, String> {
-    list_at(&root()?, &session_id)
+pub fn archive_transcript_list(
+    session_id: String,
+    backend_id: Option<String>,
+) -> Result<Vec<TranscriptArchiveMeta>, String> {
+    list_scoped_at(&root()?, &session_id, backend_id.as_deref())
 }
 
 #[tauri::command(async)]
-pub fn archive_transcript_read(session_id: String, id: String) -> Result<String, String> {
-    read_at(&root()?, &session_id, &id)
+pub fn archive_transcript_read(
+    session_id: String,
+    id: String,
+    backend_id: Option<String>,
+) -> Result<String, String> {
+    read_scoped_at(&root()?, &session_id, backend_id.as_deref(), &id)
 }
 
 #[cfg(test)]
@@ -204,6 +254,36 @@ mod tests {
         assert!(write_at(&root, "s", &oversized).is_err());
         assert!(read_at(&root, "s", "../escape").is_err());
         assert!(read_at(&root, "s", "not-a-valid-id!").is_err());
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn separates_archives_for_colliding_session_ids_across_backends() {
+        let root = temp_root();
+        let legacy = write_at(&root, "shared", "legacy").unwrap();
+        let bundled = write_scoped_at(&root, "shared", Some("bundled"), "bundled").unwrap();
+        let alpha = write_scoped_at(&root, "shared", Some("alpha"), "alpha").unwrap();
+        let beta = write_scoped_at(&root, "shared", Some("beta"), "beta").unwrap();
+
+        assert_eq!(list_at(&root, "shared").unwrap().len(), 2);
+        assert_eq!(
+            read_scoped_at(&root, "shared", Some("bundled"), &bundled.id).unwrap(),
+            "bundled"
+        );
+        assert_eq!(
+            read_scoped_at(&root, "shared", Some("alpha"), &alpha.id).unwrap(),
+            "alpha"
+        );
+        assert_eq!(
+            read_scoped_at(&root, "shared", Some("beta"), &beta.id).unwrap(),
+            "beta"
+        );
+        assert!(read_at(&root, "shared", &alpha.id).is_err());
+        assert!(list_scoped_at(&root, "shared", Some("alpha"))
+            .unwrap()
+            .iter()
+            .all(|archive| archive.id != legacy.id && archive.id != beta.id));
 
         fs::remove_dir_all(root).ok();
     }

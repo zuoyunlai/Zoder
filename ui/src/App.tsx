@@ -2215,6 +2215,7 @@ export default function App() {
           contextReport={contextReport}
           onLoadContextReport={() => void loadContextReport()}
           sessionId={currentId}
+          backendId={activeBackendId}
           indexing={symbolIndexing}
           onUndoFiles={
             isTauri() ? () => void undoLastTurnFiles() : undefined

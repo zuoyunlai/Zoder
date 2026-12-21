@@ -88,12 +88,14 @@ export function transcriptArchiveContent(
 export async function writeTranscriptArchive(
   sessionId: string,
   content: string,
+  backendId?: string,
 ): Promise<TranscriptArchiveMeta | null> {
   if (!isTauri() || !sessionId) return null;
   try {
     return await invoke<TranscriptArchiveMeta>("archive_transcript_write", {
       sessionId,
       content,
+      backendId: backendId ?? null,
     });
   } catch (error) {
     logWarn("transcripts", error);
@@ -103,12 +105,13 @@ export async function writeTranscriptArchive(
 
 export async function listTranscriptArchives(
   sessionId: string,
+  backendId?: string,
 ): Promise<TranscriptArchiveMeta[]> {
   if (!isTauri() || !sessionId) return [];
   try {
     const archives = await invoke<TranscriptArchiveMeta[]>(
       "archive_transcript_list",
-      { sessionId },
+      { sessionId, backendId: backendId ?? null },
     );
     return Array.isArray(archives) ? archives : [];
   } catch (error) {
@@ -120,10 +123,15 @@ export async function listTranscriptArchives(
 export async function readTranscriptArchive(
   sessionId: string,
   id: string,
+  backendId?: string,
 ): Promise<string | null> {
   if (!isTauri() || !sessionId || !id) return null;
   try {
-    return await invoke<string>("archive_transcript_read", { sessionId, id });
+    return await invoke<string>("archive_transcript_read", {
+      sessionId,
+      id,
+      backendId: backendId ?? null,
+    });
   } catch (error) {
     logWarn("transcripts", error);
     return null;

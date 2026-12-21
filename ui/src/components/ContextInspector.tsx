@@ -16,6 +16,7 @@ export interface ContextInspectorProps {
   report: ContextReport;
   messageItems?: TranscriptItem[];
   sessionId?: string | null;
+  backendId?: string;
   onClose: () => void;
 }
 
@@ -33,6 +34,7 @@ export function ContextInspector({
   report,
   messageItems,
   sessionId,
+  backendId,
   onClose,
 }: ContextInspectorProps) {
   const t = useT();
@@ -59,17 +61,17 @@ export function ContextInspector({
       setArchives([]);
       return;
     }
-    void listTranscriptArchives(sessionId).then((list) => {
+    void listTranscriptArchives(sessionId, backendId).then((list) => {
       if (alive) setArchives(list);
     });
     return () => {
       alive = false;
     };
-  }, [sessionId]);
+  }, [sessionId, backendId]);
 
   async function viewArchive(id: string) {
     if (!sessionId) return;
-    const content = await readTranscriptArchive(sessionId, id);
+    const content = await readTranscriptArchive(sessionId, id, backendId);
     if (content === null) {
       setArchiveError(true);
       return;

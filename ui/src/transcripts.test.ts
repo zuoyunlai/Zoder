@@ -109,12 +109,14 @@ describe("transcripts", () => {
     expect(invokeMock).toHaveBeenCalledWith("archive_transcript_write", {
       sessionId: "session-1",
       content: "{}",
+      backendId: null,
     });
 
     invokeMock.mockResolvedValueOnce([meta]);
     expect(await listTranscriptArchives("session-1")).toEqual([meta]);
     expect(invokeMock).toHaveBeenCalledWith("archive_transcript_list", {
       sessionId: "session-1",
+      backendId: null,
     });
 
     invokeMock.mockResolvedValueOnce("archived");
@@ -122,6 +124,35 @@ describe("transcripts", () => {
     expect(invokeMock).toHaveBeenCalledWith("archive_transcript_read", {
       sessionId: "session-1",
       id: "1-abc",
+      backendId: null,
+    });
+  });
+
+  it("passes the owning backend when archiving colliding session ids", async () => {
+    const meta = { id: "2-def", createdAt: 2, bytes: 3 };
+    invokeMock.mockResolvedValueOnce(meta);
+    expect(
+      await writeTranscriptArchive("session-1", "{}", "alpha"),
+    ).toEqual(meta);
+    expect(invokeMock).toHaveBeenCalledWith("archive_transcript_write", {
+      sessionId: "session-1",
+      content: "{}",
+      backendId: "alpha",
+    });
+
+    invokeMock.mockResolvedValueOnce([meta]);
+    await listTranscriptArchives("session-1", "alpha");
+    expect(invokeMock).toHaveBeenCalledWith("archive_transcript_list", {
+      sessionId: "session-1",
+      backendId: "alpha",
+    });
+
+    invokeMock.mockResolvedValueOnce("archived");
+    await readTranscriptArchive("session-1", "2-def", "alpha");
+    expect(invokeMock).toHaveBeenCalledWith("archive_transcript_read", {
+      sessionId: "session-1",
+      id: "2-def",
+      backendId: "alpha",
     });
   });
 

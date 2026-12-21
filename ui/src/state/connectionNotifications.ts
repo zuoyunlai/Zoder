@@ -450,6 +450,7 @@ export function registerConnectionNotifications(
           void writeTranscriptArchive(
             sessionId,
             transcriptArchiveContent(sessionId, items),
+            connectionBackendId,
           );
         }
         patchActiveSession(
