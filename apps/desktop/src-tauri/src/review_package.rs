@@ -194,12 +194,49 @@ fn review_package_with_limits(
     })
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewPackageResult {
     pub path: String,
     pub bytes: usize,
     pub truncated: bool,
+}
+
+fn ensure_review_directory(
+    workspace: &Path,
+) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+    let root = workspace
+        .canonicalize()
+        .map_err(|error| format!("无法解析工作区：{error}"))?;
+    if !root.is_dir() {
+        return Err("工作区不是目录".to_string());
+    }
+    let mut directory = root.clone();
+    for component in [".zoder", "sdd", "reviews"] {
+        let candidate = directory.join(component);
+        match fs::symlink_metadata(&candidate) {
+            Ok(metadata) => {
+                if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                    return Err("审查包目录必须位于工作区内且不能是链接".to_string());
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&candidate)
+                    .map_err(|error| format!("无法创建审查包目录：{error}"))?;
+            }
+            Err(error) => {
+                return Err(format!("无法检查审查包目录：{error}"));
+            }
+        }
+        let canonical = candidate
+            .canonicalize()
+            .map_err(|error| format!("无法解析审查包目录：{error}"))?;
+        if !canonical.starts_with(&root) {
+            return Err("审查包目录必须位于工作区内".to_string());
+        }
+        directory = canonical;
+    }
+    Ok((root, directory))
 }
 
 fn write_review_package_at(
@@ -209,9 +246,21 @@ fn write_review_package_at(
     head: &str,
 ) -> Result<ReviewPackageResult, String> {
     let package = review_package(workspace, task_id, base, head)?;
-    let directory = workspace.join(".zoder").join("sdd").join("reviews");
-    fs::create_dir_all(&directory).map_err(|error| format!("无法创建审查包目录：{error}"))?;
-    let target = workspace.join(&package.relative);
+    let (root, directory) = ensure_review_directory(workspace)?;
+    let _guard = crate::platform::open_dir_guard(&directory, &root)
+        .map_err(|_| "审查包目录必须位于工作区内且不能是链接".to_string())?;
+    let file_name = package
+        .relative
+        .rsplit('/')
+        .next()
+        .ok_or_else(|| "审查包路径无效".to_string())?;
+    let target = directory.join(file_name);
+    if fs::symlink_metadata(&target)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err("审查包目标不能是符号链接".to_string());
+    }
     crate::fsutil::atomic_write(&target, package.content.as_bytes())
         .map_err(|error| format!("无法写入审查包：{error}"))?;
     Ok(ReviewPackageResult {
@@ -359,6 +408,45 @@ mod tests {
         assert_eq!(safe_task_id("a/b c"), "a-b-c");
         assert_eq!(safe_task_id("../x"), "..-x");
         assert_eq!(safe_task_id(""), "task");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn refuses_to_write_through_a_workspace_junction() {
+        let (root, base, head) = repo_with_two_commits();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let outside = std::env::temp_dir().join(format!(
+            "zoder-review-junction-outside-{}-{stamp}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&outside).unwrap();
+        let junction = root.join(".zoder");
+        let created = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&outside)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !created {
+            fs::remove_dir_all(&outside).ok();
+            fs::remove_dir_all(&root).ok();
+            return;
+        }
+
+        let error = write_review_package_at(&root, "audit-task", &base, &head).unwrap_err();
+        assert!(error.contains("工作区"), "{error}");
+        assert!(!outside.join("sdd/reviews/audit-task.review.md").exists());
+        assert!(!outside.join("sdd").exists());
+
+        fs::remove_dir(&junction).ok();
+        fs::remove_dir_all(&outside).ok();
+        fs::remove_dir_all(&root).ok();
     }
 
     #[test]
