@@ -1549,15 +1549,10 @@ function createState(
   }
 
   function clearBackendRunningSessions(scope: string) {
-    const known = new Set(sessionsByBackend.get(scope) ?? []);
-    if (backendScope() === scope && get().currentId) {
-      known.add(get().currentId as string);
-    }
     const prefix = `${scope}:`;
     const runningIds = [...runningSessions]
       .filter((key) => key.startsWith(prefix))
-      .map((key) => key.slice(prefix.length))
-      .filter((sessionId) => known.has(sessionId));
+      .map((key) => key.slice(prefix.length));
     for (const sessionId of runningIds) {
       const key = scopedKey(sessionId, scope);
       void settleDelegationTurn(sessionId, "disconnected", scope);
@@ -2339,6 +2334,7 @@ function createState(
         }
       }
       cancelBackendRequests(backendId);
+      clearBackendRunningSessions(backendId);
       if (isTauri()) {
         const core = await import("@tauri-apps/api/core");
         await core.invoke("backend_runtime_stop", { profileId: backendId });

@@ -20,8 +20,25 @@ class PoolConnection implements AcpConnection {
   cancelled: string[] = [];
   newSessionCalls = 0;
   closed = false;
+  private updateHandler = (_notification: SessionNotification) => {};
+  private closeHandlers: Array<() => void> = [];
 
   constructor(readonly backendId: string) {}
+
+  emitRun(sessionId: string, runId: string | null) {
+    this.updateHandler({
+      sessionId,
+      update: {
+        sessionUpdate: "session_info_update",
+        _meta: { goose: { activeRunId: runId } },
+      },
+    } as SessionNotification);
+  }
+
+  disconnect() {
+    this.closed = true;
+    for (const handler of [...this.closeHandlers]) handler();
+  }
 
   async initialize() {
     return { protocolVersion: 1 };
@@ -54,11 +71,15 @@ class PoolConnection implements AcpConnection {
   async setConfigOption() {
     return { configOptions: [] };
   }
-  onSessionUpdate(_handler: (notification: SessionNotification) => void) {}
+  onSessionUpdate(handler: (notification: SessionNotification) => void) {
+    this.updateHandler = handler;
+  }
   onPermissionRequest() {}
-  onClosed() {}
+  onClosed(handler: () => void) {
+    this.closeHandlers.push(handler);
+  }
   close() {
-    this.closed = true;
+    this.disconnect();
   }
 }
 
@@ -360,5 +381,56 @@ describe("multi-runtime connection pool", () => {
       "orchestration_settle_turn",
       { threadId: "c-alpha", reason: "cancelled" },
     ]);
+  });
+
+  it("clears and settles background running sessions when a pooled backend disconnects", async () => {
+    const { store, forBackend } = harness();
+    threads = [
+      {
+        threadId: "p-beta",
+        backendId: "beta",
+        acpSessionId: "beta-session",
+        workspace: "C:\\work",
+        workspaceScope: "local",
+        hostId: "local",
+        title: "Beta parent",
+        relation: "main",
+        createdAt: "1",
+        updatedAt: "1",
+      },
+    ];
+    await store.getState().init();
+    await store.getState().deliverDelegationWakes(
+      [
+        {
+          messageId: "w1",
+          parentThreadId: "p-beta",
+          kind: "wake",
+          body: "child done",
+          deliveryState: "pending",
+        },
+      ],
+      [
+        {
+          threadId: "p-beta",
+          backendId: "beta",
+          acpSessionId: "beta-session",
+          title: "Beta parent",
+        },
+      ],
+    );
+    const beta = forBackend("beta");
+    expect(beta?.prompts).toEqual([
+      { sessionId: "beta-session", text: "child done" },
+    ]);
+    beta?.emitRun("beta-session", "run-beta");
+    beta?.disconnect();
+
+    await vi.waitFor(() =>
+      expect(commands("orchestration_settle_turn")).toContainEqual([
+        "orchestration_settle_turn",
+        { threadId: "p-beta", reason: "disconnected" },
+      ]),
+    );
   });
 });
