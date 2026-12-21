@@ -426,7 +426,11 @@ export interface AppState {
   cancel(): Promise<void>;
   answerPermission(optionId: string): void;
   answerPermissionForSession(sessionId: string, optionId: string): boolean;
-  patchActiveSession(sessionId: string, patch: ActiveSessionPatch): void;
+  patchActiveSession(
+    sessionId: string,
+    patch: ActiveSessionPatch,
+    backendId?: string,
+  ): void;
   dictationAvailability(): Promise<{ ready: boolean; message: string }>;
   transcribeAudio(audio: string, mimeType: string): Promise<string>;
   checkSkillsLock(): Promise<SkillLockStatus[]>;
@@ -487,6 +491,16 @@ function createState(
   let connecting: Promise<AcpConnection> | null = null;
   /** Maps `(backendId, acpSessionId)` to the persisted ZoderThread id. */
   const threadIdBySession = new Map<string, string>();
+  /** Sessions known to belong to each backend, for scoped failure cleanup. */
+  const sessionsByBackend = new Map<string, Set<string>>();
+  function rememberSessionBackend(sessionId: string, backendId: string) {
+    const existing = sessionsByBackend.get(backendId);
+    if (existing) {
+      existing.add(sessionId);
+    } else {
+      sessionsByBackend.set(backendId, new Set([sessionId]));
+    }
+  }
   const wakeInFlight = new Set<string>();
   let nextNewSessionThreadId: string | null = null;
   let closedSignal: Promise<never> | null = null;
@@ -676,7 +690,9 @@ function createState(
   function patchActiveSession(
     sessionId: string | null,
     patch: ActiveSessionPatch,
+    backendId?: string,
   ): void {
+    if (backendId && backendScope() !== backendId) return;
     if (get().currentId !== sessionId) return;
     set(patch);
   }
@@ -1276,6 +1292,7 @@ function createState(
     handoff?: ThreadHandoff,
   ): Promise<string> {
     const backendId = backendScope();
+    rememberSessionBackend(sessionId, backendId);
     const key = `${backendId}:${sessionId}`;
     const fallbackId = forcedThreadId ?? threadIdForSession(backendId, sessionId);
     threadIdBySession.set(key, fallbackId);
@@ -1378,6 +1395,37 @@ function createState(
     syncElicitation();
   }
 
+  function clearBackendRunningSessions(scope: string) {
+    const known = new Set(sessionsByBackend.get(scope) ?? []);
+    if (backendScope() === scope && get().currentId) {
+      known.add(get().currentId as string);
+    }
+    const runningIds = [...runningSessions].filter((sessionId) =>
+      known.has(sessionId),
+    );
+    for (const sessionId of runningIds) {
+      void settleDelegationTurn(sessionId, "disconnected", scope);
+      activeRunBySession.delete(sessionId);
+      runningSessions.delete(sessionId);
+      notifyIdle(sessionId);
+    }
+    if (runningIds.length > 0) syncRunning();
+  }
+
+  /** Drops one backend's connection and cancels only that backend's work. */
+  function handleClosedConnection(scope: string, conn: AcpConnection) {
+    if (connections.get(scope) === conn) {
+      connections.delete(scope);
+      connectingByBackend.delete(scope);
+      if (backendScope() === scope) {
+        connecting = null;
+        closedSignal = null;
+      }
+    }
+    clearBackendRunningSessions(scope);
+    cancelBackendRequests(scope);
+  }
+
   /** The connection for the backend the UI is bound to (single active in P0). */
   function activeConnection(): AcpConnection | null {
     return connections.get(backendScope()) ?? null;
@@ -1455,6 +1503,7 @@ function createState(
         );
       },
       backendId: scope,
+      isActiveBackend: () => backendScope() === scope,
     });
     conn.onPermissionRequest((request) => {
       const candidate = request as RequestPermissionRequest;
@@ -1603,27 +1652,12 @@ function createState(
           if (discardedConnections.has(conn) || initRetryActive) {
             return;
           }
-          if (connections.get(scope) === conn) {
-            connections.delete(scope);
-            if (backendScope() === scope) {
-              connecting = null;
-              closedSignal = null;
-            }
-          }
-          const runningIds = [...runningSessions];
-          for (const sessionId of runningIds) {
-            void settleDelegationTurn(sessionId, "disconnected", scope);
-          }
-          activeRunBySession.clear();
-          pendingSteerMessages.clear();
-          runningSessions.clear();
-          syncRunning();
-          for (const sessionId of runningIds) {
-            notifyIdle(sessionId);
-          }
-          const wasStreaming = get().status === "streaming";
-          resolveAllPermissions({ outcome: { outcome: "cancelled" } });
-          cancelPendingElicitations();
+          if (connections.get(scope) !== conn) return;
+          handleClosedConnection(scope, conn);
+          const activeDisconnected =
+            backendScope() === scope && !connections.has(scope);
+          const wasStreaming =
+            activeDisconnected && get().status === "streaming";
           if (wasStreaming) {
             publishLocalEvent("error", null, {
               message: "连接已断开",
@@ -1641,7 +1675,7 @@ function createState(
             }));
           }
           rejectClosed?.(new Error("连接已断开，请重连"));
-          if (!activeConnection()) {
+          if (activeDisconnected) {
             if (wasStreaming) reconnectInterrupted = true;
             scheduleReconnect();
           }
@@ -1693,11 +1727,8 @@ function createState(
       }
       bindConnectionHandlers(conn, backendId);
       conn.onClosed(() => {
-        if (connections.get(backendId) === conn) {
-          connections.delete(backendId);
-          connectingByBackend.delete(backendId);
-        }
-        cancelBackendRequests(backendId);
+        if (connections.get(backendId) !== conn) return;
+        handleClosedConnection(backendId, conn);
       });
       connections.set(backendId, conn);
       return conn;
@@ -3197,6 +3228,7 @@ function createState(
               `${lane.backendId}:${session.sessionId}`,
               lane.threadId,
             );
+            rememberSessionBackend(session.sessionId, lane.backendId);
             prepared.push({ lane, workspacePath, conn, sessionId: session.sessionId });
             created.push({ ...lane, workspace: workspacePath });
           }
@@ -3281,6 +3313,7 @@ function createState(
                   `${lane.backendId}:${sessionId}`,
                   lane.threadId,
                 );
+                rememberSessionBackend(sessionId, lane.backendId);
                 set({ currentThreadId: lane.threadId });
                 await get().send(text, []);
               }

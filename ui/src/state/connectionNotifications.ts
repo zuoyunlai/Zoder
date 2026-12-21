@@ -67,6 +67,7 @@ export interface ConnectionNotificationDeps {
   patchActiveSession: (
     sessionId: string | null,
     patch: ActiveSessionPatch,
+    backendId?: string,
   ) => void;
   sessionLabel: (sessionId: string) => string;
   addAttention: (item: AttentionItem) => void;
@@ -74,6 +75,8 @@ export interface ConnectionNotificationDeps {
   onTurnEnded?: (sessionId: string, failed: boolean) => void;
   /** Backend that owns this connection, for per-backend usage aggregation. */
   backendId?: string;
+  /** True while this connection's backend is the one shown in the UI. */
+  isActiveBackend?: () => boolean;
 }
 
 export function registerConnectionNotifications(
@@ -103,6 +106,7 @@ export function registerConnectionNotifications(
     addAttention,
     onTurnEnded,
     backendId: connectionBackendId = "bundled",
+    isActiveBackend = () => true,
   } = deps;
   const resolveThreadId = (sessionId: string) =>
     threadIdFor(sessionId, connectionBackendId);
@@ -140,7 +144,7 @@ export function registerConnectionNotifications(
       return;
     }
     lastActivityBySession.set(notification.sessionId, Date.now());
-    const activeSideChat = get().sideChat;
+    const activeSideChat = isActiveBackend() ? get().sideChat : null;
     if (
       activeSideChat &&
       notification.sessionId === activeSideChat.sessionId
@@ -296,7 +300,10 @@ export function registerConnectionNotifications(
       }
       return;
     }
-    if (notification.sessionId !== get().currentId) {
+    if (
+      !isActiveBackend() ||
+      notification.sessionId !== get().currentId
+    ) {
       // A background turn keeps streaming into its snapshot, never into
       // the open view.
       const snapshot = takeSnapshot(
@@ -396,18 +403,23 @@ export function registerConnectionNotifications(
         },
       }));
       if (messageId) {
-        patchActiveSession(sessionId, (state) => ({
-          items: state.items.map((item) =>
-            item.kind === "assistant" && item.messageId === messageId
-              ? { ...item, usage }
-              : item,
-          ),
-        }));
+        patchActiveSession(
+          sessionId,
+          (state) => ({
+            items: state.items.map((item) =>
+              item.kind === "assistant" && item.messageId === messageId
+                ? { ...item, usage }
+                : item,
+            ),
+          }),
+          connectionBackendId,
+        );
       }
       const compactions =
         get().usageBySession[sessionId]?.session.compactions ?? 0;
       if (
         compactions > previousCompactions &&
+        isActiveBackend() &&
         sessionId === get().currentId
       ) {
         const items = get().items;
@@ -417,16 +429,20 @@ export function registerConnectionNotifications(
             transcriptArchiveContent(sessionId, items),
           );
         }
-        patchActiveSession(sessionId, (state) => ({
-          items: [
-            ...state.items,
-            {
-              kind: "notice",
-              id: uniqueId("notice"),
-              text: "上下文已压缩",
-            },
-          ],
-        }));
+        patchActiveSession(
+          sessionId,
+          (state) => ({
+            items: [
+              ...state.items,
+              {
+                kind: "notice",
+                id: uniqueId("notice"),
+                text: "上下文已压缩",
+              },
+            ],
+          }),
+          connectionBackendId,
+        );
       }
       return;
     }
@@ -445,11 +461,21 @@ export function registerConnectionNotifications(
             sessionLabel(custom.sessionId),
             Date.now(),
           );
-          if (item) addAttention(item);
+          if (item) {
+            addAttention({
+              ...item,
+              backendId: connectionBackendId,
+              threadId: resolveThreadId(custom.sessionId),
+            });
+          }
         }
-        patchActiveSession(custom.sessionId, (state) => ({
-          items: applyNativeSubagent(state.items, toolCallId, event),
-        }));
+        patchActiveSession(
+          custom.sessionId,
+          (state) => ({
+            items: applyNativeSubagent(state.items, toolCallId, event),
+          }),
+          connectionBackendId,
+        );
       }
       return;
     }
@@ -457,6 +483,7 @@ export function registerConnectionNotifications(
       update?.sessionUpdate === "status_message" &&
       update.status?.message
     ) {
+      if (!isActiveBackend()) return;
       const message = update.status.message;
       const oauthUrl = parseOAuthUrl(message);
       const notice = localizeEngineNotice(message);

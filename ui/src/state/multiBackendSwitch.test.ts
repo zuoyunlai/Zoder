@@ -19,8 +19,36 @@ class PoolConnection implements AcpConnection {
   prompts: Array<{ sessionId: string; text: string }> = [];
   closed = false;
   sessions = 0;
+  private updateHandler = (_notification: SessionNotification) => {};
+  private permissionHandler:
+    | ((request: unknown) => Promise<unknown>)
+    | undefined;
+  private closeHandlers: Array<() => void> = [];
 
   constructor(readonly backendId: string) {}
+
+  emit(sessionId: string, text: string) {
+    this.updateHandler({
+      sessionId,
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text },
+      },
+    });
+  }
+
+  requestPermission(sessionId: string) {
+    return this.permissionHandler?.({
+      sessionId,
+      toolCall: { title: "Edit", kind: "edit" },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    });
+  }
+
+  disconnect() {
+    this.closed = true;
+    for (const handler of [...this.closeHandlers]) handler();
+  }
 
   async initialize() {
     return { protocolVersion: 1 };
@@ -54,11 +82,17 @@ class PoolConnection implements AcpConnection {
   async deleteSession() {
     return {};
   }
-  onSessionUpdate(_handler: (notification: SessionNotification) => void) {}
-  onPermissionRequest() {}
-  onClosed(_handler: () => void) {}
+  onSessionUpdate(handler: (notification: SessionNotification) => void) {
+    this.updateHandler = handler;
+  }
+  onPermissionRequest(handler: (request: unknown) => Promise<unknown>) {
+    this.permissionHandler = handler;
+  }
+  onClosed(handler: () => void) {
+    this.closeHandlers.push(handler);
+  }
   close() {
-    this.closed = true;
+    this.disconnect();
   }
 }
 
@@ -172,5 +206,68 @@ describe("multi-backend active switch", () => {
       sourceThreadId: "source-thread",
       sourceTitle: "Source thread",
     });
+  });
+
+  it("isolates an inactive backend close and session updates from the active view", async () => {
+    const alpha = new PoolConnection("alpha");
+    const beta = new PoolConnection("beta");
+    const store = createAppStore(
+      async () => (activeId === "alpha" ? alpha : beta),
+      async () => bootFor(activeId),
+    );
+    await store.getState().init();
+    store.setState({
+      currentId: "alpha-session-1",
+      currentThreadId: "source-thread",
+      sessions: [
+        {
+          sessionId: "alpha-session-1",
+          cwd: "C:\\work",
+          title: "Source thread",
+        } as never,
+      ],
+      items: [{ kind: "user", id: "u1", text: "carry this over" }],
+    });
+    store.getState().openHandoffPreview({
+      backendId: "beta",
+      backendName: "Beta",
+    });
+    await store.getState().confirmHandoff();
+    expect(activeId).toBe("beta");
+    expect(alpha.closed).toBe(false);
+
+    store.setState({
+      currentId: "beta-session-1",
+      status: "streaming",
+      items: [{ kind: "assistant", id: "beta-item", text: "alive" }],
+    });
+    beta.requestPermission("beta-session-1");
+    expect(store.getState().permission).not.toBeNull();
+
+    // A colliding session id from the inactive backend must go to its own
+    // thread snapshot, never into the active transcript.
+    alpha.emit("beta-session-1", "from alpha");
+    const texts = () =>
+      store
+        .getState()
+        .items.map((item) => ("text" in item ? item.text : ""))
+        .join("\n");
+    expect(texts()).not.toContain("from alpha");
+    expect(texts()).toContain("alive");
+
+    alpha.disconnect();
+    expect(
+      store
+        .getState()
+        .items.some(
+          (item) => "text" in item && (item.text ?? "").includes("连接已断开"),
+        ),
+    ).toBe(false);
+    expect(store.getState().status).toBe("streaming");
+    expect(store.getState().permission).not.toBeNull();
+    expect(beta.closed).toBe(false);
+
+    beta.emit("beta-session-1", "from beta");
+    expect(texts()).toContain("from beta");
   });
 });
