@@ -12,6 +12,8 @@ export interface DelegationTask {
   taskId: string;
   parentThreadId?: string;
   status: string;
+  spec?: string;
+  currentDispatchId?: string;
   blockedReason?: string;
   failureReason?: string;
 }
@@ -23,6 +25,8 @@ export interface DelegationDispatch {
   threadId: string;
   attempt: number;
   outcome?: "succeeded" | "failed";
+  deliveryState?: string;
+  deliveryAttempts?: number;
 }
 
 export interface DelegationAsk {

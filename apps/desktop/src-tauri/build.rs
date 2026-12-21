@@ -208,6 +208,8 @@ const GATED_COMMANDS: &[&str] = &[
     "orchestration_answer_ask",
     "orchestration_claim_wake",
     "orchestration_ack_wake",
+    "orchestration_claim_dispatch",
+    "orchestration_ack_dispatch",
     "audit_stats",
     "zoder_mcp_status",
     "library_list",

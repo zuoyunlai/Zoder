@@ -487,6 +487,8 @@ fn main() {
             orchestration::orchestration_answer_ask,
             orchestration::orchestration_claim_wake,
             orchestration::orchestration_ack_wake,
+            orchestration::orchestration_claim_dispatch,
+            orchestration::orchestration_ack_dispatch,
             audit::audit_stats,
             zoder_mcp::zoder_mcp_status,
             library::library_list,

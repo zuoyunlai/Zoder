@@ -193,6 +193,8 @@
     "allow-orchestration-answer-ask",
     "allow-orchestration-claim-wake",
     "allow-orchestration-ack-wake",
+    "allow-orchestration-claim-dispatch",
+    "allow-orchestration-ack-dispatch",
     "allow-audit-stats",
     "allow-zoder-mcp-status",
     "allow-library-list",

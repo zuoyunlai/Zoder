@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-orchestration-ack-dispatch"
+description = "Enables the orchestration_ack_dispatch command without any pre-configured scope."
+commands.allow = ["orchestration_ack_dispatch"]
+
+[[permission]]
+identifier = "deny-orchestration-ack-dispatch"
+description = "Denies the orchestration_ack_dispatch command without any pre-configured scope."
+commands.deny = ["orchestration_ack_dispatch"]

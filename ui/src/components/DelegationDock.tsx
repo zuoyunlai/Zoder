@@ -17,6 +17,8 @@ interface OrchestrationFile {
     taskId: string;
     parentThreadId?: string;
     status: string;
+    spec?: string;
+    currentDispatchId?: string;
     blockedReason?: string;
     failureReason?: string;
   }>;
@@ -27,6 +29,8 @@ interface OrchestrationFile {
     threadId: string;
     attempt: number;
     outcome?: "succeeded" | "failed";
+    deliveryState?: string;
+    deliveryAttempts?: number;
   }>;
   messages: Array<{
     messageId: string;
@@ -67,6 +71,9 @@ export function DelegationDock({ rootThreadId }: { rootThreadId: string }) {
   const answerDelegationGate = useAppStore((state) => state.answerDelegationGate);
   const answerDelegationAsk = useAppStore((state) => state.answerDelegationAsk);
   const deliverDelegationWakes = useAppStore((state) => state.deliverDelegationWakes);
+  const deliverDelegationDispatches = useAppStore(
+    (state) => state.deliverDelegationDispatches,
+  );
   const [threads, setThreads] = useState<DelegationThreadNode[]>([]);
   const [tasks, setTasks] = useState<DelegationTask[]>([]);
   const [dispatches, setDispatches] = useState<DelegationDispatch[]>([]);
@@ -116,12 +123,18 @@ export function DelegationDock({ rootThreadId }: { rootThreadId: string }) {
         ),
         nodes,
       ).catch((error) => logError("delegation-wakes", error));
+      void deliverDelegationDispatches(
+        orchestration.tasks ?? [],
+        orchestration.dispatches ?? [],
+        file.threads,
+      ).catch((error) => logError("delegation-dispatches", error));
     } catch (error) {
       logError("delegation-dock", error);
     }
   }, [
     rootThreadId,
     deliverDelegationWakes,
+    deliverDelegationDispatches,
     setDelegatedSessions,
     setDelegationState,
   ]);

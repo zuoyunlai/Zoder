@@ -91,6 +91,12 @@ pub struct Dispatch {
     pub effective: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<DispatchOutcome>,
+    /// Execution delivery state owned by the UI runner: pending | claimed |
+    /// delivered | failed. Separate from task outcome (worker_done authority).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery_attempts: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -328,6 +334,8 @@ pub fn dispatch_task(
             requested,
             effective,
             outcome: None,
+            delivery_state: None,
+            delivery_attempts: None,
         };
         task.status = TaskStatus::Dispatched;
         task.current_dispatch_id = Some(dispatch_id.to_string());
@@ -587,6 +595,85 @@ pub fn ack_wake(
     })
 }
 
+const MAX_DISPATCH_DELIVERY_ATTEMPTS: u32 = 3;
+
+/// Atomically claims a dispatched attempt for execution by the UI runner.
+/// Only the current dispatch of a dispatched task can be claimed; once claimed
+/// it cannot be claimed concurrently, and delivered/failed attempts are final.
+pub fn claim_dispatch(
+    root: &Path,
+    dispatch_id: &str,
+    now: &str,
+) -> Result<Option<Dispatch>, String> {
+    mutate(root, |file| {
+        let Some(dispatch_index) = file
+            .dispatches
+            .iter()
+            .position(|dispatch| dispatch.dispatch_id == dispatch_id)
+        else {
+            return Ok(None);
+        };
+        let task_id = file.dispatches[dispatch_index].task_id.clone();
+        let Some(task_index) = file.tasks.iter().position(|task| task.task_id == task_id) else {
+            return Ok(None);
+        };
+        {
+            let task = &file.tasks[task_index];
+            let dispatch = &file.dispatches[dispatch_index];
+            if task.current_dispatch_id.as_deref() != Some(dispatch_id)
+                || task.status != TaskStatus::Dispatched
+                || dispatch.outcome.is_some()
+            {
+                return Ok(None);
+            }
+            match dispatch.delivery_state.as_deref() {
+                Some("claimed") | Some("delivered") | Some("failed") => return Ok(None),
+                _ => {}
+            }
+        }
+        let attempts = file.dispatches[dispatch_index]
+            .delivery_attempts
+            .unwrap_or(0);
+        let dispatch = &mut file.dispatches[dispatch_index];
+        if attempts >= MAX_DISPATCH_DELIVERY_ATTEMPTS {
+            dispatch.delivery_state = Some("failed".to_string());
+            dispatch.outcome = Some(DispatchOutcome::Failed);
+            let task = &mut file.tasks[task_index];
+            apply_failure(task, now, Some("dispatch_delivery_failed".to_string()));
+            return Ok(None);
+        }
+        dispatch.delivery_attempts = Some(attempts + 1);
+        dispatch.delivery_state = Some("claimed".to_string());
+        Ok(Some(dispatch.clone()))
+    })
+}
+
+/// Records the execution delivery result for a claimed dispatch. `pending`
+/// releases a failed attempt for retry; `delivered` / `failed` are terminal.
+pub fn ack_dispatch(
+    root: &Path,
+    dispatch_id: &str,
+    state: &str,
+) -> Result<Option<Dispatch>, String> {
+    if !matches!(state, "pending" | "delivered" | "failed") {
+        return Err("dispatch 投递状态不合法".to_string());
+    }
+    mutate(root, |file| {
+        let Some(dispatch) = file
+            .dispatches
+            .iter_mut()
+            .find(|dispatch| dispatch.dispatch_id == dispatch_id)
+        else {
+            return Ok(None);
+        };
+        if dispatch.delivery_state.as_deref() != Some("claimed") && state != "pending" {
+            return Ok(None);
+        }
+        dispatch.delivery_state = Some(state.to_string());
+        Ok(Some(dispatch.clone()))
+    })
+}
+
 /// Cancels an unfinished task: a dispatched attempt records `failed` while the
 /// task becomes visibly `blocked` with reason `cancelled`.
 pub fn cancel_task(root: &Path, task_id: &str, now: &str) -> Result<Task, String> {
@@ -799,6 +886,25 @@ pub fn orchestration_answer_gate(gate_id: String, answer: String) -> Result<Gate
 #[tauri::command]
 pub fn orchestration_answer_ask(message_id: String, answer: String) -> Result<Message, String> {
     answer_message(&crate::data_root()?, &message_id, &answer, "user")
+}
+
+#[tauri::command]
+pub fn orchestration_claim_dispatch(dispatch_id: String) -> Result<Option<Dispatch>, String> {
+    crate::features::require(crate::features::ZODER_MCP)?;
+    claim_dispatch(
+        &crate::data_root()?,
+        &dispatch_id,
+        &crate::thread_store::now_iso(),
+    )
+}
+
+#[tauri::command]
+pub fn orchestration_ack_dispatch(
+    dispatch_id: String,
+    state: String,
+) -> Result<Option<Dispatch>, String> {
+    crate::features::require(crate::features::ZODER_MCP)?;
+    ack_dispatch(&crate::data_root()?, &dispatch_id, &state)
 }
 
 #[tauri::command]
@@ -1342,6 +1448,54 @@ mod tests {
             settlement_for_turn_end("error", Liveness::Live),
             TurnSettlement::Unverifiable
         );
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn dispatch_delivery_claims_once_releases_for_retry_and_caps_attempts() {
+        let root = temp_root("dispatch-delivery");
+        create_task(&root, "t1", "do work", Some("p1".to_string()), "1").unwrap();
+        mark_ready(&root, "t1", "2").unwrap();
+        dispatch_task(
+            &root, "d1", "t1", "codex", "child1", "key-1", None, None, "3",
+        )
+        .unwrap();
+        let claimed = claim_dispatch(&root, "d1", "4").unwrap().unwrap();
+        assert_eq!(claimed.delivery_state.as_deref(), Some("claimed"));
+        assert_eq!(claimed.delivery_attempts, Some(1));
+        assert!(claim_dispatch(&root, "d1", "5").unwrap().is_none());
+        let released = ack_dispatch(&root, "d1", "pending").unwrap().unwrap();
+        assert_eq!(released.delivery_state.as_deref(), Some("pending"));
+        let again = claim_dispatch(&root, "d1", "6").unwrap().unwrap();
+        assert_eq!(again.delivery_attempts, Some(2));
+        let delivered = ack_dispatch(&root, "d1", "delivered").unwrap().unwrap();
+        assert_eq!(delivered.delivery_state.as_deref(), Some("delivered"));
+        assert!(claim_dispatch(&root, "d1", "7").unwrap().is_none());
+        assert!(ack_dispatch(&root, "d1", "weird").is_err());
+
+        create_task(&root, "t2", "retry work", None, "8").unwrap();
+        mark_ready(&root, "t2", "9").unwrap();
+        dispatch_task(&root, "d2", "t2", "codex", "child2", "k2", None, None, "10").unwrap();
+        for (attempt, now) in [(1, "11"), (2, "12"), (3, "13")] {
+            let claimed = claim_dispatch(&root, "d2", now).unwrap().unwrap();
+            assert_eq!(claimed.delivery_attempts, Some(attempt));
+            ack_dispatch(&root, "d2", "pending").unwrap();
+        }
+        assert!(claim_dispatch(&root, "d2", "14").unwrap().is_none());
+        let file = load(&root).unwrap();
+        let task = file.tasks.iter().find(|task| task.task_id == "t2").unwrap();
+        assert_eq!(task.status, TaskStatus::Failed);
+        assert_eq!(
+            task.failure_reason.as_deref(),
+            Some("dispatch_delivery_failed")
+        );
+        let dispatch = file
+            .dispatches
+            .iter()
+            .find(|d| d.dispatch_id == "d2")
+            .unwrap();
+        assert_eq!(dispatch.delivery_state.as_deref(), Some("failed"));
+        assert_eq!(dispatch.outcome, Some(DispatchOutcome::Failed));
         fs::remove_dir_all(root).ok();
     }
 

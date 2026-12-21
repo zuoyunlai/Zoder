@@ -17,6 +17,8 @@ class WakeConnection implements AcpConnection {
   prompts: Array<{ sessionId: string; text: string }> = [];
   cancelled: string[] = [];
   holdPrompt = false;
+  newSessionId = "s1";
+  failNewSession = false;
   private release: (() => void) | null = null;
   private updateHandler = (_notification: SessionNotification) => {};
 
@@ -32,7 +34,8 @@ class WakeConnection implements AcpConnection {
     return {} as never;
   }
   async newSession() {
-    return { sessionId: "s1" } as never;
+    if (this.failNewSession) throw new Error("new session failed");
+    return { sessionId: this.newSessionId } as never;
   }
   async prompt(sessionId: string, content: unknown): Promise<PromptResponse> {
     const text = Array.isArray(content)
@@ -255,6 +258,197 @@ describe("delegation lifecycle store wiring", () => {
         { threadId: "p1", reason: "completed" },
       ]),
     );
+  });
+
+  it("creates a child session, binds its thread and sends the delegated task spec", async () => {
+    const childThread = {
+      threadId: "c1",
+      backendId: "bundled",
+      workspace: "C:\\work",
+      workspaceScope: "local" as const,
+      hostId: "local",
+      title: "Fix the bug",
+      relation: "delegated" as const,
+      parentThreadId: "p1",
+      permissionMode: "workspace_write",
+      isolation: { kind: "shared" as const },
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    };
+    invokeMock.mockImplementation(async (...callArgs: unknown[]) => {
+      const command = String(callArgs[0]);
+      if (command === "orchestration_claim_dispatch") {
+        return {
+          dispatchId: "d1",
+          taskId: "t1",
+          backendId: "bundled",
+          threadId: "c1",
+          attempt: 1,
+          deliveryState: "claimed",
+          deliveryAttempts: 1,
+        };
+      }
+      if (command === "thread_list" || command === "thread_upsert") {
+        return { version: 1, threads: [parentThread, childThread] };
+      }
+      return undefined;
+    });
+    const connection = new WakeConnection();
+    connection.newSessionId = "child-session";
+    const store = await readyStore(connection);
+
+    await store.getState().deliverDelegationDispatches(
+      [
+        {
+          taskId: "t1",
+          status: "dispatched",
+          spec: "Fix the bug",
+          currentDispatchId: "d1",
+        },
+      ],
+      [
+        {
+          dispatchId: "d1",
+          taskId: "t1",
+          backendId: "bundled",
+          threadId: "c1",
+          attempt: 1,
+          deliveryState: "pending",
+        },
+      ],
+      [childThread],
+    );
+
+    expect(connection.prompts).toEqual([
+      {
+        sessionId: "child-session",
+        text: "[Zoder delegation task t1, dispatch d1; call worker_done with these IDs when done]\nFix the bug",
+      },
+    ]);
+    expect(commands("orchestration_claim_dispatch")).toEqual([
+      ["orchestration_claim_dispatch", { dispatchId: "d1" }],
+    ]);
+    expect(commands("thread_upsert")[0]?.[1]).toMatchObject({
+      thread: { threadId: "c1", acpSessionId: "child-session" },
+    });
+    expect(commands("orchestration_ack_dispatch")).toContainEqual([
+      "orchestration_ack_dispatch",
+      { dispatchId: "d1", state: "delivered" },
+    ]);
+    expect(commands("orchestration_settle_turn")).toContainEqual([
+      "orchestration_settle_turn",
+      { threadId: "c1", reason: "completed" },
+    ]);
+  });
+
+  it("releases a claimed dispatch for retry when child session creation fails", async () => {
+    const childThread = {
+      threadId: "c1",
+      backendId: "bundled",
+      acpSessionId: undefined,
+      workspace: "C:\\work",
+      workspaceScope: "local" as const,
+      hostId: "local",
+      title: "Fix the bug",
+      relation: "delegated" as const,
+      parentThreadId: "p1",
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    };
+    invokeMock.mockImplementation(async (...callArgs: unknown[]) => {
+      const command = String(callArgs[0]);
+      if (command === "orchestration_claim_dispatch") {
+        return { dispatchId: "d1", deliveryState: "claimed", deliveryAttempts: 1 };
+      }
+      return undefined;
+    });
+    const connection = new WakeConnection();
+    connection.failNewSession = true;
+    const store = await readyStore(connection);
+
+    await store.getState().deliverDelegationDispatches(
+      [{ taskId: "t1", status: "dispatched", spec: "Fix", currentDispatchId: "d1" }],
+      [
+        {
+          dispatchId: "d1",
+          taskId: "t1",
+          backendId: "bundled",
+          threadId: "c1",
+          attempt: 1,
+          deliveryState: "pending",
+        },
+      ],
+      [childThread],
+    );
+
+    expect(connection.prompts).toEqual([]);
+    expect(commands("thread_upsert")).toEqual([]);
+    expect(commands("orchestration_ack_dispatch")).toEqual([
+      ["orchestration_ack_dispatch", { dispatchId: "d1", state: "pending" }],
+    ]);
+  });
+
+  it("skips a dispatch whose atomic claim was denied or already delivered", async () => {
+    const childThread = {
+      threadId: "c1",
+      backendId: "bundled",
+      workspace: "C:\\work",
+      workspaceScope: "local" as const,
+      hostId: "local",
+      title: "Fix",
+      relation: "delegated" as const,
+      parentThreadId: "p1",
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    };
+    invokeMock.mockImplementation(async (...callArgs: unknown[]) => {
+      if (String(callArgs[0]) === "orchestration_claim_dispatch") return null;
+      return undefined;
+    });
+    const connection = new WakeConnection();
+    connection.newSessionId = "child-session";
+    const store = await readyStore(connection);
+
+    await store.getState().deliverDelegationDispatches(
+      [{ taskId: "t1", status: "dispatched", spec: "Fix", currentDispatchId: "d1" }],
+      [
+        {
+          dispatchId: "d1",
+          taskId: "t1",
+          backendId: "bundled",
+          threadId: "c1",
+          attempt: 1,
+          deliveryState: "pending",
+        },
+        {
+          dispatchId: "d0",
+          taskId: "t0",
+          backendId: "bundled",
+          threadId: "c1",
+          attempt: 1,
+          deliveryState: "delivered",
+        },
+      ],
+      [childThread],
+    );
+    await store.getState().deliverDelegationDispatches(
+      [{ taskId: "t0", status: "dispatched", spec: "Old", currentDispatchId: "d0" }],
+      [
+        {
+          dispatchId: "d0",
+          taskId: "t0",
+          backendId: "bundled",
+          threadId: "c1",
+          attempt: 1,
+          deliveryState: "delivered",
+        },
+      ],
+      [childThread],
+    );
+
+    expect(commands("orchestration_claim_dispatch")).toHaveLength(1);
+    expect(connection.prompts).toEqual([]);
+    expect(commands("thread_upsert")).toEqual([]);
   });
 
   it("persists ask and gate answers through the orchestration commands", async () => {

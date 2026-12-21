@@ -99,7 +99,9 @@ import {
 import {
   resolveGateFirstWin,
   type DelegationAsk,
+  type DelegationDispatch,
   type DelegationGate,
+  type DelegationTask,
   type DelegationThreadNode,
   type DelegationWakeMessage,
 } from "../delegation";
@@ -111,7 +113,7 @@ import {
   type ContinuationSourceKind,
   type ContinuationTarget,
 } from "../continuation";
-import { listThreads, upsertThread, type ThreadHandoff } from "../threads";
+import { listThreads, upsertThread, type ThreadHandoff, type ZoderThread } from "../threads";
 import { isFeatureEnabled } from "../features";
 import {
   loadLastModel,
@@ -358,6 +360,11 @@ export interface AppState {
     messages: DelegationWakeMessage[],
     threads: DelegationThreadNode[],
   ): Promise<void>;
+  deliverDelegationDispatches(
+    tasks: DelegationTask[],
+    dispatches: DelegationDispatch[],
+    threads: ZoderThread[],
+  ): Promise<void>;
   openSession(id: string): Promise<void>;
   openSideChat(): Promise<void>;
   closeSideChat(): Promise<void>;
@@ -516,6 +523,7 @@ function createState(
     }
   }
   const wakeInFlight = new Set<string>();
+  const dispatchInFlight = new Set<string>();
   let nextNewSessionThreadId: string | null = null;
   let closedSignal: Promise<never> | null = null;
   let pendingPermissions: Array<{
@@ -3651,6 +3659,93 @@ function createState(
           logError("delegation-wake-claim", error);
         } finally {
           wakeInFlight.delete(message.messageId);
+        }
+      }
+    },
+
+    async deliverDelegationDispatches(tasks, dispatches, threads) {
+      if (!isTauri()) return;
+      const active = tasks.filter(
+        (task) => task.status === "dispatched" && Boolean(task.currentDispatchId),
+      );
+      if (active.length === 0) return;
+      let core: typeof import("@tauri-apps/api/core");
+      try {
+        core = await import("@tauri-apps/api/core");
+      } catch {
+        return;
+      }
+      for (const task of active) {
+        const dispatch = dispatches.find(
+          (item) => item.dispatchId === task.currentDispatchId,
+        );
+        if (
+          !dispatch ||
+          dispatch.outcome ||
+          dispatch.deliveryState === "delivered" ||
+          dispatch.deliveryState === "failed" ||
+          dispatchInFlight.has(dispatch.dispatchId)
+        ) {
+          continue;
+        }
+        const thread = threads.find((item) => item.threadId === dispatch.threadId);
+        if (!thread || thread.acpSessionId) continue;
+        dispatchInFlight.add(dispatch.dispatchId);
+        let sessionId: string | undefined;
+        try {
+          const claimed = await core.invoke<DelegationDispatch | null>(
+            "orchestration_claim_dispatch",
+            { dispatchId: dispatch.dispatchId },
+          );
+          if (!claimed) continue;
+          try {
+            const conn = await ensureConnectionFor(dispatch.backendId);
+            const mcpServers = await resolveMcpServers(dispatch.backendId);
+            const created = await conn.newSession(
+              thread.workspace || get().workspace,
+              mcpServers,
+              undefined,
+              thread.threadId,
+            );
+            sessionId = created.sessionId;
+            await upsertThread({
+              ...thread,
+              acpSessionId: sessionId,
+              updatedAt: new Date().toISOString(),
+            });
+            threadIdBySession.set(
+              `${dispatch.backendId}:${sessionId}`,
+              thread.threadId,
+            );
+            rememberSessionBackend(sessionId, dispatch.backendId);
+            await core.invoke("orchestration_ack_dispatch", {
+              dispatchId: dispatch.dispatchId,
+              state: "delivered",
+            });
+            const delegationPrompt = `[Zoder delegation task ${task.taskId}, dispatch ${dispatch.dispatchId}; call worker_done with these IDs when done]\n${task.spec ?? ""}`;
+            await conn.prompt(sessionId, promptContent(delegationPrompt, []));
+            await settleDelegationTurn(
+              sessionId,
+              "completed",
+              dispatch.backendId,
+            );
+          } catch (error) {
+            logError("delegation-dispatch-deliver", error);
+            if (!sessionId) {
+              await core
+                .invoke("orchestration_ack_dispatch", {
+                  dispatchId: dispatch.dispatchId,
+                  state: "pending",
+                })
+                .catch(() => {});
+            } else {
+              await settleDelegationTurn(sessionId, "error", dispatch.backendId);
+            }
+          }
+        } catch (error) {
+          logError("delegation-dispatch-claim", error);
+        } finally {
+          dispatchInFlight.delete(dispatch.dispatchId);
         }
       }
     },

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-orchestration-claim-dispatch"
+description = "Enables the orchestration_claim_dispatch command without any pre-configured scope."
+commands.allow = ["orchestration_claim_dispatch"]
+
+[[permission]]
+identifier = "deny-orchestration-claim-dispatch"
+description = "Denies the orchestration_claim_dispatch command without any pre-configured scope."
+commands.deny = ["orchestration_claim_dispatch"]
