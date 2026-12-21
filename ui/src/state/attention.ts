@@ -95,6 +95,7 @@ export function addAttentionItem(
       (existing) =>
         !(
           existing.sessionId === item.sessionId &&
+          existing.backendId === item.backendId &&
           existing.kind === item.kind &&
           !existing.read
         ),

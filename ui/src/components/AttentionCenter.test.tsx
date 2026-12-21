@@ -193,6 +193,52 @@ describe("AttentionCenter", () => {
     vi.useRealTimers();
   });
 
+  it("separates groups and titles for colliding session ids on different backends", () => {
+    renderInbox(
+      <AttentionCenter
+        items={[
+          item({
+            id: "a",
+            sessionId: "shared",
+            backendId: "alpha",
+            summary: "Alpha summary",
+            title: "A",
+            createdAt: 2,
+          }),
+          item({
+            id: "b",
+            sessionId: "shared",
+            backendId: "beta",
+            summary: "Beta summary",
+            title: "B",
+            createdAt: 1,
+          }),
+        ]}
+        sessions={[
+          {
+            sessionId: "shared",
+            cwd: "C:\\work",
+            title: "Alpha active",
+          } as never,
+        ]}
+        activeBackendId="alpha"
+        onActivate={() => {}}
+        onMarkAllRead={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /通知/ }));
+
+    expect(screen.getAllByRole("group")).toHaveLength(2);
+    expect(
+      screen.getByRole("group", { name: "Alpha active，1 条未读" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("group", { name: "Beta summary，1 条未读" }),
+    ).toBeInTheDocument();
+  });
+
   it("shows the unread count per session group", () => {
     renderInbox(
       <AttentionCenter

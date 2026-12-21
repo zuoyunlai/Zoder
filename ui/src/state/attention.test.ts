@@ -99,6 +99,25 @@ describe("attention items", () => {
     expect(addAttentionItem([previous], next)).toEqual([next]);
   });
 
+  it("keeps colliding session completions from different backends", () => {
+    const alpha = item({
+      id: "a1",
+      sessionId: "shared",
+      kind: "done",
+      backendId: "alpha",
+    });
+    const beta = item({
+      id: "b1",
+      sessionId: "shared",
+      kind: "done",
+      backendId: "beta",
+    });
+    expect(addAttentionItem([alpha], beta)).toEqual([beta, alpha]);
+    expect(addAttentionItem([alpha], { ...alpha, id: "a2" })).toEqual([
+      { ...alpha, id: "a2" },
+    ]);
+  });
+
   it("keeps completed items from different sessions", () => {
     const one = item({ id: "a1", sessionId: "s1" });
     const two = item({ id: "a2", sessionId: "s2" });

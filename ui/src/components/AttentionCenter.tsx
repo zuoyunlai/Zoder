@@ -63,6 +63,7 @@ function relativeTime(
 export interface AttentionCenterProps {
   items: AttentionItem[];
   sessions?: SessionInfo[];
+  activeBackendId?: string;
   onActivate: (id: string) => void;
   onMarkAllRead: () => void;
   onClearRead?: () => void;
@@ -72,14 +73,21 @@ export interface AttentionCenterProps {
 export function AttentionCenter({
   items,
   sessions = [],
+  activeBackendId,
   onActivate,
   onMarkAllRead,
   onClearRead = () => {},
   onDismiss,
 }: AttentionCenterProps) {
   const t = useT();
-  const titleFor = (sessionId: string, fallback?: string) =>
-    sessions.find((session) => session.sessionId === sessionId)?.title?.trim() ||
+  const titleFor = (
+    sessionId: string,
+    fallback?: string,
+    backendId?: string,
+  ) =>
+    (!activeBackendId || !backendId || backendId === activeBackendId
+      ? sessions.find((session) => session.sessionId === sessionId)?.title?.trim()
+      : undefined) ||
     fallback ||
     sessionId;
   const [open, setOpen] = useState(false);
@@ -129,9 +137,10 @@ export function AttentionCenter({
   const groups = useMemo(() => {
     const grouped = new Map<string, AttentionItem[]>();
     for (const item of visible) {
-      const existing = grouped.get(item.sessionId);
+      const key = JSON.stringify([item.backendId ?? null, item.sessionId]);
+      const existing = grouped.get(key);
       if (existing) existing.push(item);
-      else grouped.set(item.sessionId, [item]);
+      else grouped.set(key, [item]);
     }
     return [...grouped.entries()];
   }, [visible]);
@@ -279,24 +288,26 @@ export function AttentionCenter({
             </p>
           ) : (
             <div className="max-h-80 overflow-auto">
-              {groups.map(([sessionId, groupItems]) => {
+              {groups.map(([groupKey, groupItems]) => {
+                const firstItem = groupItems[0];
                 const groupTitle = titleFor(
-                  sessionId,
-                  groupItems[0]?.summary,
+                  firstItem?.sessionId ?? "",
+                  firstItem?.summary,
+                  firstItem?.backendId,
                 );
                 const unreadInGroup = groupItems.filter(
                   (item) => !item.read,
                 ).length;
-                const collapsed = collapsedGroups.has(sessionId);
+                const collapsed = collapsedGroups.has(groupKey);
                 const toggleGroup = () =>
                   setCollapsedGroups((previous) => {
                     const next = new Set(previous);
-                    if (next.has(sessionId)) next.delete(sessionId);
-                    else next.add(sessionId);
+                    if (next.has(groupKey)) next.delete(groupKey);
+                    else next.add(groupKey);
                     return next;
                   });
                 return (
-                  <section key={sessionId}>
+                  <section key={groupKey}>
                     <div
                       role="group"
                       aria-label={

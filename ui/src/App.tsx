@@ -1975,6 +1975,7 @@ export default function App() {
                 <AttentionCenter
                   items={attention}
                   sessions={sessions}
+                  activeBackendId={activeBackendId}
                   onActivate={(id) => void activateAttention(id)}
                   onMarkAllRead={markAllAttentionRead}
                   onClearRead={clearReadAttention}
