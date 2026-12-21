@@ -2237,6 +2237,7 @@ describe("app store sessions", () => {
     const connection = new FakeConnection();
     const store = makeStore(connection);
     await store.getState().init();
+    store.setState({ currentId: "s2" });
 
     connection.emitCustom({
       sessionId: "s2",

@@ -512,10 +512,30 @@ export function registerConnectionNotifications(
       update?.sessionUpdate === "status_message" &&
       update.status?.message
     ) {
-      if (!isActiveBackend()) return;
       const message = update.status.message;
-      const oauthUrl = parseOAuthUrl(message);
       const notice = localizeEngineNotice(message);
+      const targetSession =
+        typeof custom.sessionId === "string" && custom.sessionId
+          ? custom.sessionId
+          : null;
+      const isForeground =
+        isActiveBackend() &&
+        (targetSession === null || targetSession === get().currentId);
+      if (!isForeground) {
+        if (!targetSession) return;
+        const threadId = resolveThreadId(targetSession);
+        const snapshot = takeSnapshot(sessionSnapshots, threadId);
+        saveSnapshot(sessionSnapshots, threadId, {
+          items: snapshot?.items ?? [],
+          status: snapshot?.status ?? "ready",
+          usage: snapshot?.usage ?? null,
+          notice,
+          suggestion: snapshot?.suggestion ?? null,
+          permission: snapshot?.permission ?? null,
+        });
+        return;
+      }
+      const oauthUrl = parseOAuthUrl(message);
       set(
         oauthUrl
           ? { notice, oauth: { url: oauthUrl } }

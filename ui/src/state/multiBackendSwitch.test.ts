@@ -696,6 +696,74 @@ describe("multi-backend active switch", () => {
     ]);
   });
 
+  it("keeps background status notices and OAuth out of the active session", async () => {
+    const alpha = new PoolConnection("alpha");
+    const store = createAppStore(
+      async () => alpha,
+      async () => bootFor("alpha"),
+    );
+    await store.getState().init();
+    store.setState({
+      currentId: "current-session",
+      currentThreadId: "current-thread",
+      sessions: [
+        {
+          sessionId: "current-session",
+          cwd: "C:\\work",
+          title: "Current",
+        } as never,
+      ],
+      workspace: "C:\\work",
+      workspaceScope: "local",
+      notice: null,
+      oauth: null,
+      items: [],
+    });
+
+    alpha.emitCustom({
+      sessionId: "background-session",
+      update: {
+        sessionUpdate: "status_message",
+        status: {
+          type: "notice",
+          message:
+            "[OAuth: github] authorize at https://github.com/login/oauth/authorize?client_id=bg",
+        },
+      },
+    });
+    expect(store.getState().notice).toBeNull();
+    expect(store.getState().oauth).toBeNull();
+
+    alpha.emitCustom({
+      sessionId: "background-session",
+      update: {
+        sessionUpdate: "status_message",
+        status: { type: "notice", message: "Background working" },
+      },
+    });
+    expect(store.getState().notice).toBeNull();
+    expect(store.getState().oauth).toBeNull();
+
+    await store.getState().openSession("background-session");
+    expect(store.getState().currentId).toBe("background-session");
+    expect(store.getState().notice).toBe("Background working");
+
+    alpha.emitCustom({
+      sessionId: "background-session",
+      update: {
+        sessionUpdate: "status_message",
+        status: {
+          type: "notice",
+          message:
+            "[OAuth: github] authorize at https://github.com/login/oauth/authorize?client_id=fg",
+        },
+      },
+    });
+    expect(store.getState().oauth).toEqual({
+      url: "https://github.com/login/oauth/authorize?client_id=fg",
+    });
+  });
+
   it("uses the owning backend label for inactive completion attention items", async () => {
     const alpha = new PoolConnection("alpha", "shared-session");
     const beta = new PoolConnection("beta", "shared-session");
