@@ -160,6 +160,21 @@ impl BackendState {
         incarnation
     }
 
+    /// Makes an already-running pooled runtime active again without starting
+    /// a new runtime instance: the incarnation, liveness and bridge stay as
+    /// they are so credentials, caller tokens and pooled connections remain
+    /// valid (FR-001 / FR-003).
+    pub fn activate_existing(&self, active: ActiveBackend) {
+        let id = active.id().to_string();
+        let kind = active.kind().to_string();
+        self.runtimes.ensure(&id);
+        self.runtimes.set_kind(&id, &kind);
+        *self
+            .active
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = active;
+    }
+
     /// Incarnation to bind a bridge started by [`apply_external`]. A switch
     /// already bumped it through `set_active`; a cold startup starts at 0 and
     /// bumps here so the registry value and bridge credentials always agree.

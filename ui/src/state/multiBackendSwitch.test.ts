@@ -1,0 +1,176 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PromptResponse, SessionNotification } from "@agentclientprotocol/sdk";
+import type { AcpConnection } from "../acp/connection";
+import type { Bootstrap } from "../bootstrap";
+import { setFeatureEnabled } from "../features";
+
+const invokeMock = vi.hoisted(() =>
+  vi.fn(async (..._args: unknown[]): Promise<unknown> => undefined),
+);
+
+vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => true,
+  invoke: invokeMock,
+}));
+
+import { createAppStore } from "./store";
+
+class PoolConnection implements AcpConnection {
+  prompts: Array<{ sessionId: string; text: string }> = [];
+  closed = false;
+  sessions = 0;
+
+  constructor(readonly backendId: string) {}
+
+  async initialize() {
+    return { protocolVersion: 1 };
+  }
+  async listSessions() {
+    return { sessions: [] } as never;
+  }
+  async newSession() {
+    this.sessions += 1;
+    return { sessionId: `${this.backendId}-session-${this.sessions}` } as never;
+  }
+  async loadSession() {
+    return {} as never;
+  }
+  async prompt(sessionId: string, content: unknown): Promise<PromptResponse> {
+    const text = Array.isArray(content)
+      ? (content as Array<{ text?: string }>)
+          .map((block) => block.text ?? "")
+          .join("")
+      : String(content);
+    this.prompts.push({ sessionId, text });
+    return { stopReason: "end_turn" } as PromptResponse;
+  }
+  async cancel() {}
+  async setMode() {
+    return {};
+  }
+  async setConfigOption() {
+    return { configOptions: [] };
+  }
+  async deleteSession() {
+    return {};
+  }
+  onSessionUpdate(_handler: (notification: SessionNotification) => void) {}
+  onPermissionRequest() {}
+  onClosed(_handler: () => void) {}
+  close() {
+    this.closed = true;
+  }
+}
+
+function bootFor(id: string): Bootstrap {
+  return {
+    acpUrl: `ws://${id}/acp`,
+    token: `${id}-token`,
+    cwd: "C:\\work",
+    backendId: id,
+    backendKind: "stdio",
+    workspaceScope: "local",
+    generation: 1,
+    incarnation: 1,
+    liveness: "live",
+  };
+}
+
+describe("multi-backend active switch", () => {
+  let activeId: string;
+  let threads: Array<Record<string, unknown>>;
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    setFeatureEnabled("MultiBackend", true);
+    activeId = "alpha";
+    threads = [];
+    invokeMock.mockReset();
+    invokeMock.mockImplementation(async (...callArgs: unknown[]) => {
+      const command = String(callArgs[0]);
+      const args = callArgs[1] as Record<string, unknown> | undefined;
+      switch (command) {
+        case "backend_select":
+          activeId = String(args?.id ?? activeId);
+          return { version: 1, activeId, profiles: [] };
+        case "thread_list":
+          return { version: 1, threads };
+        case "thread_upsert": {
+          const thread = args?.thread as Record<string, unknown>;
+          threads = threads.filter((item) => item.threadId !== thread.threadId);
+          threads.push(thread);
+          return { version: 1, threads };
+        }
+        case "mcp_registry_list":
+          return { version: 1, entries: [] };
+        case "mcp_grants_list":
+          return { version: 1, grants: [] };
+        case "zoder_stub_sync":
+          return null;
+        default:
+          return undefined;
+      }
+    });
+  });
+
+  afterEach(() => {
+    setFeatureEnabled("MultiBackend", false);
+  });
+
+  it("switches a handoff target without closing the previous backend connection", async () => {
+    const alpha = new PoolConnection("alpha");
+    const beta = new PoolConnection("beta");
+    const usageByBackend = {
+      alpha: {
+        totals: { total: 11, cost: 0, costKnown: false },
+        hasData: true,
+      } as never,
+    };
+    const store = createAppStore(
+      async () => (activeId === "alpha" ? alpha : beta),
+      async () => bootFor(activeId),
+    );
+    await store.getState().init();
+    store.setState({
+      currentId: "alpha-session-1",
+      currentThreadId: "source-thread",
+      sessions: [
+        {
+          sessionId: "alpha-session-1",
+          cwd: "C:\\work",
+          title: "Source thread",
+        } as never,
+      ],
+      items: [
+        { kind: "user", id: "u1", text: "carry this over" },
+        { kind: "assistant", id: "a1", text: "done" },
+      ],
+      usageByBackend,
+    });
+
+    store.getState().openHandoffPreview({
+      backendId: "beta",
+      backendName: "Beta",
+      targets: [
+        { backendId: "alpha", backendName: "Alpha" },
+        { backendId: "beta", backendName: "Beta" },
+      ],
+    });
+    await store.getState().confirmHandoff();
+
+    expect(activeId).toBe("beta");
+    expect(alpha.closed).toBe(false);
+    expect(beta.prompts).toHaveLength(1);
+    expect(beta.prompts[0].text).toContain("carry this over");
+    expect(store.getState().currentId).toBe("beta-session-1");
+    expect(store.getState().usageByBackend).toBe(usageByBackend);
+    const upsert = invokeMock.mock.calls.find(([command]) => command === "thread_upsert");
+    const thread = (upsert?.[1] as { thread: Record<string, unknown> } | undefined)?.thread;
+    expect(thread?.backendId).toBe("beta");
+    expect(thread?.handoff).toEqual({
+      lossy: true,
+      sourceThreadId: "source-thread",
+      sourceTitle: "Source thread",
+    });
+  });
+});

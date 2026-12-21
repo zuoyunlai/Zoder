@@ -1319,6 +1319,209 @@ fn store_external_stdio(
     Ok(())
 }
 
+fn preserve_running_backends_on_select(root: &std::path::Path) -> bool {
+    crate::features::is_enabled(root, crate::features::MULTI_BACKEND)
+}
+
+fn runtime_is_live(state: &BackendState, backend_id: &str) -> bool {
+    state.runtimes.proxy_target(backend_id).is_some()
+        && state.runtime_snapshot(backend_id).liveness == crate::backend_runtime::Liveness::Live
+}
+
+fn pooled_target_is_running(state: &BackendState, target: &SwitchTarget) -> bool {
+    match target {
+        SwitchTarget::Bundled => {
+            runtime_is_live(state, backend::BUNDLED_ID)
+                && state
+                    .child
+                    .lock()
+                    .map(|guard| guard.is_some())
+                    .unwrap_or(false)
+        }
+        SwitchTarget::External(profile) => match &profile.transport {
+            backend::BackendTransport::Stdio { .. } => {
+                runtime_is_live(state, &profile.id)
+                    && state
+                        .extra_external
+                        .lock()
+                        .map(|guard| guard.contains_key(&profile.id))
+                        .unwrap_or(false)
+            }
+            backend::BackendTransport::Ssh { .. } => {
+                runtime_is_live(state, &profile.id)
+                    && state
+                        .extra_ssh
+                        .lock()
+                        .map(|guard| guard.contains_key(&profile.id))
+                        .unwrap_or(false)
+            }
+            backend::BackendTransport::WebSocket { .. } => runtime_is_live(state, &profile.id),
+            backend::BackendTransport::Terminal { .. } | backend::BackendTransport::Bundled => {
+                false
+            }
+        },
+    }
+}
+
+/// Parks the current active supervisor in the pooled maps without stopping it
+/// or dropping its bridge, so another backend can become active while this one
+/// keeps running (FR-001).
+fn demote_active_runtime(state: &BackendState) {
+    let current = state.active_backend();
+    let id = current.id().to_string();
+    match current.kind() {
+        "stdio" => {
+            let taken = state
+                .external
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take();
+            if let Some(supervisor) = taken {
+                state
+                    .extra_external
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .insert(id, supervisor);
+            }
+        }
+        "ssh" => {
+            let taken = state
+                .remote_ssh_child
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take();
+            if let Some(child) = taken {
+                state
+                    .extra_ssh
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .insert(id, child);
+            }
+        }
+        // Bundled keeps its sidecar in `child`/`port`; WebSocket keeps only its
+        // bridge in `runtimes`; neither has a supervisor to move.
+        _ => {}
+    }
+}
+
+fn promote_pooled_runtime(state: &BackendState, target: &SwitchTarget) -> bool {
+    match target {
+        SwitchTarget::Bundled => {
+            state.activate_existing(ActiveBackend::Bundled);
+            true
+        }
+        SwitchTarget::External(profile) => {
+            match &profile.transport {
+                backend::BackendTransport::Stdio { .. } => {
+                    let promoted = state
+                        .extra_external
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .remove(&profile.id);
+                    let Some(supervisor) = promoted else {
+                        return false;
+                    };
+                    *state
+                        .external
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(supervisor);
+                }
+                backend::BackendTransport::Ssh { .. } => {
+                    let promoted = state
+                        .extra_ssh
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .remove(&profile.id);
+                    let Some(child) = promoted else {
+                        return false;
+                    };
+                    *state
+                        .remote_ssh_child
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(child);
+                }
+                backend::BackendTransport::WebSocket { .. } => {}
+                backend::BackendTransport::Terminal { .. } | backend::BackendTransport::Bundled => {
+                    return false
+                }
+            }
+            state.activate_existing(ActiveBackend::External {
+                id: profile.id.clone(),
+                kind: backend::transport_kind(&profile.transport),
+            });
+            true
+        }
+    }
+}
+
+/// Switches which backend is active while keeping the previous active runtime
+/// alive in the pool. Used only when `MultiBackend` is enabled; single-backend
+/// mode retains the legacy stop-and-clear `switch_runtime` (FR-001 / FR-003).
+fn switch_runtime_preserving_runtimes(
+    state: &BackendState,
+    target: &SwitchTarget,
+) -> Result<(), String> {
+    let target_id = match target {
+        SwitchTarget::Bundled => backend::BUNDLED_ID.to_string(),
+        SwitchTarget::External(profile) => profile.id.clone(),
+    };
+    let previous_id = state.active_backend().id().to_string();
+    if previous_id == target_id {
+        return switch_runtime(state, target);
+    }
+    let apply_epoch = {
+        let _guard = lock_runtime();
+        state.apply_epoch.fetch_add(1, Ordering::SeqCst) + 1
+    };
+    demote_active_runtime(state);
+
+    let outcome =
+        if pooled_target_is_running(state, target) && promote_pooled_runtime(state, target) {
+            state.set_status(BackendRunStatus::Ready);
+            Ok(())
+        } else {
+            match target {
+                SwitchTarget::Bundled => {
+                    state.set_active(ActiveBackend::Bundled);
+                    state.set_status(BackendRunStatus::Starting);
+                    start_bundled(state)
+                }
+                SwitchTarget::External(profile) => {
+                    // A stale pooled entry for this id must not outlive the fresh
+                    // runtime; `pooled_target_is_running` already rejected a live one.
+                    let stale_stdio = state
+                        .extra_external
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .remove(&profile.id);
+                    if let Some(mut supervisor) = stale_stdio {
+                        supervisor.stop();
+                    }
+                    let stale_ssh = state
+                        .extra_ssh
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .remove(&profile.id);
+                    if let Some(mut child) = stale_ssh {
+                        child.stop();
+                    }
+                    state.set_active(ActiveBackend::External {
+                        id: profile.id.clone(),
+                        kind: backend::transport_kind(&profile.transport),
+                    });
+                    state.set_status(BackendRunStatus::Starting);
+                    apply_external(state, profile, apply_epoch)
+                }
+            }
+        };
+
+    {
+        let _guard = lock_runtime();
+        state.bump_generation(&target_id);
+    }
+    outcome
+}
+
 /// Stops the old upstream and starts `target` in the order FR-009 needs:
 /// `Starting` first (the death monitor gates on it, so the teardown can never be
 /// mistaken for a crash), then the stop, then the start. Pure of file IO and
@@ -1760,17 +1963,25 @@ pub fn backend_select(
     }
 
     // Validate against a fresh read before anything is written or stopped.
+    let root = crate::data_root()?;
     let target = resolve_switch_target(&load_backends()?, &id)?;
     if let SwitchTarget::External(profile) = &target {
-        crate::features::require_backend_transport(&crate::data_root()?, &profile.transport)?;
+        crate::features::require_backend_transport(&root, &profile.transport)?;
     }
+    let preserve_runtimes = preserve_running_backends_on_select(&root);
 
     // The `changed` flag is ignored on purpose: a select always bumps.
     let (file, _) = mutate_backends(|file| backend::select_profile(file, &id))?;
 
     // Ruling: the outcome is conveyed by the status/event, not by the result.
-    // The one bump per select happens at the end of `switch_runtime`.
-    let _ = switch_runtime(&state, &target);
+    // The one bump per select happens at the end of the switch. With
+    // MultiBackend on, the previously active runtime stays alive as a pooled
+    // runtime instead of being stopped by the legacy clear-semantics switch.
+    if preserve_runtimes {
+        let _ = switch_runtime_preserving_runtimes(&state, &target);
+    } else {
+        let _ = switch_runtime(&state, &target);
+    }
 
     emit_backend_changed(&app, &state);
     Ok(list_view(file))
@@ -3779,6 +3990,99 @@ mod tests {
         // SAFETY: `handle` is non-null and closed exactly once.
         unsafe { CloseHandle(handle) };
         true
+    }
+
+    #[test]
+    fn multi_backend_feature_gates_preserving_select() {
+        let root = temp_root("preserve-gate");
+        assert!(!preserve_running_backends_on_select(&root));
+        crate::features::set_flags(
+            &root,
+            std::collections::BTreeMap::from([(crate::features::MULTI_BACKEND.to_string(), true)]),
+        )
+        .unwrap();
+        assert!(preserve_running_backends_on_select(&root));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn multi_backend_switch_keeps_pooled_runtimes_alive_and_reuses_them() {
+        let root = temp_root("preserve-switch");
+        let state = test_state(&root);
+        let alpha = long_lived_profile("alpha", &root);
+        let beta = long_lived_profile("beta", &root);
+        switch_runtime(&state, &SwitchTarget::External(Box::new(alpha.clone())))
+            .expect("alpha starts");
+        let alpha_pid = state
+            .external
+            .lock()
+            .unwrap()
+            .as_mut()
+            .expect("alpha supervisor")
+            .pid()
+            .expect("alpha pid");
+        let alpha_port = state.proxy_port().expect("alpha bridge");
+        let alpha_incarnation = state.active_incarnation();
+        let alpha_generation = state.runtimes.generation("alpha");
+
+        switch_runtime_preserving_runtimes(&state, &SwitchTarget::External(Box::new(beta.clone())))
+            .expect("beta starts without stopping alpha");
+        assert_eq!(state.active_backend().id(), "beta");
+        assert!(process_alive(alpha_pid), "alpha was stopped by the switch");
+        assert_eq!(
+            state.runtime_snapshot("alpha").liveness,
+            crate::backend_runtime::Liveness::Live
+        );
+        assert_eq!(
+            state.runtime_snapshot("alpha").incarnation,
+            alpha_incarnation
+        );
+        assert_eq!(state.runtimes.proxy_port("alpha"), Some(alpha_port));
+        assert!(state.extra_external.lock().unwrap().contains_key("alpha"));
+        assert_eq!(
+            state.runtimes.generation("alpha"),
+            alpha_generation,
+            "inactive runtime generation must stay unchanged"
+        );
+        let beta_pid = state
+            .external
+            .lock()
+            .unwrap()
+            .as_mut()
+            .expect("beta supervisor")
+            .pid()
+            .expect("beta pid");
+        let beta_port = state.proxy_port().expect("beta bridge");
+        assert_ne!(beta_port, alpha_port);
+
+        switch_runtime_preserving_runtimes(
+            &state,
+            &SwitchTarget::External(Box::new(alpha.clone())),
+        )
+        .expect("alpha is restored from the pool");
+        assert_eq!(state.active_backend().id(), "alpha");
+        assert_eq!(
+            state.active_incarnation(),
+            alpha_incarnation,
+            "reusing a pooled runtime must not bump its incarnation"
+        );
+        assert_eq!(state.proxy_port(), Some(alpha_port));
+        assert_eq!(
+            state.runtimes.generation("alpha"),
+            alpha_generation + 1,
+            "selecting alpha bumps its generation once"
+        );
+        assert!(process_alive(alpha_pid));
+        assert!(process_alive(beta_pid), "beta was stopped while inactive");
+        assert!(state.extra_external.lock().unwrap().contains_key("beta"));
+        assert_eq!(state.runtimes.proxy_port("beta"), Some(beta_port));
+
+        state.shutdown_all_runtimes();
+        assert!(wait_until(
+            || !process_alive(alpha_pid) && !process_alive(beta_pid)
+        ));
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[cfg(windows)]

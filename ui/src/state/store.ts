@@ -2149,6 +2149,16 @@ function createState(
     },
 
     async resetBackend() {
+      const previousScope = backendScope();
+      const preservePool = isTauri() && isFeatureEnabled("MultiBackend");
+      let nextBootstrap: Bootstrap | null = null;
+      if (preservePool) {
+        try {
+          nextBootstrap = await bootstrapProvider();
+        } catch {
+          nextBootstrap = null;
+        }
+      }
       cancelReconnect();
       // Tear the side chat down on the outgoing connection itself. Going
       // through closeSideChat would await ensureConnection, which can sit in
@@ -2185,6 +2195,60 @@ function createState(
       abandonedTrust?.("cancelled");
       connectEpoch += 1;
       sideChatEpoch += 1;
+      if (preservePool && nextBootstrap) {
+        // MultiBackend keeps the other runtimes and their connections alive
+        // (FR-001). A switch to a different backend keeps every pooled
+        // connection; replacing the active backend's runtime drops only that
+        // backend's stale connection. Background sessions, approvals and
+        // per-backend usage stay intact so other runtimes keep working.
+        rememberBackendScope(nextBootstrap);
+        const nextScope = nextBootstrap.backendId || BUNDLED_BACKEND_ID;
+        if (nextScope === previousScope) {
+          const stale = connections.get(previousScope);
+          if (stale) {
+            discardConnection(stale);
+            connections.delete(previousScope);
+            connectingByBackend.delete(previousScope);
+          }
+          cancelBackendRequests(previousScope);
+        }
+        bootstrap = nextBootstrap;
+        connecting = null;
+        closedSignal = null;
+        const effectiveScope = nextBootstrap.workspaceScope || "local";
+        set({
+          status: "connecting",
+          backendInfo: null,
+          sessions: [],
+          workspaceScope: effectiveScope,
+          workspace: loadWorkspace(
+            nextBootstrap.cwd,
+            nextScope,
+            effectiveScope,
+          ),
+          workspaceTrust: "unknown",
+          workspaceTrustLoaded: false,
+          workspaceTrustPrompt: null,
+          workspaceTrustError: null,
+          currentId: null,
+          currentThreadId: null,
+          items: [],
+          usage: null,
+          contextReport: null,
+          queued: 0,
+          permission: null,
+          sideChat: null,
+          modes: null,
+          configOptions: null,
+          error: null,
+          notice: null,
+          suggestion: null,
+          elicitation: null,
+        });
+        if (isTauri()) void get().refreshWorkspaceTrust();
+        await get().init();
+        return;
+      }
       resolveAllPermissions({ outcome: { outcome: "cancelled" } });
       cancelPendingElicitations();
       for (const conn of [...connections.values()]) discardConnection(conn);
