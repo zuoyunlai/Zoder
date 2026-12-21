@@ -64,6 +64,23 @@ const PRESETS: &[(&str, &str, &str)] = &[
     ("minimax", "minimax.json", "zoder-minimax"),
 ];
 
+const BUILTIN_API_KEY_ENVS: &[(&str, &str)] = &[
+    ("deepseek", "DEEPSEEK_API_KEY"),
+    ("qwen", "DASHSCOPE_API_KEY"),
+    ("glm", "ZHIPU_API_KEY"),
+    ("kimi", "MOONSHOT_API_KEY"),
+    ("doubao", "ARK_API_KEY"),
+    ("minimax", "MINIMAX_API_KEY"),
+];
+
+const RESERVED_API_KEY_ENVS: &[&str] = &[
+    "TYPESAFE_API_KEY",
+    "GOOSE_SERVER__SECRET_KEY",
+    "ZODER_SECRET_BROKER_TOKEN",
+    "ZODER_SECRET_BROKER_URL",
+    "ZODER_SECRET_ENV_NAMES",
+];
+
 fn config_dir() -> Result<PathBuf, String> {
     Ok(crate::data_root()?
         .join("goose-home")
@@ -249,6 +266,15 @@ fn validate_input(input: &ProviderInput) -> Result<(), String> {
     if input.api_key_env.trim().is_empty() {
         return Err("环境变量名不能为空".into());
     }
+    if RESERVED_API_KEY_ENVS
+        .iter()
+        .any(|reserved| input.api_key_env.trim().eq_ignore_ascii_case(reserved))
+    {
+        return Err(format!(
+            "环境变量名不能使用保留变量：{}",
+            input.api_key_env.trim()
+        ));
+    }
     if input.models.is_empty() {
         return Err("至少保留一个模型".into());
     }
@@ -344,6 +370,59 @@ fn write_provider_file(path: &Path, contents: &str) -> Result<(), String> {
     crate::fsutil::atomic_write(path, contents.as_bytes()).map_err(|error| error.to_string())
 }
 
+fn validate_api_key_env(
+    directory: &Path,
+    current_path: Option<&Path>,
+    id: &str,
+    api_key_env: &str,
+) -> Result<(), String> {
+    let env_name = api_key_env.trim();
+    if let Some((owner_short, _)) = BUILTIN_API_KEY_ENVS
+        .iter()
+        .find(|(_, env)| env.eq_ignore_ascii_case(env_name))
+    {
+        let editing_short = preset_for_name(id).map(|(short, _)| short).or_else(|| {
+            current_path
+                .and_then(|path| path.file_name())
+                .and_then(|file| file.to_str())
+                .and_then(preset_for_file)
+                .map(|(short, _)| short)
+        });
+        if editing_short != Some(owner_short) {
+            return Err(format!("环境变量名已被内置供应商使用：{env_name}"));
+        }
+    }
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        if current_path.is_some_and(|current| current == path) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        let Some(other_env) = value.get("api_key_env").and_then(Value::as_str) else {
+            continue;
+        };
+        if other_env.eq_ignore_ascii_case(env_name) {
+            let owner = value
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("其他供应商");
+            return Err(format!("环境变量名已被供应商 {owner} 使用：{env_name}"));
+        }
+    }
+    Ok(())
+}
+
 fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
     validate_input(input)?;
     std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
@@ -384,6 +463,16 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
             path
         }
     };
+    validate_api_key_env(
+        directory,
+        if path.exists() {
+            Some(path.as_path())
+        } else {
+            None
+        },
+        id,
+        input.api_key_env.trim(),
+    )?;
     let mut value: Value = if path.exists() && !overwrite_invalid {
         let text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
         serde_json::from_str(&text).map_err(|error| error.to_string())?
@@ -508,22 +597,30 @@ pub fn clear_model_provider_key(id: String, file: Option<String>) -> Result<(), 
     clear_key(&provider.key_account)
 }
 
+fn provider_for_env<'a>(
+    providers: &'a [ProviderSummary],
+    name: &str,
+) -> Option<&'a ProviderSummary> {
+    let mut matches = providers
+        .iter()
+        .filter(|provider| provider.api_key_env.eq_ignore_ascii_case(name));
+    let first = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    Some(first)
+}
+
 pub fn env_key(name: &str) -> Option<String> {
     if name == "TYPESAFE_API_KEY" {
         return crate::secrets::get_service_key("typesafe");
     }
     let providers = list_providers().unwrap_or_default();
-    let provider_key = providers
-        .into_iter()
-        .find(|provider| provider.api_key_env == name && provider.has_key)
-        .and_then(|provider| key_for(&provider.key_account));
-    if provider_key.is_some() {
-        return provider_key;
+    let provider = provider_for_env(&providers, name)?;
+    if !provider.has_key {
+        return None;
     }
-    if name == "OPENAI_API_KEY" {
-        return crate::secrets::get_service_key(crate::voice::ASR_KEY_ACCOUNT);
-    }
-    None
+    key_for(&provider.key_account)
 }
 
 pub fn all_env_names() -> Vec<String> {
@@ -766,6 +863,49 @@ mod tests {
         assert!(clear_key("asr-openai").is_err());
         assert!(clear_key("typesafe").is_err());
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn rejects_duplicate_api_key_env_names_and_reserved_envs() {
+        let dir = temp_dir();
+        save_to_dir(&dir, &input("first")).unwrap();
+        save_to_dir(&dir, &update_input("first", "first.json")).unwrap();
+
+        let mut duplicate = input("second");
+        duplicate.api_key_env = "demo_api_key".into();
+        let error = save_to_dir(&dir, &duplicate).unwrap_err();
+        assert!(error.contains("已被供应商 first 使用"), "{error}");
+
+        let mut builtin = input("custom-deep");
+        builtin.api_key_env = "DEEPSEEK_API_KEY".into();
+        assert!(save_to_dir(&dir, &builtin).is_err());
+
+        let mut reserved = input("custom-typesafe");
+        reserved.api_key_env = "typesafe_api_key".into();
+        assert!(save_to_dir(&dir, &reserved).is_err());
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn ambiguous_provider_env_names_resolve_to_no_credential() {
+        let mut one = summary_from_value(
+            &json!({"name": "one", "api_key_env": "SHARED_API_KEY"}),
+            None,
+        )
+        .unwrap();
+        one.has_key = true;
+        let mut two = summary_from_value(
+            &json!({"name": "two", "api_key_env": "shared_api_key"}),
+            None,
+        )
+        .unwrap();
+        two.has_key = true;
+
+        assert!(provider_for_env(&[one.clone(), two], "SHARED_API_KEY").is_none());
+        let only_provider = [one];
+        let only = provider_for_env(&only_provider, "shared_api_key").unwrap();
+        assert_eq!(only.id, "one");
     }
 
     #[test]

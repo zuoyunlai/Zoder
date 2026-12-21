@@ -46,7 +46,7 @@ pub fn read_voice_settings(state: State<'_, BackendState>) -> Result<VoiceSettin
     Ok(VoiceSettings {
         base_url: engine_settings::read_value(&content, BASE_URL_KEY),
         model: engine_settings::read_value(&content, MODEL_KEY),
-        has_key: crate::provider_models::env_key("OPENAI_API_KEY").is_some(),
+        has_key: crate::secrets::get_service_key(ASR_KEY_ACCOUNT).is_some(),
     })
 }
 
