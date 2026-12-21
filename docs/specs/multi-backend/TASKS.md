@@ -69,7 +69,7 @@
 - [x] T043 [FR-014] 在 `ui/src/state/store.ts` 与 `ui/src/components/` 实现子线程审批冒泡（带子线程名）、只读子线程视图、待答/决策门卡片、血缘视图显示 Task/Dispatch 状态与父子级联停止，补 UI 测试。
 - [x] T044 [FR-015] 新增 `ui/src/handoffSeed.ts`（transcript → 预算裁剪种子纯函数，不含 reasoning/附件）与接力预览/确认流程（`ui/src/components/`、`ui/src/state/store.ts`），断言错误/配额/断开路径不触发自动接力。
 - [x] T045 [FR-016] 在新建线程入口支持多选后端并行扇出（`ui/src/components/Composer.tsx`、`ui/src/state/store.ts`），默认每条线程独立 worktree，共享工作区需显式选择并提示并发修改风险，补测试。
-- [x] T046 [FR-013] [FR-014] [FR-016] 扩展 `ui/e2e/fake-agent.mjs` 与新增 `ui/e2e/multi-backend.spec.ts`：并行双后端与默认 worktree、委派往返（幂等/熔断/ask/gate/worker_done/唤醒排队/missing_worker_done）、权限冒泡、级联停止、调用者作用域越权拒绝、接力不自动触发。
+- [x] T046 [FR-013] [FR-014] [FR-016] 扩展 `ui/e2e/fake-agent.mjs` 与新增 `ui/e2e/multi-backend.spec.ts`（mocked desktop IPC）：并行双后端与默认 worktree、委派往返（幂等/熔断/ask/gate/worker_done/唤醒排队/missing_worker_done）、权限冒泡、级联停止、接力不自动触发；真实 Rust Zoder MCP 与桥接装配由 T056 覆盖。
 
 ## Phase 4: 可观测与收敛
 
@@ -85,3 +85,4 @@
 - [x] T053 [FR-018] 新增 `apps/desktop/src-tauri/src/terminal_backend.rs` 与 `BackendRuntime` 的 `transportKind: "terminal"` 上游（复用 `terminal.rs` ConPTY、Job Object、三态存续）；界面同时提供清洗后 transcript 与可见原始终端视图、用户在该视图回答 CLI 提示、如实标注不支持结构化能力；用 `ui/e2e/fake-agent.mjs --terminal` 补 e2e。
 - [x] T054 [FR-018] 实现“在终端/对话中继续”复制流程（`ui/src/components/`、`ui/src/state/store.ts`）：仅在支持原生续接/可导入时启用，裁剪并标注有损、原会话保留，不支持禁用并说明，补 UI/e2e 测试。
 - [x] T055 [FR-018] [NFR-006] 在 `docs/compatibility/acp-backends.md` 增加终端托管能力层级与支持状态，验证 `TerminalBackend` 关闭时隐藏入口、停止新建 PTY 且不影响前四期行为。
+- [x] T056 [FR-013] [FR-017] 为 Zoder MCP 与服务上下文补真实装配集成测试：生产 `global_server()` 通过桥接注入的绑定令牌使用其 data root 逐请求加载线程与 `orchestration-policy.json`，覆盖策略文件热更新与真实回环 HTTP 工具调用（`apps/desktop/src-tauri/src/zoder_mcp.rs`）。

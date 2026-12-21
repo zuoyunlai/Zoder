@@ -589,7 +589,8 @@ pub async fn remote_connect(
     // than instead of it — is what keeps app exit aborting the dial, so neither
     // half of the pair may be dropped here.
     let cancel = register_test_cancel();
-    let ssh_incarnation = state.runtime_snapshot(&profile.id).incarnation.max(1);
+    let ssh_incarnation =
+        state.begin_runtime_incarnation(&profile.id, backend::transport_kind(&profile.transport));
     match try_start_ssh_runtime(profile, &state.exiting, Some(&cancel), ssh_incarnation) {
         Ok((supervisor, bridge)) => {
             // Check if superseded before storing.

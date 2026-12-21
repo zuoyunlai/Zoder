@@ -1,12 +1,15 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
 import { errorText as errorMessage } from "../../errors";
 import { Activity, Copy } from "lucide-react";
 import { useCapability } from "../../backendCapabilities";
 import { useT } from "../../i18n";
 import { redactText } from "../../redaction";
 import { useAppStore } from "../../state/store";
+import { listBackends } from "../../backendAdmin";
+import { BUNDLED_BACKEND_ID } from "../../workspace";
 import { UnsupportedNotice } from "../UnsupportedNotice";
-import { AuditUsagePanel } from "./AuditUsagePanel";
+import { AuditUsagePanel, type AuditUsageBackend } from "./AuditUsagePanel";
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -34,6 +37,38 @@ export function DiagnosticsSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [backends, setBackends] = useState<AuditUsageBackend[]>([
+    { id: BUNDLED_BACKEND_ID, name: t("内置 goose") },
+  ]);
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let cancelled = false;
+    void listBackends()
+      .then((list) => {
+        if (cancelled) return;
+        const profiles = list.profiles ?? [];
+        setBackends([
+          {
+            id: BUNDLED_BACKEND_ID,
+            name:
+              profiles.find((profile) => profile.id === BUNDLED_BACKEND_ID)
+                ?.name ?? tRef.current("内置 goose"),
+          },
+          ...profiles
+            .filter((profile) => profile.id !== BUNDLED_BACKEND_ID)
+            .map((profile) => ({ id: profile.id, name: profile.name })),
+        ]);
+      })
+      .catch(() => {
+        // Keep the bundled fallback row when the backend list is unavailable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const json = report ? redactText(JSON.stringify(report, null, 2)) : "";
   const system = record(record(report).system);
@@ -99,7 +134,7 @@ export function DiagnosticsSettings() {
         </p>
       </div>
 
-      <AuditUsagePanel backends={[]} />
+      <AuditUsagePanel backends={backends} />
 
       <div className="flex flex-wrap items-center gap-2">
         <button

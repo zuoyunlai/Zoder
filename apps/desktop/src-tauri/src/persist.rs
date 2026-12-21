@@ -110,7 +110,26 @@ pub(crate) fn load_json<T: DeserializeOwned>(
     }
 }
 
-fn save_json_unlocked<T: Serialize>(
+/// Runs `run` while holding the per-file locks for every path in `paths`,
+/// acquired in a stable path order so two multi-file callers can never
+/// deadlock. The closure must use `load_json` / `save_json_unlocked` instead of
+/// the locking wrappers, or it would self-deadlock on the same mutex.
+pub(crate) fn with_file_locks<R>(
+    paths: &[&Path],
+    run: impl FnOnce() -> Result<R, String>,
+) -> Result<R, String> {
+    let mut keys: Vec<PathBuf> = paths.iter().map(|path| path.to_path_buf()).collect();
+    keys.sort();
+    keys.dedup();
+    let locks: Vec<Arc<Mutex<()>>> = keys.iter().map(|path| lock_for(path)).collect();
+    let _guards: Vec<_> = locks
+        .iter()
+        .map(|lock| lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+        .collect();
+    run()
+}
+
+pub(crate) fn save_json_unlocked<T: Serialize>(
     path: &Path,
     value: &T,
     max_bytes: usize,
@@ -164,6 +183,45 @@ mod tests {
         ));
         fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn with_file_locks_serializes_multi_file_callers_in_stable_order() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Barrier};
+        use std::time::Duration;
+
+        let root = temp_root("multilock");
+        let a = root.join("a.json");
+        let b = root.join("b.json");
+        let barrier = Arc::new(Barrier::new(3));
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let mut handles = Vec::new();
+        for order in [[&a, &b], [&b, &a]] {
+            let barrier = Arc::clone(&barrier);
+            let active = Arc::clone(&active);
+            let max_active = Arc::clone(&max_active);
+            let paths: Vec<PathBuf> = order.iter().map(|path| (*path).clone()).collect();
+            handles.push(std::thread::spawn(move || {
+                let refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+                barrier.wait();
+                with_file_locks(&refs, || {
+                    let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    max_active.fetch_max(now, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(20));
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    Ok(())
+                })
+                .unwrap();
+            }));
+        }
+        barrier.wait();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        assert_eq!(max_active.load(Ordering::SeqCst), 1);
+        fs::remove_dir_all(root).ok();
     }
 
     #[test]

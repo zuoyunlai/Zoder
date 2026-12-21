@@ -315,14 +315,29 @@ impl RestartHost for RealRestartHost<'_> {
 /// Split from [`start_bundled`] so startup can report the two phases with the
 /// messages it always used: a spawn failure carries the log-file suffix, a bridge
 /// failure does not. The returned reason is already user-facing and prefixed.
+fn bundled_bridge_incarnation(state: &BackendState) -> u64 {
+    // `switch_runtime` selects bundled (bumping the incarnation) before calling
+    // `start_bundled`; cold startup starts at 0 and needs its own first bump.
+    // Reusing a positive value keeps bridge credentials equal to the active
+    // incarnation instead of bumping a second time after the bridge exists.
+    if state.active_backend().id() == backend::BUNDLED_ID
+        && state.runtime_snapshot(backend::BUNDLED_ID).incarnation > 0
+    {
+        state.runtime_snapshot(backend::BUNDLED_ID).incarnation
+    } else {
+        state.set_active(ActiveBackend::Bundled)
+    }
+}
+
 pub fn start_bundled_bridge(state: &BackendState) -> Result<(), String> {
+    let incarnation = bundled_bridge_incarnation(state);
     let credentials = match crate::data_root() {
         Ok(root) => crate::acp_bridge::BridgeCredentialContext {
             root,
             backend_id: "bundled".to_string(),
             host_id: "local".to_string(),
             workspace_id: None,
-            incarnation: state.runtime_snapshot("bundled").incarnation.max(1),
+            incarnation,
         },
         Err(error) => {
             let reason = format!("无法启动 ACP 票据代理：{error}");
@@ -343,7 +358,6 @@ pub fn start_bundled_bridge(state: &BackendState) -> Result<(), String> {
         }
     };
     state.set_proxy(Some(bridge));
-    state.set_active(ActiveBackend::Bundled);
     state.set_status(BackendRunStatus::Ready);
     Ok(())
 }
@@ -1113,13 +1127,17 @@ fn apply_external_locked(
             } else {
                 None
             };
+            let incarnation = state.ensure_started_incarnation(
+                &profile.id,
+                backend::transport_kind(&profile.transport),
+            );
             let credentials = match crate::data_root() {
                 Ok(root) => crate::acp_bridge::BridgeCredentialContext {
                     root,
                     backend_id: profile.id.clone(),
                     host_id: profile.id.clone(),
                     workspace_id: None,
-                    incarnation: state.runtime_snapshot(&profile.id).incarnation.max(1),
+                    incarnation,
                 },
                 Err(error) => {
                     return Err(fail_start(
@@ -1168,7 +1186,10 @@ fn apply_external_locked(
             // the SSH whitelist inherits PATH/HOME from the process.
             // No user cancel (T017c): this is the startup dial, and the only
             // thing that aborts it is the app going away.
-            let ssh_incarnation = state.runtime_snapshot(&profile.id).incarnation.max(1);
+            let ssh_incarnation = state.ensure_started_incarnation(
+                &profile.id,
+                backend::transport_kind(&profile.transport),
+            );
             match try_start_ssh_runtime(profile, &state.exiting, None, ssh_incarnation) {
                 Ok((supervisor, bridge)) => {
                     if superseded(state, expected_apply_epoch) {
@@ -1244,12 +1265,14 @@ fn apply_external_stdio(
         ));
     };
 
+    let incarnation =
+        state.ensure_started_incarnation(&profile.id, backend::transport_kind(&profile.transport));
     let credentials = crate::acp_bridge::BridgeCredentialContext {
         root: crate::data_root()?,
         backend_id: profile.id.clone(),
         host_id: "local".to_string(),
         workspace_id: None,
-        incarnation: state.runtime_snapshot(&profile.id).incarnation.max(1),
+        incarnation,
     };
     let bridge = match AcpBridge::start_child_stdio_with_credentials(
         ChildStdioPipes {
@@ -3542,6 +3565,52 @@ mod tests {
         assert_eq!(state.runtime_snapshot("bundled").incarnation, second);
         state.mark_active_liveness(crate::backend_runtime::Liveness::Exited);
         assert_eq!(status_view(&state).liveness, "exited");
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn bridge_credentials_follow_the_registry_incarnation_for_each_start_path() {
+        let root = temp_root("bridge-incarnation");
+        let state = test_state(&root);
+
+        // Cold bundled startup: the helper creates the first incarnation and the
+        // active backend already names bundled, so no extra bump follows.
+        let first = bundled_bridge_incarnation(&state);
+        assert_eq!(first, 1);
+        assert_eq!(state.active_incarnation(), first);
+
+        // switch_runtime selects bundled before start_bundled_bridge; the helper
+        // must reuse that bump rather than bumping a second time after the bridge.
+        let switched = state.set_active(ActiveBackend::Bundled);
+        assert_eq!(switched, first + 1);
+        assert_eq!(bundled_bridge_incarnation(&state), switched);
+        assert_eq!(state.active_incarnation(), switched);
+
+        // Cold external startup starts at 0 and gets its own first incarnation;
+        // the switch path's prior set_active bump is reused without another bump.
+        assert_eq!(state.ensure_started_incarnation("ext-cold", "stdio"), 1);
+        assert_eq!(state.runtime_snapshot("ext-cold").incarnation, 1);
+        let switched_external = state.set_active(ActiveBackend::External {
+            id: "ext-cold".to_string(),
+            kind: "stdio",
+        });
+        assert_eq!(switched_external, 2);
+        assert_eq!(
+            state.ensure_started_incarnation("ext-cold", "stdio"),
+            switched_external
+        );
+        assert_eq!(state.runtime_snapshot("ext-cold").incarnation, 2);
+
+        // remote_connect bypasses set_active and must always start a new
+        // incarnation so stale SSH caller tokens are fenced.
+        assert_eq!(state.begin_runtime_incarnation("ssh-dev", "ssh"), 1);
+        assert_eq!(state.begin_runtime_incarnation("ssh-dev", "ssh"), 2);
+        assert_eq!(state.runtime_snapshot("ssh-dev").incarnation, 2);
+        assert_eq!(
+            state.runtime_snapshot("ssh-dev").kind.as_deref(),
+            Some("ssh")
+        );
 
         std::fs::remove_dir_all(root).ok();
     }

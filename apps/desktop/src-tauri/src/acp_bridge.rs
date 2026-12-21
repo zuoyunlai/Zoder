@@ -60,6 +60,81 @@ pub(crate) struct BridgeCredentialContext {
     pub incarnation: u64,
 }
 
+/// Method-level audit sink for one bridge: backend id plus the optional data
+/// root used to persist the aggregate across restarts.
+#[derive(Clone)]
+struct BridgeAudit {
+    backend_id: String,
+    root: Option<std::path::PathBuf>,
+}
+
+impl BridgeAudit {
+    fn for_credentials(context: &BridgeCredentialContext) -> Self {
+        Self {
+            backend_id: context.backend_id.clone(),
+            root: Some(context.root.clone()),
+        }
+    }
+
+    fn memory(backend_id: &str) -> Self {
+        Self {
+            backend_id: backend_id.to_string(),
+            root: None,
+        }
+    }
+
+    fn record_line(&self, line: &str) {
+        match self.root.as_deref() {
+            Some(root) => crate::audit::record_line_persisted(root, &self.backend_id, line),
+            None => crate::audit::record_line(&self.backend_id, line),
+        }
+    }
+}
+
+/// A blocking reader that polls a short socket timeout so a teardown flag
+/// interrupts it even while the client is idle. Timeouts are retried inside
+/// `read` without consuming bytes, so `read_exact` never loses a partial frame.
+struct InterruptibleStream {
+    inner: TcpStream,
+    stop: Arc<AtomicBool>,
+}
+
+impl Read for InterruptibleStream {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        loop {
+            if self.stop.load(Ordering::SeqCst) {
+                return Ok(0);
+            }
+            match self.inner.read(buffer) {
+                Ok(read) => return Ok(read),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                            | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+}
+
+fn audited_transform(
+    context: Option<&BridgeCredentialContext>,
+    audit: &BridgeAudit,
+) -> impl Fn(&str) -> Result<String, String> + Send + Sync + 'static {
+    let context = context.cloned();
+    let audit = audit.clone();
+    move |line: &str| {
+        audit.record_line(line);
+        match context.as_ref() {
+            Some(context) => apply_bridge_credentials(line, context),
+            None => Ok(line.to_string()),
+        }
+    }
+}
+
 fn bridge_now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -138,11 +213,7 @@ pub(crate) fn apply_bridge_credentials(
     line: &str,
     context: &BridgeCredentialContext,
 ) -> Result<String, String> {
-    // Method-level audit only: backend id, method name and time; params and
-    // secrets never reach the audit channel (P4 T047).
-    crate::audit::record_line(&context.backend_id, line);
-    let registry = crate::mcp_registry::load_registry(&context.root)?;
-    let grants = crate::mcp_registry::load_grants(&context.root)?;
+    let (registry, grants) = crate::mcp_registry::load_snapshot(&context.root)?;
     let ctx = crate::mcp_secrets::BridgeContext {
         backend_id: context.backend_id.clone(),
         host_id: context.host_id.clone(),
@@ -173,6 +244,7 @@ enum Upstream {
         port: Arc<AtomicU16>,
         secret: String,
         credentials: Option<Arc<BridgeCredentialContext>>,
+        audit: BridgeAudit,
     },
     /// An external ACP agent running as a child process: NDJSON in and out of
     /// its pipes, with the bridge answering the WebSocket handshake itself.
@@ -181,6 +253,7 @@ enum Upstream {
     ChildStdio {
         pipes: Arc<Mutex<Option<ChildStdioPipes>>>,
         credentials: Option<Arc<BridgeCredentialContext>>,
+        audit: BridgeAudit,
     },
     /// An external ACP agent reached over a WebSocket: the bridge dials it and
     /// performs the upgrade itself, so the WebView never learns the remote URL
@@ -189,6 +262,7 @@ enum Upstream {
         target: RemoteWsTarget,
         token: Option<String>,
         credentials: Option<Arc<BridgeCredentialContext>>,
+        audit: BridgeAudit,
     },
 }
 
@@ -233,6 +307,7 @@ impl AcpBridge {
                 port,
                 secret,
                 credentials: None,
+                audit: BridgeAudit::memory("bundled"),
             },
             HEARTBEAT_INTERVAL,
             HEARTBEAT_TIMEOUT,
@@ -245,11 +320,13 @@ impl AcpBridge {
         secret: String,
         credentials: BridgeCredentialContext,
     ) -> io::Result<Self> {
+        let audit = BridgeAudit::for_credentials(&credentials);
         Self::start_with(
             Upstream::Sidecar {
                 port,
                 secret,
                 credentials: Some(Arc::new(credentials)),
+                audit,
             },
             HEARTBEAT_INTERVAL,
             HEARTBEAT_TIMEOUT,
@@ -267,6 +344,7 @@ impl AcpBridge {
             Upstream::ChildStdio {
                 pipes: Arc::new(Mutex::new(Some(pipes))),
                 credentials: None,
+                audit: BridgeAudit::memory("unknown"),
             },
             HEARTBEAT_INTERVAL,
             HEARTBEAT_TIMEOUT,
@@ -278,10 +356,12 @@ impl AcpBridge {
         pipes: ChildStdioPipes,
         credentials: BridgeCredentialContext,
     ) -> io::Result<Self> {
+        let audit = BridgeAudit::for_credentials(&credentials);
         Self::start_with(
             Upstream::ChildStdio {
                 pipes: Arc::new(Mutex::new(Some(pipes))),
                 credentials: Some(Arc::new(credentials)),
+                audit,
             },
             HEARTBEAT_INTERVAL,
             HEARTBEAT_TIMEOUT,
@@ -324,11 +404,16 @@ impl AcpBridge {
                 ));
             }
         }
+        let audit = credentials
+            .as_deref()
+            .map(BridgeAudit::for_credentials)
+            .unwrap_or_else(|| BridgeAudit::memory("unknown"));
         Self::start_with(
             Upstream::RemoteWs {
                 target,
                 token,
                 credentials,
+                audit,
             },
             HEARTBEAT_INTERVAL,
             HEARTBEAT_TIMEOUT,
@@ -475,21 +560,28 @@ fn handle_client(
             port,
             secret,
             credentials,
+            audit,
         } => relay_sidecar(
             client,
             port,
             secret,
             credentials.as_deref(),
+            audit,
             &head,
             strip_protocol,
             heartbeat_interval,
             heartbeat_timeout,
             bridge_stop,
         ),
-        Upstream::ChildStdio { pipes, credentials } => relay_child_stdio(
+        Upstream::ChildStdio {
+            pipes,
+            credentials,
+            audit,
+        } => relay_child_stdio(
             client,
             pipes,
             credentials.as_ref(),
+            audit,
             &head,
             strip_protocol,
             heartbeat_interval,
@@ -500,11 +592,13 @@ fn handle_client(
             target,
             token,
             credentials,
+            audit,
         } => relay_remote_ws(
             client,
             target,
             token.as_deref(),
             credentials.as_deref(),
+            audit,
             &head,
             heartbeat_interval,
             heartbeat_timeout,
@@ -598,6 +692,7 @@ fn relay_sidecar(
     upstream_port: &Arc<AtomicU16>,
     secret: &str,
     credentials: Option<&BridgeCredentialContext>,
+    audit: &BridgeAudit,
     head: &str,
     strip_protocol: Option<&str>,
     heartbeat_interval: Duration,
@@ -645,7 +740,7 @@ fn relay_sidecar(
         let _ = io::copy(&mut sidecar, &mut client);
         return Ok(());
     }
-    client.set_read_timeout(Some(TUNNEL_IDLE_TIMEOUT))?;
+    client.set_read_timeout(Some(REMOTE_PUMP_POLL))?;
     sidecar.set_read_timeout(None)?;
 
     let done = Arc::new(AtomicBool::new(false));
@@ -653,44 +748,29 @@ fn relay_sidecar(
     let client_writer = Arc::new(Mutex::new(client.try_clone()?));
     let (done_tx, done_rx) = mpsc::channel();
 
-    let mut client_reader = client.try_clone()?;
+    let client_reader = client.try_clone()?;
     let mut sidecar_writer = sidecar.try_clone()?;
     let upstream_done = done_tx.clone();
     let upstream_activity = Arc::clone(&activity);
     let upstream_done_flag = Arc::clone(&done);
     let upstream_client_writer = Arc::clone(&client_writer);
-    let context = credentials.cloned();
+    let transform = audited_transform(credentials, audit);
     let to_upstream = thread::spawn(move || {
-        if let Some(context) = context {
-            let transform = move |line: &str| apply_bridge_credentials(line, &context);
-            let _ = pump_ws_client_frames(
-                &mut client_reader,
-                &mut |opcode, payload| {
-                    let frame = encode_client_masked_frame(opcode, payload)?;
-                    sidecar_writer.write_all(&frame)
-                },
-                &upstream_client_writer,
-                &upstream_activity,
-                &upstream_done_flag,
-                Some(&transform),
-            );
-        } else {
-            let mut buffer = [0u8; 8192];
-            loop {
-                match client_reader.read(&mut buffer) {
-                    Ok(0) => break,
-                    Ok(read) => {
-                        if sidecar_writer.write_all(&buffer[..read]).is_err() {
-                            break;
-                        }
-                        if let Ok(mut last) = upstream_activity.lock() {
-                            *last = Instant::now();
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-        }
+        let mut client_reader = InterruptibleStream {
+            inner: client_reader,
+            stop: Arc::clone(&upstream_done_flag),
+        };
+        let _ = pump_ws_client_frames(
+            &mut client_reader,
+            &mut |opcode, payload| {
+                let frame = encode_client_masked_frame(opcode, payload)?;
+                sidecar_writer.write_all(&frame)
+            },
+            &upstream_client_writer,
+            &upstream_activity,
+            &upstream_done_flag,
+            Some(&transform),
+        );
         let _ = sidecar_writer.shutdown(Shutdown::Write);
         upstream_done_flag.store(true, Ordering::SeqCst);
         let _ = upstream_done.send(());
@@ -811,6 +891,7 @@ fn relay_child_stdio(
     mut client: TcpStream,
     pipes: &Arc<Mutex<Option<ChildStdioPipes>>>,
     credentials: Option<&Arc<BridgeCredentialContext>>,
+    audit: &BridgeAudit,
     head: &str,
     strip_protocol: Option<&str>,
     heartbeat_interval: Duration,
@@ -902,25 +983,24 @@ fn relay_child_stdio(
         queued: Arc::clone(&queued),
     };
     let credentials = credentials.cloned();
+    let audit = audit.clone();
     let client_reader_thread = thread::spawn(move || {
         let mut frames = ClientFrames::new(client_reader);
-        let result = match credentials {
-            Some(context) => pump_client_frames_with_transform(
-                &mut frames,
-                &reader_writer,
-                &queue,
-                &reader_activity,
-                &reader_done,
-                &|line| apply_bridge_credentials(line, &context),
-            ),
-            None => pump_client_frames(
-                &mut frames,
-                &reader_writer,
-                &queue,
-                &reader_activity,
-                &reader_done,
-            ),
+        let transform = move |line: &str| {
+            audit.record_line(line);
+            match credentials.as_deref() {
+                Some(context) => apply_bridge_credentials(line, context),
+                None => Ok(line.to_string()),
+            }
         };
+        let result = pump_client_frames_with_transform(
+            &mut frames,
+            &reader_writer,
+            &queue,
+            &reader_activity,
+            &reader_done,
+            &transform,
+        );
         // A queue overflow or a closed stdin is the child's failure, not the
         // client's: it has to be reported as an upstream exit. A teardown that
         // already happened is neutral.
@@ -1145,6 +1225,7 @@ fn relay_remote_ws(
     target: &RemoteWsTarget,
     token: Option<&str>,
     credentials: Option<&BridgeCredentialContext>,
+    audit: &BridgeAudit,
     head: &str,
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
@@ -1175,6 +1256,7 @@ fn relay_remote_ws(
             target,
             token,
             credentials,
+            audit,
             head,
             heartbeat_interval,
             heartbeat_timeout,
@@ -1187,6 +1269,7 @@ fn relay_remote_ws(
             target,
             token,
             credentials,
+            audit,
             head,
             heartbeat_interval,
             heartbeat_timeout,
@@ -1223,6 +1306,7 @@ fn relay_remote_plain(
     target: &RemoteWsTarget,
     token: Option<&str>,
     credentials: Option<&BridgeCredentialContext>,
+    audit: &BridgeAudit,
     head: &str,
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
@@ -1236,6 +1320,8 @@ fn relay_remote_plain(
     // Both plain sockets poll on a short timeout so a broker stop or idle
     // reap can retire the tunnel even when the peer never hangs up. The idle
     // decision itself belongs to the watchdog, not to this read timeout.
+    // The client side goes through `pump_ws_client_frames`, which needs whole
+    // frames; the short timeout wakes the interruptible reader for stop checks.
     client.set_read_timeout(Some(REMOTE_PUMP_POLL))?;
     remote.set_read_timeout(Some(REMOTE_PUMP_POLL))?;
 
@@ -1245,55 +1331,29 @@ fn relay_remote_plain(
     let boundary = Arc::new(Mutex::new(FrameBoundary::default()));
     let (done_tx, done_rx) = mpsc::channel();
 
-    let mut client_reader = client.try_clone()?;
+    let client_reader = client.try_clone()?;
     let mut remote_writer = remote.try_clone()?;
     let upstream_done = done_tx.clone();
     let upstream_activity = Arc::clone(&activity);
     let upstream_done_flag = Arc::clone(&done);
     let upstream_client_writer = Arc::clone(&client_writer);
-    let context = credentials.cloned();
+    let transform = audited_transform(credentials, audit);
     let to_remote = thread::spawn(move || {
-        if let Some(context) = context {
-            let transform = move |line: &str| apply_bridge_credentials(line, &context);
-            let _ = pump_ws_client_frames(
-                &mut client_reader,
-                &mut |opcode, payload| {
-                    let frame = encode_client_masked_frame(opcode, payload)?;
-                    remote_writer.write_all(&frame)
-                },
-                &upstream_client_writer,
-                &upstream_activity,
-                &upstream_done_flag,
-                Some(&transform),
-            );
-        } else {
-            let mut buffer = [0u8; 8192];
-            loop {
-                if upstream_done_flag.load(Ordering::SeqCst) {
-                    break;
-                }
-                match client_reader.read(&mut buffer) {
-                    Ok(0) => break,
-                    Ok(read) => {
-                        if remote_writer.write_all(&buffer[..read]).is_err() {
-                            break;
-                        }
-                        if let Ok(mut last) = upstream_activity.lock() {
-                            *last = Instant::now();
-                        }
-                    }
-                    Err(error)
-                        if matches!(
-                            error.kind(),
-                            io::ErrorKind::WouldBlock
-                                | io::ErrorKind::TimedOut
-                                | io::ErrorKind::Interrupted
-                        ) => {}
-                    Err(_) if upstream_done_flag.load(Ordering::SeqCst) => break,
-                    Err(_) => break,
-                }
-            }
-        }
+        let mut client_reader = InterruptibleStream {
+            inner: client_reader,
+            stop: Arc::clone(&upstream_done_flag),
+        };
+        let _ = pump_ws_client_frames(
+            &mut client_reader,
+            &mut |opcode, payload| {
+                let frame = encode_client_masked_frame(opcode, payload)?;
+                remote_writer.write_all(&frame)
+            },
+            &upstream_client_writer,
+            &upstream_activity,
+            &upstream_done_flag,
+            Some(&transform),
+        );
         let _ = remote_writer.shutdown(Shutdown::Write);
         upstream_done_flag.store(true, Ordering::SeqCst);
         let _ = upstream_done.send(());
@@ -1351,6 +1411,7 @@ fn relay_remote_tls(
     target: &RemoteWsTarget,
     token: Option<&str>,
     credentials: Option<&BridgeCredentialContext>,
+    audit: &BridgeAudit,
     head: &str,
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
@@ -1399,20 +1460,16 @@ fn relay_remote_tls(
     let reader_activity = Arc::clone(&activity);
     let reader_done = Arc::clone(&done);
     let reader_writer = Arc::clone(&client_writer);
-    let context = credentials.cloned();
+    let transform = audited_transform(credentials, audit);
     let client_pump = thread::spawn(move || {
-        let transform =
-            context.map(|context| move |line: &str| apply_bridge_credentials(line, &context));
-        let transform_ref: Option<LineTransform<'_>> = transform
-            .as_ref()
-            .map(|value| value as &(dyn Fn(&str) -> Result<String, String> + Send + Sync));
+        let transform_ref: LineTransform<'_> = &transform;
         let result = pump_remote_client(
             &mut client_reader,
             &reader_queue,
             &reader_writer,
             &reader_activity,
             &reader_done,
-            transform_ref,
+            Some(transform_ref),
         );
         let _ = stop_tx.send(result);
     });
@@ -1600,6 +1657,22 @@ mod tests {
         payload
     }
 
+    fn read_masked_text_frame(stream: &mut TcpStream) -> Vec<u8> {
+        let mut header = [0u8; 2];
+        stream.read_exact(&mut header).unwrap();
+        assert_eq!(header[0], 0x81);
+        assert!(header[1] & 0x80 != 0);
+        let length = (header[1] & 0x7f) as usize;
+        let mut mask = [0u8; 4];
+        stream.read_exact(&mut mask).unwrap();
+        let mut payload = vec![0u8; length];
+        stream.read_exact(&mut payload).unwrap();
+        for (index, byte) in payload.iter_mut().enumerate() {
+            *byte ^= mask[index % 4];
+        }
+        payload
+    }
+
     #[test]
     fn forwards_handshake_with_the_sidecar_secret() {
         let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -1613,9 +1686,7 @@ mod tests {
                 b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
             )
             .unwrap();
-            let mut ping = [0u8; 4];
-            conn.read_exact(&mut ping).unwrap();
-            assert_eq!(&ping, b"ping");
+            assert_eq!(read_masked_text_frame(&mut conn), b"ping");
             conn.write_all(&server_frame(b"pong")).unwrap();
             conn.flush().unwrap();
         });
@@ -1631,7 +1702,7 @@ mod tests {
             .unwrap();
         let response = read_test_head(&mut client);
         assert!(response.starts_with("HTTP/1.1 101"), "{response}");
-        client.write_all(b"ping").unwrap();
+        client.write_all(&client_frame(0x1, true, b"ping")).unwrap();
         assert_eq!(read_server_frame(&mut client), b"pong");
         server.join().unwrap();
 
@@ -1659,9 +1730,7 @@ mod tests {
             )
             .unwrap();
             for _ in 0..2 {
-                let mut ping = [0u8; 4];
-                conn.read_exact(&mut ping).unwrap();
-                assert_eq!(&ping, b"ping");
+                assert_eq!(read_masked_text_frame(&mut conn), b"ping");
                 conn.write_all(&server_frame(b"pong")).unwrap();
                 conn.flush().unwrap();
             }
@@ -1679,13 +1748,13 @@ mod tests {
         let response = read_test_head(&mut client);
         assert!(response.starts_with("HTTP/1.1 101"), "{response}");
 
-        client.write_all(b"ping").unwrap();
+        client.write_all(&client_frame(0x1, true, b"ping")).unwrap();
         assert_eq!(read_server_frame(&mut client), b"pong");
 
         // Regression guard: accepted sockets must not inherit the listener's
         // nonblocking mode, which made an idle gap tear down the tunnel.
         thread::sleep(Duration::from_millis(400));
-        client.write_all(b"ping").unwrap();
+        client.write_all(&client_frame(0x1, true, b"ping")).unwrap();
         assert_eq!(read_server_frame(&mut client), b"pong");
         server.join().unwrap();
     }
@@ -1790,6 +1859,7 @@ mod tests {
                 port: Arc::new(AtomicU16::new(upstream_port)),
                 secret: "sidecar-secret".to_string(),
                 credentials: None,
+                audit: BridgeAudit::memory("bundled"),
             },
             Duration::from_millis(50),
             Duration::from_millis(200),
@@ -2880,11 +2950,8 @@ mod tests {
                 accept_key("dGhlIHNhbXBsZSBub25jZQ==")
             );
             conn.write_all(response.as_bytes()).unwrap();
-            // The client's frame arrives masked for a server, verbatim.
-            let expected = client_frame(0x1, true, line);
-            let mut received = vec![0u8; expected.len()];
-            conn.read_exact(&mut received).unwrap();
-            assert_eq!(received, expected);
+            // The client's frame is re-encoded masked for the upstream.
+            assert_eq!(read_masked_text_frame(&mut conn), line);
             conn.write_all(&server_frame(line)).unwrap();
             conn.flush().unwrap();
             // Stay open long enough that the echo is not raced by the teardown
@@ -3054,6 +3121,7 @@ mod tests {
             server,
             &slot,
             None,
+            &BridgeAudit::memory("test"),
             &head,
             None,
             Duration::from_millis(50),
@@ -3135,6 +3203,7 @@ mod tests {
             server,
             &slot,
             None,
+            &BridgeAudit::memory("test"),
             &head,
             None,
             Duration::from_secs(10),
@@ -3294,6 +3363,7 @@ mod tests {
                 &target,
                 Some("resolved-token"),
                 None,
+                &BridgeAudit::memory("test"),
                 &head,
                 Duration::from_secs(9),
                 Duration::from_secs(9),
@@ -3372,8 +3442,7 @@ mod tests {
                 b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
             )
             .unwrap();
-            let mut ping = [0u8; 4];
-            conn.read_exact(&mut ping).unwrap();
+            assert_eq!(read_masked_text_frame(&mut conn), b"ping");
             conn.write_all(&server_frame(tag)).unwrap();
             conn.flush().unwrap();
             head
@@ -3411,7 +3480,7 @@ mod tests {
                 .unwrap();
             let response = read_test_head(&mut client);
             assert!(response.starts_with("HTTP/1.1 101"), "{response}");
-            client.write_all(b"ping").unwrap();
+            client.write_all(&client_frame(0x1, true, b"ping")).unwrap();
             assert_eq!(
                 read_server_frame(&mut client),
                 tag,
@@ -4139,5 +4208,90 @@ mod tests {
         drop(proxy);
         server.join().unwrap();
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn credential_less_bridge_still_records_method_audit() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut conn, _) = upstream.accept().unwrap();
+            let _ = read_test_head(&mut conn);
+            conn.write_all(
+                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+            )
+            .unwrap();
+            let mut buffer = [0u8; 4096];
+            let _ = conn.read(&mut buffer);
+            thread::sleep(Duration::from_millis(500));
+        });
+
+        let proxy = AcpBridge::start(
+            Arc::new(AtomicU16::new(upstream_port)),
+            "sidecar-secret".to_string(),
+        )
+        .unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .write_all(handshake(proxy.port, &proxy.ticket).as_bytes())
+            .unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+        let line = r#"{"jsonrpc":"2.0","id":1,"method":"audit/no-credentials","params":{"secret":"never-store"}}"#;
+        client
+            .write_all(&client_frame(0x1, true, line.as_bytes()))
+            .unwrap();
+
+        let recorded = (0..100).any(|_| {
+            let found = crate::audit::stats().iter().any(|row| {
+                row.backend_id == "bundled"
+                    && row
+                        .methods
+                        .iter()
+                        .any(|method| method.method == "audit/no-credentials" && method.count > 0)
+            });
+            if !found {
+                thread::sleep(Duration::from_millis(20));
+            }
+            found
+        });
+        assert!(recorded, "credential-less tunnel did not record the method");
+        let serialized = serde_json::to_string(&crate::audit::stats()).unwrap();
+        assert!(!serialized.contains("never-store"));
+        assert!(!serialized.contains("params"));
+        drop(client);
+        server.join().ok();
+    }
+
+    #[test]
+    fn audited_transform_persists_method_stats_without_params() {
+        use std::fs;
+
+        let root = std::env::temp_dir().join(format!(
+            "zoder-bridge-audit-{}-{}",
+            std::process::id(),
+            bridge_now_secs()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let backend = format!("bridge-audit-{}", bridge_now_secs());
+        let audit = BridgeAudit {
+            backend_id: backend.clone(),
+            root: Some(root.clone()),
+        };
+        let transform = audited_transform(None, &audit);
+        let line =
+            r#"{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"apiKey":"sk-hidden"}}"#;
+        assert_eq!(transform(line).unwrap(), line);
+        let persisted = crate::audit::load_persisted(&root).unwrap();
+        let row = persisted
+            .iter()
+            .find(|row| row.backend_id == backend)
+            .expect("persisted audit row");
+        assert_eq!(row.total, 1);
+        assert_eq!(row.methods[0].method, "session/prompt");
+        let raw = fs::read_to_string(root.join(crate::audit::AUDIT_FILE)).unwrap();
+        assert!(!raw.contains("sk-hidden"));
+        assert!(!raw.contains("params"));
+        fs::remove_dir_all(root).ok();
     }
 }

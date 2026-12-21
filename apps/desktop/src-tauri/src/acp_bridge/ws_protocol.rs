@@ -768,6 +768,7 @@ pub(crate) fn write_child_stdin<W: Write>(
 
 /// Decodes client frames until the client closes, the tunnel is torn down, or a
 /// frame violates the protocol.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn pump_client_frames<R: Read, W: Write>(
     frames: &mut ClientFrames<R>,
     writer: &Mutex<W>,

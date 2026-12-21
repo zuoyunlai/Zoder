@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -148,7 +149,11 @@ impl CallerTokens {
 
     /// Per-request `runtime_ensure` for tokens issued by injection: verifies
     /// expiry and re-checks the persisted grant/trusted_hash before dispatch.
-    fn validate_request(&mut self, token: &str, now: u64) -> Option<CallerScope> {
+    fn validate_request(
+        &mut self,
+        token: &str,
+        now: u64,
+    ) -> Option<(CallerScope, Option<PathBuf>)> {
         let (scope, host_id, workspace_id, root) = {
             let entry = self.tokens.get(token)?;
             if entry.expires_at <= now {
@@ -163,13 +168,12 @@ impl CallerTokens {
             )
         };
         if let Some(host_id) = host_id {
-            let root = root.as_deref()?;
-            if !crate::features::is_enabled(root, crate::features::ZODER_MCP) {
+            let root_path = root.as_deref()?;
+            if !crate::features::is_enabled(root_path, crate::features::ZODER_MCP) {
                 self.tokens.remove(token);
                 return None;
             }
-            let registry = crate::mcp_registry::load_registry(root).ok()?;
-            let grants = crate::mcp_registry::load_grants(root).ok()?;
+            let (registry, grants) = crate::mcp_registry::load_snapshot(root_path).ok()?;
             if !zoder_grant_present(
                 &registry,
                 &grants,
@@ -181,7 +185,7 @@ impl CallerTokens {
                 return None;
             }
         }
-        Some(scope)
+        Some((scope, root))
     }
 
     pub fn revoke(&mut self, token: &str) {
@@ -499,7 +503,7 @@ fn serve_connection(
     mut stream: TcpStream,
     accept_tokens: Arc<std::sync::Mutex<CallerTokens>>,
     accept_ticket: String,
-    fixed_context: Option<(std::path::PathBuf, Vec<DelegateTarget>)>,
+    fixed_root: Option<PathBuf>,
     accept_stop: Arc<AtomicBool>,
 ) {
     if accept_stop.load(Ordering::SeqCst) {
@@ -510,22 +514,26 @@ fn serve_connection(
         return;
     };
     let is_master = constant_time_eq(presented.as_bytes(), accept_ticket.as_bytes());
-    let caller = if is_master {
-        Some(CallerScope {
-            backend_id: "master".to_string(),
-            incarnation: 1,
-            thread_id: None,
-            cross_backend: true,
-        })
+    let (caller, caller_root) = if is_master {
+        (
+            CallerScope {
+                backend_id: "master".to_string(),
+                incarnation: 1,
+                thread_id: None,
+                cross_backend: true,
+            },
+            None,
+        )
     } else {
-        accept_tokens
+        let Some((scope, root)) = accept_tokens
             .lock()
             .ok()
             .and_then(|mut tokens| tokens.validate_request(&presented, now_secs()))
-    };
-    let Some(caller) = caller else {
-        respond(&mut stream, "401 Unauthorized", "{}");
-        return;
+        else {
+            respond(&mut stream, "401 Unauthorized", "{}");
+            return;
+        };
+        (scope, root)
     };
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or_default();
@@ -534,16 +542,17 @@ fn serve_connection(
         respond(&mut stream, "404 Not Found", "{}");
         return;
     }
-    let context = if let Some((root, targets)) = &fixed_context {
-        ServiceContext::new(root.clone(), targets.clone(), &now_secs().to_string())
-    } else {
-        let root = crate::data_root().unwrap_or_default();
-        ServiceContext::new(
-            root.clone(),
-            load_delegate_targets(&root),
-            &now_secs().to_string(),
-        )
-    };
+    // Bound tokens carry the data root they were injected from; the master
+    // ticket falls back to the server root. Targets are always re-read from the
+    // policy file so edits take effect without restarting the server.
+    let root = caller_root
+        .or(fixed_root)
+        .unwrap_or_else(|| crate::data_root().unwrap_or_default());
+    let context = ServiceContext::new(
+        root.clone(),
+        load_delegate_targets(&root),
+        &now_secs().to_string(),
+    );
     match handle_rpc_with_service(&body, &caller, &context) {
         Some(response) => respond(&mut stream, "200 OK", &response.to_string()),
         None => respond(&mut stream, "400 Bad Request", "{}"),
@@ -555,18 +564,14 @@ impl ZoderMcpServer {
         Self::start_inner(None)
     }
 
-    /// Test/integration constructor with a fixed data root and delegation targets.
+    /// Test/integration constructor with a fixed data root. Requests still load
+    /// the delegation policy through the same per-request loader as production.
     #[cfg(test)]
-    pub fn start_with_context(
-        root: std::path::PathBuf,
-        targets: Vec<DelegateTarget>,
-    ) -> std::io::Result<Self> {
-        Self::start_inner(Some((root, targets)))
+    pub fn start_with_root(root: std::path::PathBuf) -> std::io::Result<Self> {
+        Self::start_inner(Some(root))
     }
 
-    fn start_inner(
-        fixed_context: Option<(std::path::PathBuf, Vec<DelegateTarget>)>,
-    ) -> std::io::Result<Self> {
+    fn start_inner(fixed_root: Option<PathBuf>) -> std::io::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let port = listener.local_addr()?.port();
         let ticket = crate::goose::generate_token();
@@ -581,7 +586,7 @@ impl ZoderMcpServer {
                     Ok((stream, _)) => {
                         let tokens = Arc::clone(&accept_tokens);
                         let ticket = accept_ticket.clone();
-                        let fixed = fixed_context.clone();
+                        let fixed = fixed_root.clone();
                         let conn_stop = Arc::clone(&accept_stop);
                         thread::spawn(move || {
                             serve_connection(stream, tokens, ticket, fixed, conn_stop);
@@ -1683,7 +1688,7 @@ mod tests {
             std::collections::BTreeMap::from([(crate::features::ZODER_MCP.to_string(), true)]),
         )
         .unwrap();
-        let server = ZoderMcpServer::start_with_context(root.clone(), Vec::new()).unwrap();
+        let server = ZoderMcpServer::start_with_root(root.clone()).unwrap();
         let registry = load_registry(&root).unwrap();
         let grants = load_grants(&root).unwrap();
         let injected = server
@@ -1804,8 +1809,7 @@ mod tests {
             }]
         };
         crate::orchestration::save_policy(&root, policy_target(false)).unwrap();
-        let server =
-            ZoderMcpServer::start_with_context(root.clone(), load_delegate_targets(&root)).unwrap();
+        let server = ZoderMcpServer::start_with_root(root.clone()).unwrap();
         let token = server.issue_caller(
             CallerScope {
                 backend_id: "claude-code".to_string(),
@@ -1839,6 +1843,168 @@ mod tests {
             denied["error"].is_object(),
             "undelegable target must be rejected: {denied}"
         );
+
+        // The policy file is read per request, so enabling delegation takes effect
+        // on the running production server without restarting it.
+        crate::orchestration::save_policy(&root, policy_target(true)).unwrap();
+        let allowed = call(serde_json::json!({
+            "taskId": "t2",
+            "dispatchId": "d2",
+            "spec": "Inspect the repo",
+            "backendId": "codex",
+            "model": "gpt-5"
+        }));
+        assert_eq!(
+            allowed["result"]["structuredContent"]["status"], "dispatched",
+            "policy update was not picked up by the running server: {allowed}"
+        );
+        assert!(crate::orchestration::load(&root)
+            .unwrap()
+            .dispatches
+            .iter()
+            .any(|dispatch| dispatch.dispatch_id == "d2"));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn production_bridge_and_global_server_use_bound_root_and_live_policy() {
+        let root = std::env::temp_dir().join(format!(
+            "zoder-zoder-mcp-production-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        crate::thread_store::upsert(&root, test_thread("p1", "claude-code", None, "Parent"))
+            .unwrap();
+        let entry = crate::mcp_registry::McpRegistryEntry {
+            server_id: ZODER_SERVER_ID.to_string(),
+            host_id: "local".to_string(),
+            name: "Zoder".to_string(),
+            transport: "http".to_string(),
+            command: String::new(),
+            args: Vec::new(),
+            cwd: String::new(),
+            url: "http://127.0.0.1:1/mcp".to_string(),
+            env_names: Vec::new(),
+            header_names: Vec::new(),
+            workspace_overrides: Vec::new(),
+            status: "ok".to_string(),
+            oauth: false,
+            source: "manual".to_string(),
+        };
+        crate::mcp_registry::upsert_entry(&root, entry).unwrap();
+        crate::mcp_registry::grant_set(&root, "local", "claude-code", None, ZODER_SERVER_ID, None)
+            .unwrap();
+        crate::features::set_flags(
+            &root,
+            std::collections::BTreeMap::from([(crate::features::ZODER_MCP.to_string(), true)]),
+        )
+        .unwrap();
+        let policy_target = |delegable: bool| {
+            vec![crate::orchestration::DelegatePolicyTarget {
+                backend_id: "codex".to_string(),
+                trusted: true,
+                enabled: true,
+                delegable,
+                models: vec!["gpt-5".to_string()],
+            }]
+        };
+        crate::orchestration::save_policy(&root, policy_target(false)).unwrap();
+
+        let context = crate::acp_bridge::BridgeCredentialContext {
+            root: root.clone(),
+            backend_id: "claude-code".to_string(),
+            host_id: "local".to_string(),
+            workspace_id: None,
+            incarnation: 4,
+        };
+        let request = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "session/new",
+            "params": {
+                "mcpServers": [],
+                "_meta": { "zoder": { "threadId": "p1" } }
+            }
+        })
+        .to_string();
+        let injected = crate::acp_bridge::apply_bridge_credentials(&request, &context).unwrap();
+        let parsed: Value = serde_json::from_str(&injected).unwrap();
+        let zoder = parsed["params"]["mcpServers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|server| server["name"] == ZODER_SERVER_ID)
+            .expect("bridge injects the Zoder MCP entry");
+        let url = zoder["url"].as_str().unwrap();
+        let port: u16 = url
+            .trim_start_matches("http://127.0.0.1:")
+            .split('/')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let token = zoder["headers"][0]["value"].as_str().unwrap();
+
+        let call = |name: &str, arguments: Value| -> Value {
+            let body = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": { "name": name, "arguments": arguments }
+            })
+            .to_string();
+            let reply = post(port, token, &body);
+            let json_body = reply.split("\r\n\r\n").nth(1).unwrap_or("{}");
+            serde_json::from_str(json_body).unwrap_or_else(|_| serde_json::json!({}))
+        };
+
+        // The global production server reads threads from the token's bound root
+        // (the temp root), not from whatever root happened to start the process.
+        let listed = call("thread_list", serde_json::json!({}));
+        let listed_ids: Vec<&str> = listed["result"]["structuredContent"]["threads"]
+            .as_array()
+            .expect("thread_list returns rows")
+            .iter()
+            .map(|row| row["threadId"].as_str().unwrap_or_default())
+            .collect();
+        assert_eq!(listed_ids, vec!["p1"]);
+
+        // Policy is loaded from the same bound root on every request.
+        let denied = call(
+            "delegate_task",
+            serde_json::json!({
+                "taskId": "t-prod-1",
+                "dispatchId": "d-prod-1",
+                "spec": "Inspect the repo",
+                "backendId": "codex",
+                "model": "gpt-5"
+            }),
+        );
+        assert!(denied["error"].is_object(), "{denied}");
+        crate::orchestration::save_policy(&root, policy_target(true)).unwrap();
+        let allowed = call(
+            "delegate_task",
+            serde_json::json!({
+                "taskId": "t-prod-2",
+                "dispatchId": "d-prod-2",
+                "spec": "Inspect the repo",
+                "backendId": "codex",
+                "model": "gpt-5"
+            }),
+        );
+        assert_eq!(
+            allowed["result"]["structuredContent"]["status"], "dispatched",
+            "{allowed}"
+        );
+        assert!(crate::orchestration::load(&root)
+            .unwrap()
+            .dispatches
+            .iter()
+            .any(|dispatch| dispatch.dispatch_id == "d-prod-2"));
         std::fs::remove_dir_all(root).ok();
     }
 
@@ -1852,9 +2018,9 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         crate::thread_store::upsert(&root, test_thread("p1", "claude-code", None, "Parent"))
             .unwrap();
-        let server = ZoderMcpServer::start_with_context(
-            root.clone(),
-            vec![DelegateTarget {
+        crate::orchestration::save_policy(
+            &root,
+            vec![crate::orchestration::DelegatePolicyTarget {
                 backend_id: "codex".to_string(),
                 trusted: true,
                 enabled: true,
@@ -1863,6 +2029,7 @@ mod tests {
             }],
         )
         .unwrap();
+        let server = ZoderMcpServer::start_with_root(root.clone()).unwrap();
         let parent_token = server.issue_caller(
             CallerScope {
                 backend_id: "claude-code".to_string(),
@@ -2606,9 +2773,9 @@ mod tests {
         ] {
             crate::thread_store::upsert(&root, thread).unwrap();
         }
-        let server = ZoderMcpServer::start_with_context(
-            root.clone(),
-            vec![DelegateTarget {
+        crate::orchestration::save_policy(
+            &root,
+            vec![crate::orchestration::DelegatePolicyTarget {
                 backend_id: "codex".to_string(),
                 trusted: true,
                 enabled: true,
@@ -2617,6 +2784,7 @@ mod tests {
             }],
         )
         .unwrap();
+        let server = ZoderMcpServer::start_with_root(root.clone()).unwrap();
         let parent_token = server.issue_caller(
             CallerScope {
                 backend_id: "claude-code".to_string(),

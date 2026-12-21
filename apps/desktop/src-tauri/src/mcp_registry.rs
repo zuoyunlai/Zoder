@@ -272,25 +272,31 @@ pub fn load_grants(root: &Path) -> Result<McpGrantsFile, String> {
     }
 }
 
+/// Loads registry and grants under both file locks so callers never observe a
+/// torn pair while `delete_entry` or `grant_set` updates them together.
+pub fn load_snapshot(root: &Path) -> Result<(McpRegistryFile, McpGrantsFile), String> {
+    let registry_file = registry_path(root);
+    let grants_file = grants_path(root);
+    crate::persist::with_file_locks(&[&registry_file, &grants_file], || {
+        Ok((load_registry(root)?, load_grants(root)?))
+    })
+}
+
 pub fn upsert_entry(root: &Path, entry: McpRegistryEntry) -> Result<McpRegistryFile, String> {
     validate_entry(&entry)?;
     let path = registry_path(root);
-    crate::persist::with_locked_file::<McpRegistryFile, Result<(), String>>(
-        &path,
-        MAX_BYTES,
-        REGISTRY_CORRUPT_PREFIX,
-        |file| {
-            if let Some(existing) = file.entries.iter_mut().find(|existing| {
-                existing.host_id == entry.host_id && existing.server_id == entry.server_id
-            }) {
-                *existing = entry.clone();
-            } else {
-                file.entries.push(entry.clone());
-            }
-            Ok(())
-        },
-    )??;
-    load_registry(root)
+    crate::persist::with_file_locks(&[&path], || {
+        let mut file = load_registry(root)?;
+        if let Some(existing) = file.entries.iter_mut().find(|existing| {
+            existing.host_id == entry.host_id && existing.server_id == entry.server_id
+        }) {
+            *existing = entry.clone();
+        } else {
+            file.entries.push(entry.clone());
+        }
+        crate::persist::save_json_unlocked(&path, &file, MAX_BYTES)?;
+        Ok(file)
+    })
 }
 
 pub fn delete_entry(
@@ -298,37 +304,28 @@ pub fn delete_entry(
     host_id: &str,
     server_id: &str,
 ) -> Result<McpRegistryFile, String> {
-    let path = registry_path(root);
-    crate::persist::with_locked_file::<McpRegistryFile, Result<(), String>>(
-        &path,
-        MAX_BYTES,
-        REGISTRY_CORRUPT_PREFIX,
-        |file| {
-            file.entries
-                .retain(|entry| !(entry.host_id == host_id && entry.server_id == server_id));
-            Ok(())
-        },
-    )??;
-    // Removing a server also removes its grants: a dangling grant must never
-    // reappear if a server with the same id is added later.
-    let grants = load_grants(root)?;
-    let remaining: Vec<_> = grants
-        .grants
-        .into_iter()
-        .filter(|grant| !(grant.host_id == host_id && grant.server_id == server_id))
-        .collect();
-    save_grants(
-        root,
-        &McpGrantsFile {
-            version: VERSION,
-            grants: remaining,
-        },
-    )?;
-    load_registry(root)
-}
-
-fn save_grants(root: &Path, file: &McpGrantsFile) -> Result<(), String> {
-    crate::persist::save_json(&grants_path(root), file, MAX_BYTES)
+    let registry_file = registry_path(root);
+    let grants_file = grants_path(root);
+    // Hold both locks for the whole read-modify-write so a concurrent
+    // grant_set cannot observe the entry before deletion and then persist a
+    // dangling grant after grants were pruned.
+    crate::persist::with_file_locks(&[&registry_file, &grants_file], || {
+        let mut registry = load_registry(root)?;
+        let mut grants = load_grants(root)?;
+        registry
+            .entries
+            .retain(|entry| !(entry.host_id == host_id && entry.server_id == server_id));
+        // Removing a server also removes its grants: a dangling grant must
+        // never reappear if a server with the same id is added later.
+        grants
+            .grants
+            .retain(|grant| !(grant.host_id == host_id && grant.server_id == server_id));
+        // Prune grants first: a crash between the two writes leaves an entry
+        // with fewer grants, never a grant pointing at a deleted server.
+        crate::persist::save_json_unlocked(&grants_file, &grants, MAX_BYTES)?;
+        crate::persist::save_json_unlocked(&registry_file, &registry, MAX_BYTES)?;
+        Ok(registry)
+    })
 }
 
 pub fn grant_set(
@@ -352,48 +349,45 @@ pub fn grant_set(
             return Err("凭据投递目标必须与授权 host 一致".to_string());
         }
     }
-    let registry = load_registry(root)?;
-    let Some(entry) = registry
-        .entries
-        .iter()
-        .find(|entry| entry.host_id == host_id && entry.server_id == server_id)
-    else {
-        return Err(format!("MCP 服务器不存在：{host_id}/{server_id}"));
-    };
-    let trusted_hash = trusted_hash_for(entry, backend_id);
-    let grant_id = match workspace_id.as_deref() {
-        Some(workspace) => format!("{host_id}.{backend_id}.{workspace}.{server_id}"),
-        None => format!("{host_id}.{backend_id}.{server_id}"),
-    };
-    let grant = McpGrant {
-        grant_id,
-        host_id: host_id.to_string(),
-        backend_id: backend_id.to_string(),
-        workspace_id,
-        server_id: server_id.to_string(),
-        trusted_hash,
-        credential_delivery,
-        state: "on".to_string(),
-    };
-    let grants_path = grants_path(root);
-    crate::persist::with_locked_file::<McpGrantsFile, Result<(), String>>(
-        &grants_path,
-        MAX_BYTES,
-        GRANTS_CORRUPT_PREFIX,
-        |file| {
-            if let Some(existing) = file
-                .grants
-                .iter_mut()
-                .find(|existing| existing.grant_id == grant.grant_id)
-            {
-                *existing = grant.clone();
-            } else {
-                file.grants.push(grant.clone());
-            }
-            Ok(())
-        },
-    )??;
-    load_grants(root)
+    let registry_file = registry_path(root);
+    let grants_file = grants_path(root);
+    crate::persist::with_file_locks(&[&registry_file, &grants_file], || {
+        let registry = load_registry(root)?;
+        let Some(entry) = registry
+            .entries
+            .iter()
+            .find(|entry| entry.host_id == host_id && entry.server_id == server_id)
+        else {
+            return Err(format!("MCP 服务器不存在：{host_id}/{server_id}"));
+        };
+        let trusted_hash = trusted_hash_for(entry, backend_id);
+        let grant_id = match workspace_id.as_deref() {
+            Some(workspace) => format!("{host_id}.{backend_id}.{workspace}.{server_id}"),
+            None => format!("{host_id}.{backend_id}.{server_id}"),
+        };
+        let grant = McpGrant {
+            grant_id,
+            host_id: host_id.to_string(),
+            backend_id: backend_id.to_string(),
+            workspace_id,
+            server_id: server_id.to_string(),
+            trusted_hash,
+            credential_delivery,
+            state: "on".to_string(),
+        };
+        let mut grants = load_grants(root)?;
+        if let Some(existing) = grants
+            .grants
+            .iter_mut()
+            .find(|existing| existing.grant_id == grant.grant_id)
+        {
+            *existing = grant;
+        } else {
+            grants.grants.push(grant);
+        }
+        crate::persist::save_json_unlocked(&grants_file, &grants, MAX_BYTES)?;
+        Ok(grants)
+    })
 }
 
 pub fn grant_clear(
@@ -403,22 +397,18 @@ pub fn grant_clear(
     workspace_id: Option<&str>,
     server_id: &str,
 ) -> Result<McpGrantsFile, String> {
-    let grants_path = grants_path(root);
-    crate::persist::with_locked_file::<McpGrantsFile, Result<(), String>>(
-        &grants_path,
-        MAX_BYTES,
-        GRANTS_CORRUPT_PREFIX,
-        |file| {
-            file.grants.retain(|grant| {
-                !(grant.host_id == host_id
-                    && grant.backend_id == backend_id
-                    && grant.workspace_id.as_deref() == workspace_id
-                    && grant.server_id == server_id)
-            });
-            Ok(())
-        },
-    )??;
-    load_grants(root)
+    let grants_file = grants_path(root);
+    crate::persist::with_file_locks(&[&grants_file], || {
+        let mut grants = load_grants(root)?;
+        grants.grants.retain(|grant| {
+            !(grant.host_id == host_id
+                && grant.backend_id == backend_id
+                && grant.workspace_id.as_deref() == workspace_id
+                && grant.server_id == server_id)
+        });
+        crate::persist::save_json_unlocked(&grants_file, &grants, MAX_BYTES)?;
+        Ok(grants)
+    })
 }
 
 /// True when `entry` is granted to `backend_id` for this host/workspace. A
@@ -677,6 +667,95 @@ mod tests {
         let registry = delete_entry(&root, "local", "files").unwrap();
         assert!(registry.entries.is_empty());
         assert!(load_grants(&root).unwrap().grants.is_empty());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn concurrent_delete_and_grant_set_never_leave_a_dangling_grant() {
+        use std::sync::{Arc, Barrier};
+
+        for round in 0..30 {
+            let root = temp_root(&format!("race-{round}"));
+            upsert_entry(&root, entry("files", "npx")).unwrap();
+            let barrier = Arc::new(Barrier::new(4));
+            let delete_root = root.clone();
+            let delete_barrier = Arc::clone(&barrier);
+            let delete = std::thread::spawn(move || {
+                delete_barrier.wait();
+                delete_entry(&delete_root, "local", "files").unwrap();
+            });
+            let grant_root = root.clone();
+            let grant_barrier = Arc::clone(&barrier);
+            let grant = std::thread::spawn(move || {
+                grant_barrier.wait();
+                for _ in 0..20 {
+                    let _ = grant_set(&grant_root, "local", "codex", None, "files", None);
+                }
+            });
+            let reader_root = root.clone();
+            let reader_barrier = Arc::clone(&barrier);
+            let reader = std::thread::spawn(move || {
+                reader_barrier.wait();
+                for _ in 0..30 {
+                    let (registry, grants) = load_snapshot(&reader_root).unwrap();
+                    for grant in &grants.grants {
+                        assert!(
+                            registry.entries.iter().any(|entry| {
+                                entry.host_id == grant.host_id && entry.server_id == grant.server_id
+                            }),
+                            "snapshot contained a dangling grant: {grant:?}"
+                        );
+                    }
+                }
+            });
+            barrier.wait();
+            delete.join().unwrap();
+            grant.join().unwrap();
+            reader.join().unwrap();
+
+            let (registry, grants) = load_snapshot(&root).unwrap();
+            assert!(registry.entries.is_empty());
+            assert!(grants.grants.is_empty(), "dangling grant: {grants:?}");
+            fs::remove_dir_all(root).ok();
+        }
+    }
+
+    #[test]
+    fn unsupported_versions_are_never_overwritten_by_mutations() {
+        let root = temp_root("versions");
+        upsert_entry(&root, entry("files", "npx")).unwrap();
+        grant_set(&root, "local", "claude", None, "files", None).unwrap();
+
+        let unsupported_registry = serde_json::json!({ "version": 99, "entries": [] });
+        crate::persist::save_json(&registry_path(&root), &unsupported_registry, MAX_BYTES).unwrap();
+        let before = fs::read(registry_path(&root)).unwrap();
+        assert!(upsert_entry(&root, entry("files", "npx")).is_err());
+        assert!(delete_entry(&root, "local", "files").is_err());
+        assert_eq!(fs::read(registry_path(&root)).unwrap(), before);
+        let current_grants = load_grants(&root).unwrap();
+        assert_eq!(current_grants.grants.len(), 1);
+
+        crate::persist::save_json(
+            &registry_path(&root),
+            &McpRegistryFile {
+                version: VERSION,
+                entries: vec![entry("files", "npx")],
+            },
+            MAX_BYTES,
+        )
+        .unwrap();
+        let unsupported_grants = serde_json::json!({ "version": 99, "grants": [] });
+        crate::persist::save_json(&grants_path(&root), &unsupported_grants, MAX_BYTES).unwrap();
+        let before_grants = fs::read(grants_path(&root)).unwrap();
+        assert!(grant_set(&root, "local", "claude", None, "files", None).is_err());
+        assert!(grant_clear(&root, "local", "claude", None, "files").is_err());
+        assert!(delete_entry(&root, "local", "files").is_err());
+        assert_eq!(fs::read(grants_path(&root)).unwrap(), before_grants);
+        assert!(load_registry(&root)
+            .unwrap()
+            .entries
+            .iter()
+            .any(|item| item.server_id == "files"));
         fs::remove_dir_all(root).ok();
     }
 

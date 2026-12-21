@@ -145,18 +145,41 @@ impl BackendState {
             .clone()
     }
 
-    pub fn set_active(&self, active: ActiveBackend) {
+    pub fn set_active(&self, active: ActiveBackend) -> u64 {
         let id = active.id().to_string();
         let kind = active.kind().to_string();
         self.runtimes.ensure(&id);
         self.runtimes.set_kind(&id, &kind);
         // Entering an active backend starts a new runtime instance; every
         // transition bumps the incarnation so stale bindings/回执 can be fenced.
-        self.runtimes.begin_incarnation(&id);
+        let incarnation = self.runtimes.begin_incarnation(&id);
         *self
             .active
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = active;
+        incarnation
+    }
+
+    /// Incarnation to bind a bridge started by [`apply_external`]. A switch
+    /// already bumped it through `set_active`; a cold startup starts at 0 and
+    /// bumps here so the registry value and bridge credentials always agree.
+    pub fn ensure_started_incarnation(&self, backend_id: &str, kind: &str) -> u64 {
+        self.runtimes.ensure(backend_id);
+        self.runtimes.set_kind(backend_id, kind);
+        let current = self.runtimes.incarnation(backend_id);
+        if current == 0 {
+            self.runtimes.begin_incarnation(backend_id)
+        } else {
+            current
+        }
+    }
+
+    /// Always starts a new runtime incarnation, used by remote SSH dials that
+    /// bypass `set_active`.
+    pub fn begin_runtime_incarnation(&self, backend_id: &str, kind: &str) -> u64 {
+        self.runtimes.ensure(backend_id);
+        self.runtimes.set_kind(backend_id, kind);
+        self.runtimes.begin_incarnation(backend_id)
     }
 
     pub fn run_status(&self) -> BackendRunStatus {

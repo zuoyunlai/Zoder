@@ -16,13 +16,21 @@ const CLAUDE_INFO: InitializeResponse = {
   agentCapabilities: {},
 };
 
-const { storeState } = vi.hoisted(() => ({
+const { storeState, listBackendsMock, getAuditStatsMock } = vi.hoisted(() => ({
   storeState: {
     currentId: "s1" as string | null,
     getDiagnostics: vi.fn(),
     backendInfo: null as unknown,
     backendStatus: null as unknown,
   },
+  listBackendsMock: vi.fn(),
+  getAuditStatsMock: vi.fn(async () => []),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
+vi.mock("../../backendAdmin", () => ({
+  listBackends: listBackendsMock,
+  getAuditStats: getAuditStatsMock,
 }));
 
 vi.mock("../../state/store", () => {
@@ -63,6 +71,10 @@ describe("DiagnosticsSettings", () => {
     storeState.backendStatus = null;
     storeState.getDiagnostics.mockReset();
     storeState.getDiagnostics.mockResolvedValue(report);
+    listBackendsMock.mockReset();
+    listBackendsMock.mockResolvedValue({ version: 1, activeId: "bundled", profiles: [] });
+    getAuditStatsMock.mockReset();
+    getAuditStatsMock.mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -105,6 +117,32 @@ describe("DiagnosticsSettings", () => {
     expect(copied).not.toContain(token);
     expect(copied).toContain("deepseek-chat");
     view.unmount();
+  });
+
+  it("passes real backend profile names into the usage and audit panel", async () => {
+    listBackendsMock.mockResolvedValueOnce({
+      version: 1,
+      activeId: "bundled",
+      profiles: [
+        {
+          id: "claude",
+          name: "Claude Code",
+          transport: {
+            kind: "stdio",
+            command: "claude",
+            args: [],
+            cwd: "",
+            envNames: [],
+          },
+          trustedHash: "confirmed",
+        },
+      ],
+    });
+    render(<DiagnosticsSettings />);
+
+    expect(await screen.findByText("Claude Code")).toBeInTheDocument();
+    expect(screen.getByText("内置 goose")).toBeInTheDocument();
+    expect(listBackendsMock).toHaveBeenCalledTimes(1);
   });
 
   it("requires an active session", () => {
