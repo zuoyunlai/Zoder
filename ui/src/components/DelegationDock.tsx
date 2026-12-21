@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { logError } from "../log";
-import { listThreads, type ZoderThread } from "../threads";
+import { listThreads } from "../threads";
 import { useAppStore } from "../state/store";
 import { DelegationPanel } from "./DelegationPanel";
 import type {
@@ -11,53 +11,10 @@ import type {
   DelegationTask,
   DelegationThreadNode,
 } from "../delegation";
-
-interface OrchestrationFile {
-  tasks: Array<{
-    taskId: string;
-    parentThreadId?: string;
-    status: string;
-    spec?: string;
-    currentDispatchId?: string;
-    blockedReason?: string;
-    failureReason?: string;
-  }>;
-  dispatches: Array<{
-    dispatchId: string;
-    taskId: string;
-    backendId: string;
-    threadId: string;
-    attempt: number;
-    outcome?: "succeeded" | "failed";
-    deliveryState?: string;
-    deliveryAttempts?: number;
-  }>;
-  messages: Array<{
-    messageId: string;
-    dispatchId?: string;
-    taskId?: string;
-    kind: string;
-    body: string;
-    answer?: string;
-    answeredBy?: string;
-    parentThreadId?: string;
-    deliveryState?: string;
-    deliveryAttempts?: number;
-    deliveredAt?: string;
-  }>;
-  gates: Array<DelegationGate>;
-}
-
-function toNodes(threads: ZoderThread[], rootThreadId?: string): DelegationThreadNode[] {
-  return threads.map((thread) => ({
-    threadId: thread.threadId,
-    backendId: thread.backendId,
-    title: thread.title,
-    acpSessionId: thread.acpSessionId,
-    parentThreadId: thread.parentThreadId,
-    readOnly: Boolean(thread.parentThreadId) && thread.threadId !== rootThreadId,
-  }));
-}
+import {
+  toDelegationNodes as toNodes,
+  type OrchestrationFile,
+} from "../delegationRuntime";
 
 /**
  * Loads persisted delegated threads and orchestration state for the active
@@ -70,10 +27,6 @@ export function DelegationDock({ rootThreadId }: { rootThreadId: string }) {
   const cancelThreadSessions = useAppStore((state) => state.cancelThreadSessions);
   const answerDelegationGate = useAppStore((state) => state.answerDelegationGate);
   const answerDelegationAsk = useAppStore((state) => state.answerDelegationAsk);
-  const deliverDelegationWakes = useAppStore((state) => state.deliverDelegationWakes);
-  const deliverDelegationDispatches = useAppStore(
-    (state) => state.deliverDelegationDispatches,
-  );
   const [threads, setThreads] = useState<DelegationThreadNode[]>([]);
   const [tasks, setTasks] = useState<DelegationTask[]>([]);
   const [dispatches, setDispatches] = useState<DelegationDispatch[]>([]);
@@ -117,24 +70,11 @@ export function DelegationDock({ rootThreadId }: { rootThreadId: string }) {
       setGates(orchestration.gates);
       setDelegationState(mappedAsks, orchestration.gates);
       setDelegatedSessions(childMap);
-      void deliverDelegationWakes(
-        (orchestration.messages ?? []).filter((message) =>
-          ["wake", "thread_send", "thread_interrupt"].includes(message.kind),
-        ),
-        nodes,
-      ).catch((error) => logError("delegation-wakes", error));
-      void deliverDelegationDispatches(
-        orchestration.tasks ?? [],
-        orchestration.dispatches ?? [],
-        file.threads,
-      ).catch((error) => logError("delegation-dispatches", error));
     } catch (error) {
       logError("delegation-dock", error);
     }
   }, [
     rootThreadId,
-    deliverDelegationWakes,
-    deliverDelegationDispatches,
     setDelegatedSessions,
     setDelegationState,
   ]);

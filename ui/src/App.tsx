@@ -35,6 +35,7 @@ import { WorkspaceTrustBannerGate } from "./components/WorkspaceTrustBannerGate"
 import { WorkspaceTrustDialog } from "./components/WorkspaceTrustDialog";
 import { AttentionCenter } from "./components/AttentionCenter";
 import { DelegationDock } from "./components/DelegationDock";
+import { DelegationDispatcher } from "./components/DelegationDispatcher";
 import { HandoffPreview } from "./components/HandoffPreview";
 import { TerminalBackendPanel } from "./components/TerminalBackendPanel";
 import { BackendProtectionNotice } from "./components/BackendProtectionNotice";
@@ -2219,6 +2220,7 @@ export default function App() {
           }
         />
 
+        {multiBackendEnabled && zoderMcpEnabled ? <DelegationDispatcher /> : null}
         <BackendDiscoveryWizard />
         <SettingsDialog
           open={settingsOpen}
