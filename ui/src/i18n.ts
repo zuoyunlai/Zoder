@@ -1174,6 +1174,10 @@ const EN: Record<string, string> = {
     "Automatic execution failed; the workflow was paused",
   "发送步骤超时，工作流已暂停":
     "Sending the step timed out; the workflow was paused",
+  "会话已切换，工作流已暂停":
+    "The session changed; the workflow was paused",
+  "本轮未正常完成，工作流已暂停":
+    "The turn did not finish normally; the workflow was paused",
   "同名技能已存在于{scope}":
     "A skill with this name already exists in {scope}",
   "导入技能": "Import skill",

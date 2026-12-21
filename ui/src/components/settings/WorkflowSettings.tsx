@@ -45,6 +45,7 @@ export function WorkflowSettings() {
   const send = useAppStore((state) => state.send);
   const status = useAppStore((state) => state.status);
   const currentId = useAppStore((state) => state.currentId);
+  const backendId = useAppStore((state) => state.backendStatus?.activeId);
   const [workflows, setWorkflows] = useState<WorkflowDefinition[]>(() =>
     loadWorkflows(),
   );
@@ -60,6 +61,10 @@ export function WorkflowSettings() {
   const [autoPhase, setAutoPhase] = useState<"waiting" | "streaming" | null>(
     null,
   );
+  const [autoTarget, setAutoTarget] = useState<{
+    sessionId: string;
+    backendId?: string;
+  } | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [autoRun, setAutoRun] = useState(false);
   const firstSelection = useRef(true);
@@ -151,9 +156,11 @@ export function WorkflowSettings() {
     setError(null);
     setMessage(t("已发送到当前会话"));
     setAutoRun(auto);
+    setAutoTarget({ sessionId: currentId, backendId });
     setAutoPhase("waiting");
     void send(stepText(workflow, run)).catch((sendError) => {
       setAutoPhase(null);
+      setAutoTarget(null);
       setAutoRun(false);
       setError(errorMessage(sendError));
     });
@@ -163,6 +170,7 @@ export function WorkflowSettings() {
     if (autoPhase !== "waiting") return;
     const timer = setTimeout(() => {
       setAutoPhase(null);
+      setAutoTarget(null);
       setAutoRun(false);
       setError(t("发送步骤超时，工作流已暂停"));
       if (run) apply(pauseRun(run));
@@ -172,26 +180,43 @@ export function WorkflowSettings() {
 
   useEffect(() => {
     if (!autoPhase) return;
+    const stillSameTarget =
+      autoTarget !== null &&
+      autoTarget.sessionId === currentId &&
+      autoTarget.backendId === backendId;
+    if (!stillSameTarget) {
+      setAutoPhase(null);
+      setAutoTarget(null);
+      setAutoRun(false);
+      setError(t("会话已切换，工作流已暂停"));
+      if (run) apply(pauseRun(run));
+      return;
+    }
     if (autoPhase === "waiting") {
       if (status === "streaming") {
         setAutoPhase("streaming");
-      } else if (status === "error") {
+      } else if (status === "error" || status === "connecting") {
         setAutoPhase(null);
+        setAutoTarget(null);
+        setAutoRun(false);
         setError(t("自动执行失败，工作流已暂停"));
         if (run) apply(pauseRun(run));
       }
       return;
     }
     if (status === "streaming") return;
+    if (status !== "ready") {
+      setAutoPhase(null);
+      setAutoTarget(null);
+      setAutoRun(false);
+      setError(t("本轮未正常完成，工作流已暂停"));
+      if (run) apply(pauseRun(run));
+      return;
+    }
     setAutoPhase(null);
     if (!workflow || !run) {
       setAutoRun(false);
-      return;
-    }
-    if (status === "error") {
-      setAutoRun(false);
-      setError(t("自动执行失败，工作流已暂停"));
-      apply(pauseRun(run));
+      setAutoTarget(null);
       return;
     }
     let next: WorkflowRun;
@@ -200,6 +225,7 @@ export function WorkflowSettings() {
       apply(next);
     } catch (advanceError) {
       setAutoRun(false);
+      setAutoTarget(null);
       setError(errorMessage(advanceError));
       return;
     }
@@ -210,6 +236,7 @@ export function WorkflowSettings() {
         void send(interpolate(nextStep.text, next.inputs)).catch(
           (sendError) => {
             setAutoPhase(null);
+            setAutoTarget(null);
             setAutoRun(false);
             setError(errorMessage(sendError));
           },
@@ -218,7 +245,7 @@ export function WorkflowSettings() {
       }
     }
     setAutoRun(false);
-  }, [autoPhase, autoRun, currentId, status, workflow, run]);
+  }, [autoPhase, autoRun, autoTarget, backendId, currentId, status, workflow, run]);
 
   async function copyStep() {
     if (!workflow || !run) return;
@@ -416,6 +443,8 @@ export function WorkflowSettings() {
                           <button
                             type="button"
                             onClick={() => {
+                              setAutoPhase(null);
+                              setAutoTarget(null);
                               setAutoRun(false);
                               apply(pauseRun(run));
                             }}
@@ -437,6 +466,8 @@ export function WorkflowSettings() {
                         <button
                           type="button"
                           onClick={() => {
+                            setAutoPhase(null);
+                            setAutoTarget(null);
                             setAutoRun(false);
                             apply(cancelRun(run));
                           }}

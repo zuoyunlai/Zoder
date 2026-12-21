@@ -7,6 +7,7 @@ const { storeState, invokeMock } = vi.hoisted(() => ({
     send: vi.fn(),
     status: "idle",
     currentId: "session-1" as string | null,
+    backendStatus: { activeId: "alpha" } as { activeId?: string } | null,
   },
   invokeMock: vi.fn(),
 }));
@@ -35,11 +36,12 @@ steps:
 `;
 
 function open() {
-  render(<WorkflowSettings />);
+  const view = render(<WorkflowSettings />);
   fireEvent.change(screen.getByLabelText("工作流内容"), {
     target: { value: yaml },
   });
   fireEvent.click(screen.getByRole("button", { name: "保存工作流" }));
+  return view;
 }
 
 async function waitForStart() {
@@ -57,6 +59,7 @@ describe("WorkflowSettings", () => {
     storeState.send.mockResolvedValue(undefined);
     storeState.status = "idle";
     storeState.currentId = "session-1";
+    storeState.backendStatus = { activeId: "alpha" };
   });
 
   afterEach(cleanup);
@@ -147,6 +150,75 @@ describe("WorkflowSettings", () => {
     await vi.waitFor(() =>
       expect(storeState.send).toHaveBeenCalledWith("审查 src"),
     );
+  });
+
+  it("pauses auto-run when streaming transitions to connecting", async () => {
+    const view = open();
+    await screen.findByLabelText("选择工作流");
+    await waitForStart();
+    fireEvent.change(screen.getByLabelText("工作流输入 path"), {
+      target: { value: "src" },
+    });
+    await waitForStart();
+    fireEvent.click(screen.getByRole("button", { name: "开始运行" }));
+    fireEvent.click(screen.getByRole("button", { name: "自动运行到审批" }));
+    expect(storeState.send).toHaveBeenCalledWith("审查 src");
+
+    storeState.status = "streaming";
+    view.rerender(<WorkflowSettings />);
+    storeState.status = "connecting";
+    view.rerender(<WorkflowSettings />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "本轮未正常完成，工作流已暂停",
+    );
+    expect(screen.getByText(/状态：已暂停/)).toBeInTheDocument();
+    expect(screen.getByText("审查 src")).toBeInTheDocument();
+    expect(storeState.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("advances auto-run only after a ready completion on the same session", async () => {
+    const view = open();
+    await screen.findByLabelText("选择工作流");
+    await waitForStart();
+    fireEvent.change(screen.getByLabelText("工作流输入 path"), {
+      target: { value: "src" },
+    });
+    await waitForStart();
+    fireEvent.click(screen.getByRole("button", { name: "开始运行" }));
+    fireEvent.click(screen.getByRole("button", { name: "自动运行到审批" }));
+    expect(storeState.send).toHaveBeenCalledWith("审查 src");
+
+    storeState.status = "streaming";
+    view.rerender(<WorkflowSettings />);
+    storeState.status = "ready";
+    view.rerender(<WorkflowSettings />);
+
+    expect(await screen.findByText("是否应用修改？")).toBeInTheDocument();
+    expect(storeState.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("pauses auto-run when the backend changes during a step", async () => {
+    const view = open();
+    await screen.findByLabelText("选择工作流");
+    await waitForStart();
+    fireEvent.change(screen.getByLabelText("工作流输入 path"), {
+      target: { value: "src" },
+    });
+    await waitForStart();
+    fireEvent.click(screen.getByRole("button", { name: "开始运行" }));
+    fireEvent.click(screen.getByRole("button", { name: "自动运行到审批" }));
+
+    storeState.status = "streaming";
+    view.rerender(<WorkflowSettings />);
+    storeState.backendStatus = { activeId: "beta" };
+    view.rerender(<WorkflowSettings />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "会话已切换，工作流已暂停",
+    );
+    expect(screen.getByText(/状态：已暂停/)).toBeInTheDocument();
+    expect(storeState.send).toHaveBeenCalledTimes(1);
   });
 
   it("reports parse errors", async () => {
