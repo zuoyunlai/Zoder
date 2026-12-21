@@ -310,6 +310,32 @@ describe("TerminalPanel", () => {
     listenControl.hold = false;
   });
 
+  it("stops a terminal that starts after the panel unmounts", async () => {
+    let resolveStart!: (value: TerminalInfo) => void;
+    const base = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(
+      (command: string, args?: unknown) => {
+        if (command === "terminal_start") {
+          return new Promise<TerminalInfo>((resolve) => {
+            resolveStart = resolve;
+          });
+        }
+        return base ? base(command, args) : Promise.resolve(undefined);
+      },
+    );
+    const view = renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+    await waitFor(() => expect(resolveStart).toBeDefined());
+    view.unmount();
+    resolveStart({ ...info, id: "term-late" });
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("terminal_stop", {
+        id: "term-late",
+      }),
+    );
+    expect(useAppStore.getState().terminalTabs).toHaveLength(0);
+  });
+
   it("writes streamed output and shows the exit code", async () => {
     renderPanel(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(listeners.has("terminal://output")).toBe(true));

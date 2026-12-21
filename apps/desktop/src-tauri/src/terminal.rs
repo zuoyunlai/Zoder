@@ -217,11 +217,17 @@ impl Drop for Terminal {
     }
 }
 
-pub struct TerminalState(Mutex<HashMap<String, Terminal>>);
+pub struct TerminalState(
+    Mutex<HashMap<String, Terminal>>,
+    std::sync::atomic::AtomicU64,
+);
 
 impl Default for TerminalState {
     fn default() -> Self {
-        Self(Mutex::new(HashMap::new()))
+        Self(
+            Mutex::new(HashMap::new()),
+            std::sync::atomic::AtomicU64::new(0),
+        )
     }
 }
 
@@ -1063,6 +1069,21 @@ fn insert_terminal(
     Ok(())
 }
 
+fn insert_started_terminal(
+    state: &TerminalState,
+    guard: std::sync::MutexGuard<'_, HashMap<String, Terminal>>,
+    terminal: Terminal,
+    generation: u64,
+) -> Result<(), String> {
+    let mut guard = guard;
+    if state.1.load(Ordering::SeqCst) != generation {
+        drop(guard);
+        drop(terminal);
+        return Err("终端已停止".to_string());
+    }
+    insert_terminal(&mut guard, terminal)
+}
+
 fn take_terminal(guard: &mut HashMap<String, Terminal>, id: &str) -> Option<Terminal> {
     guard.remove(id)
 }
@@ -1240,10 +1261,11 @@ pub fn terminal_start(
     }
     let (_, command_line) = powershell_command();
     let id = crate::goose::generate_token();
+    let generation = state.1.load(Ordering::SeqCst);
     let terminal = spawn_for(&app, &id, &root, &command_line, "PowerShell")?;
     let info = terminal.info();
-    let mut guard = lock_state(&state)?;
-    insert_terminal(&mut guard, terminal)?;
+    let guard = lock_state(&state)?;
+    insert_started_terminal(&state, guard, terminal, generation)?;
     Ok(info)
 }
 
@@ -1450,10 +1472,11 @@ pub async fn terminal_start_ssh(
         }
     }
     let id = crate::goose::generate_token();
+    let generation = state.1.load(Ordering::SeqCst);
     let terminal = spawn_ssh_for(&app, &id, &workspace, &profile_id, &command_line)?;
     let info = terminal.info();
-    let mut guard = lock_terminal_map(&state.0)?;
-    insert_terminal(&mut guard, terminal)?;
+    let guard = lock_terminal_map(&state.0)?;
+    insert_started_terminal(&state, guard, terminal, generation)?;
 
     let _ = backend_state;
     Ok(info)
@@ -1601,7 +1624,9 @@ fn drain_all_terminals(guard: &mut HashMap<String, Terminal>) -> Vec<Terminal> {
 pub fn terminal_stop_all(state: State<'_, TerminalState>) -> Result<(), String> {
     let removed = {
         let mut guard = lock_state(&state)?;
-        drain_all_terminals(&mut guard)
+        let removed = drain_all_terminals(&mut guard);
+        state.1.fetch_add(1, Ordering::SeqCst);
+        removed
     };
     drop(removed);
     Ok(())
@@ -1824,7 +1849,7 @@ mod tests {
         other.profile_id = Some("other-agent".to_string());
         map.insert("backend".to_string(), backend);
         map.insert("other".to_string(), other);
-        let state = TerminalState(Mutex::new(map));
+        let state = TerminalState(Mutex::new(map), std::sync::atomic::AtomicU64::new(0));
         let removed = stop_backend_terminal_for_profile(&state, "cli-agent")
             .unwrap()
             .expect("removes matching backend terminal");
@@ -2133,6 +2158,36 @@ mod tests {
         );
         drop(a);
         drop(b);
+    }
+
+    #[test]
+    fn late_terminal_start_is_rejected_after_stop_all() {
+        let state = TerminalState::default();
+        let generation = state.1.load(Ordering::SeqCst);
+        let terminal = create_ssh_terminal(
+            "late".to_string(),
+            "/srv/app".to_string(),
+            "prod".to_string(),
+            None,
+        );
+        let stop = match &terminal.backend {
+            TerminalBackend::Ssh { stop, .. } => stop.clone(),
+            _ => unreachable!("created an SSH terminal"),
+        };
+        {
+            let mut guard = state.0.lock().unwrap();
+            let removed = drain_all_terminals(&mut guard);
+            state.1.fetch_add(1, Ordering::SeqCst);
+            drop(removed);
+        }
+        let guard = state.0.lock().unwrap();
+        let result = insert_started_terminal(&state, guard, terminal, generation);
+        assert!(result.is_err());
+        assert!(
+            stop.load(Ordering::SeqCst),
+            "the late terminal must be dropped and stopped"
+        );
+        assert!(state.0.lock().unwrap().is_empty());
     }
 
     #[test]

@@ -72,6 +72,7 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
   const termRef = useRef<Xterm | null>(null);
   const fitRef = useRef<{ fit: () => void } | null>(null);
   const activeIdRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
   const replayTokenRef = useRef(0);
   const pendingSnapshotIdRef = useRef<string | null>(null);
   const pendingOutputRef = useRef<string[]>([]);
@@ -95,6 +96,13 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
   const activeTab = tabs.find((tab) => tab.id === activeId) ?? null;
   const activeRuntime = activeId ? runtime[activeId] : undefined;
   const activeIsSsh = activeRuntime?.kind === "ssh";
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   async function remoteProfileName(profileId: string): Promise<string> {
     try {
@@ -129,7 +137,15 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
           profileId,
           workspace: targetWorkspace,
         });
+        if (!mountedRef.current) {
+          void invoke("terminal_stop", { id: started.id }).catch(() => {});
+          return;
+        }
         const title = await remoteProfileName(profileId);
+        if (!mountedRef.current) {
+          void invoke("terminal_stop", { id: started.id }).catch(() => {});
+          return;
+        }
         addTerminalTab({
           id: started.id,
           title,
@@ -140,9 +156,9 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
           [started.id]: runtimeFromInfo(started),
         }));
       } catch (failure) {
-        setError(String(failure));
+        if (mountedRef.current) setError(String(failure));
       } finally {
-        setStarting(false);
+        if (mountedRef.current) setStarting(false);
       }
       return;
     }
@@ -152,6 +168,10 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
       const started = await invoke<TerminalInfo>("terminal_start", {
         workspace: targetWorkspace,
       });
+      if (!mountedRef.current) {
+        void invoke("terminal_stop", { id: started.id }).catch(() => {});
+        return;
+      }
       tabCounter += 1;
       addTerminalTab({
         id: started.id,
@@ -163,9 +183,9 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         [started.id]: runtimeFromInfo(started),
       }));
     } catch (failure) {
-      setError(String(failure));
+      if (mountedRef.current) setError(String(failure));
     } finally {
-      setStarting(false);
+      if (mountedRef.current) setStarting(false);
     }
   }
 
