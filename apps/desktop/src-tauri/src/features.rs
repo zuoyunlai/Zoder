@@ -188,9 +188,29 @@ pub fn features_get() -> Result<BTreeMap<String, bool>, String> {
     load_flags(&crate::data_root()?)
 }
 
+fn should_stop_pooled_runtimes(
+    before: &BTreeMap<String, bool>,
+    after: &BTreeMap<String, bool>,
+) -> bool {
+    let turned_off = |id: &str| {
+        before.get(id).copied().unwrap_or_else(|| default_for(id))
+            && !after.get(id).copied().unwrap_or_else(|| default_for(id))
+    };
+    turned_off(MULTI_BACKEND) || turned_off(EXTERNAL_BACKEND)
+}
+
 #[tauri::command]
-pub fn features_set(flags: BTreeMap<String, bool>) -> Result<BTreeMap<String, bool>, String> {
-    set_flags(&crate::data_root()?, flags)
+pub fn features_set(
+    flags: BTreeMap<String, bool>,
+    state: tauri::State<'_, crate::goose::BackendState>,
+) -> Result<BTreeMap<String, bool>, String> {
+    let root = crate::data_root()?;
+    let before = load_flags(&root).unwrap_or_else(|_| defaults());
+    let after = set_flags(&root, flags)?;
+    if should_stop_pooled_runtimes(&before, &after) {
+        crate::bootstrap::stop_pooled_runtimes(&state);
+    }
+    Ok(after)
 }
 
 #[cfg(test)]
@@ -231,6 +251,28 @@ mod tests {
         assert!(is_enabled(&root, ATTENTION_CENTER));
         assert!(is_enabled(&root, LOCAL_CONTROL));
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn disabling_multi_backend_or_external_backend_stops_pooled_runtimes() {
+        let mut before = defaults();
+        let mut after = before.clone();
+        assert!(!should_stop_pooled_runtimes(&before, &after));
+        before.insert(MULTI_BACKEND.to_string(), true);
+        after.insert(MULTI_BACKEND.to_string(), true);
+        assert!(!should_stop_pooled_runtimes(&before, &after));
+        after.insert(MULTI_BACKEND.to_string(), false);
+        assert!(should_stop_pooled_runtimes(&before, &after));
+
+        let mut external_before = defaults();
+        external_before.insert(EXTERNAL_BACKEND.to_string(), true);
+        let mut external_after = external_before.clone();
+        external_after.insert(EXTERNAL_BACKEND.to_string(), false);
+        assert!(should_stop_pooled_runtimes(
+            &external_before,
+            &external_after
+        ));
+        assert!(!should_stop_pooled_runtimes(&after, &external_after));
     }
 
     #[test]

@@ -1675,6 +1675,60 @@ fn runtime_bootstrap_for(state: &BackendState, backend_id: &str) -> Result<Boots
     ))
 }
 
+fn stop_inactive_bundled_runtime(state: &BackendState) {
+    if state.active_backend().id() == backend::BUNDLED_ID {
+        return;
+    }
+    let had_proxy = state.runtimes.take_proxy(backend::BUNDLED_ID).is_some();
+    let child = state
+        .child
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    let had_child = child.is_some();
+    state.port.store(0, Ordering::SeqCst);
+    if let Some(mut child) = child {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    if had_proxy || had_child {
+        if let Err(error) = crate::platform::kill_stale_sidecar(&state.pid_file) {
+            crate::log_warn!("backend", "failed to kill a stale sidecar: {error}");
+        }
+        crate::platform::clear_sidecar_pid(&state.pid_file);
+        crate::platform::close_sidecar_job(
+            state
+                .job
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take(),
+        );
+        state.runtimes.set_liveness(
+            backend::BUNDLED_ID,
+            crate::backend_runtime::Liveness::Exited,
+        );
+        state.bump_generation(backend::BUNDLED_ID);
+    }
+}
+
+/// Stops every pooled runtime while leaving the active backend untouched.
+/// Used when `MultiBackend` or `ExternalBackend` is switched off (NFR-006):
+/// hidden pooled processes must not keep running after returning to the
+/// previous single-runtime behavior.
+pub fn stop_pooled_runtimes(state: &BackendState) {
+    stop_inactive_bundled_runtime(state);
+    let mut ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    if let Ok(guard) = state.extra_external.lock() {
+        ids.extend(guard.keys().cloned());
+    }
+    if let Ok(guard) = state.extra_ssh.lock() {
+        ids.extend(guard.keys().cloned());
+    }
+    for id in ids {
+        stop_extra_runtime(state, &id);
+    }
+}
+
 fn stop_extra_runtime(state: &BackendState, backend_id: &str) {
     if backend_id == state.active_backend().id() || backend_id == backend::BUNDLED_ID {
         return;
@@ -4082,6 +4136,52 @@ mod tests {
         assert!(wait_until(
             || !process_alive(alpha_pid) && !process_alive(beta_pid)
         ));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stop_pooled_runtimes_kills_inactive_runtimes_and_keeps_active() {
+        let root = temp_root("stop-pool");
+        let state = test_state(&root);
+        let alpha = long_lived_profile("alpha", &root);
+        let beta = long_lived_profile("beta", &root);
+        switch_runtime(&state, &SwitchTarget::External(Box::new(alpha))).expect("alpha starts");
+        let alpha_pid = state
+            .external
+            .lock()
+            .unwrap()
+            .as_mut()
+            .expect("alpha supervisor")
+            .pid()
+            .expect("alpha pid");
+        switch_runtime_preserving_runtimes(&state, &SwitchTarget::External(Box::new(beta)))
+            .expect("beta starts preserving alpha");
+        assert!(process_alive(alpha_pid));
+        assert!(state.extra_external.lock().unwrap().contains_key("alpha"));
+
+        stop_pooled_runtimes(&state);
+
+        assert!(wait_until(|| !process_alive(alpha_pid)));
+        assert!(!state.extra_external.lock().unwrap().contains_key("alpha"));
+        assert_eq!(state.runtimes.proxy_target("alpha"), None);
+        assert_eq!(
+            state.runtime_snapshot("alpha").liveness,
+            crate::backend_runtime::Liveness::Exited
+        );
+        assert_eq!(state.active_backend().id(), "beta");
+        assert!(state.proxy_port().is_some());
+        let beta_pid = state
+            .external
+            .lock()
+            .unwrap()
+            .as_mut()
+            .expect("beta supervisor")
+            .pid()
+            .expect("beta pid");
+        assert!(process_alive(beta_pid));
+        state.shutdown_all_runtimes();
+        assert!(wait_until(|| !process_alive(beta_pid)));
         std::fs::remove_dir_all(root).ok();
     }
 
