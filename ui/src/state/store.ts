@@ -609,8 +609,6 @@ function createState(
     }
   }
 
-  const staleSideSession = storedSideSession();
-  if (staleSideSession) hiddenSessionIds.add(staleSideSession);
   const pendingSteerMessages = new Set<string>();
   const queuedBySession = loadQueued();
   const sessionSnapshots = new Map<string, SessionSnapshot>();
@@ -1152,15 +1150,19 @@ function createState(
     );
   }
 
-  async function cleanupStaleSideSession(conn: AcpConnection) {
+  async function cleanupStaleSideSession(
+    conn: AcpConnection,
+    backendId: string = backendScope(),
+  ) {
     if (get().sideChat) return;
     const stale = storedSideSession();
     if (!stale) return;
-    hiddenSessionIds.add(stale);
+    const key = scopedKey(stale, backendId);
+    hiddenSessionIds.add(key);
     if (!conn.deleteSession) return;
     try {
       await conn.deleteSession(stale);
-      hiddenSessionIds.delete(stale);
+      hiddenSessionIds.delete(key);
       rememberSideSession(null);
     } catch {
       // Keep it hidden; the cleanup is retried on the next launch.
@@ -1756,6 +1758,8 @@ function createState(
         rememberBackendScope(resolved);
         const scope = resolved.backendId || BUNDLED_BACKEND_ID;
         rememberBackendKind(scope, resolved.backendKind);
+        const staleSide = storedSideSession();
+        if (staleSide) hiddenSessionIds.add(scopedKey(staleSide, scope));
         const pooled = connections.get(scope);
         if (pooled) return pooled;
         if (resolved.readOnly) set({ readOnly: true });
@@ -1835,7 +1839,7 @@ function createState(
           }
         });
         connections.set(scope, conn);
-        void cleanupStaleSideSession(conn);
+        void cleanupStaleSideSession(conn, scope);
         return conn;
       })().catch((error) => {
         if (epoch === connectEpoch) connecting = null;
@@ -2012,7 +2016,7 @@ function createState(
         if (stale()) return;
         set({
           sessions: (result.sessions ?? []).filter(
-            (session) => !hiddenSessionIds.has(session.sessionId),
+            (session) => !hiddenSessionIds.has(scopedKey(session.sessionId)),
           ),
         });
       } else {
@@ -2022,7 +2026,7 @@ function createState(
         if (stale()) return;
         set({
           sessions: (result.sessions ?? []).filter(
-            (session) => !hiddenSessionIds.has(session.sessionId),
+            (session) => !hiddenSessionIds.has(scopedKey(session.sessionId)),
           ),
         });
       }
@@ -2377,6 +2381,7 @@ function createState(
           if (old.deleteSession) {
             try {
               await old.deleteSession(side.sessionId);
+              hiddenSessionIds.delete(scopedKey(side.sessionId, previousScope));
             } catch {
               // Best effort: the child is being torn down and the stored id is
               // already cleared, so a failed delete is not worth keeping.
@@ -2778,7 +2783,7 @@ function createState(
           }
           return;
         }
-        hiddenSessionIds.add(forked.sessionId);
+        hiddenSessionIds.add(scopedKey(forked.sessionId));
         rememberSideSession(forked.sessionId);
         if (conn.setMode) {
           try {
@@ -2818,7 +2823,8 @@ function createState(
       set({ sideChat: null });
       if (!side || !side.sessionId) return;
       const id = side.sessionId;
-      hiddenSessionIds.delete(id);
+      const hiddenKey = scopedKey(id);
+      hiddenSessionIds.delete(hiddenKey);
       rememberSideSession(null);
       resolvePermissionsForSession(
         id,
@@ -2833,7 +2839,7 @@ function createState(
           // The run may already be finished.
         }
         if (!conn.deleteSession) {
-          hiddenSessionIds.add(id);
+          hiddenSessionIds.add(hiddenKey);
           rememberSideSession(id);
           return;
         }
@@ -2841,11 +2847,11 @@ function createState(
           await conn.deleteSession(id);
           await loadSessions(conn, sessionEpoch);
         } catch {
-          hiddenSessionIds.add(id);
+          hiddenSessionIds.add(hiddenKey);
           rememberSideSession(id);
         }
       } catch {
-        hiddenSessionIds.add(id);
+        hiddenSessionIds.add(hiddenKey);
         rememberSideSession(id);
       }
     },

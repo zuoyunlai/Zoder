@@ -116,6 +116,11 @@ class PoolConnection implements AcpConnection {
   async loadSession() {
     return {} as never;
   }
+  async forkSession() {
+    return {
+      sessionId: this.fixedSessionId ?? `${this.backendId}-side`,
+    } as never;
+  }
   async prompt(sessionId: string, content: unknown): Promise<PromptResponse> {
     const text = Array.isArray(content)
       ? (content as Array<{ text?: string }>)
@@ -747,6 +752,40 @@ describe("multi-backend active switch", () => {
     await expect(betaPending).resolves.toEqual({
       outcome: { outcome: "selected", optionId: "allow" },
     });
+  });
+
+  it("does not hide another backend's session that reuses a side-chat id", async () => {
+    const alpha = new PoolConnection("alpha", "shared-session");
+    const beta = new PoolConnection("beta", "shared-session");
+    beta.sessionList = [
+      {
+        sessionId: "shared-session",
+        cwd: "C:\\work",
+        title: "Beta main session",
+      },
+    ];
+    const store = createAppStore(
+      async () => (activeId === "alpha" ? alpha : beta),
+      async () => bootFor(activeId),
+    );
+    await store.getState().init();
+    store.setState({
+      currentId: "shared-session",
+      currentThreadId: "alpha-thread",
+      workspace: "C:\\work",
+      workspaceScope: "local",
+      status: "ready",
+    });
+    await store.getState().openSideChat();
+    expect(store.getState().sideChat?.sessionId).toBe("shared-session");
+
+    await store.getState().newSession(undefined, undefined, "beta");
+
+    expect(activeId).toBe("beta");
+    expect(store.getState().sideChat).toBeNull();
+    expect(
+      store.getState().sessions.some((session) => session.sessionId === "shared-session"),
+    ).toBe(true);
   });
 
   it("routes colliding approvals and elicitations by owning backend", async () => {
