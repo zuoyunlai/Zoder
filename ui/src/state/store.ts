@@ -3581,8 +3581,35 @@ function createState(
         if (!parent || !parent.acpSessionId) continue;
         const sessionId = parent.acpSessionId;
         const isActiveBackend = parent.backendId === activeBackendId;
+        const kind = message.kind ?? "wake";
         wakeInFlight.add(message.messageId);
         try {
+          if (kind === "thread_interrupt") {
+            const claimed = await core.invoke<DelegationWakeMessage | null>(
+              "orchestration_claim_wake",
+              { messageId: message.messageId, mode: "prompt" },
+            );
+            if (!claimed) continue;
+            try {
+              const conn = isActiveBackend
+                ? await ensureConnection()
+                : await ensureConnectionFor(parent.backendId);
+              await conn.cancel(sessionId);
+              await core.invoke("orchestration_ack_wake", {
+                messageId: message.messageId,
+                state: "delivered",
+              });
+            } catch (error) {
+              logError("delegation-interrupt-deliver", error);
+              await core
+                .invoke("orchestration_ack_wake", {
+                  messageId: message.messageId,
+                  state: "pending",
+                })
+                .catch(() => {});
+            }
+            continue;
+          }
           const idle = isIdleSession(sessionId);
           const mode = idle ? "prompt" : "queued";
           const claimed = await core.invoke<DelegationWakeMessage | null>(

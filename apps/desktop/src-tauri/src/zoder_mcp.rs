@@ -1415,16 +1415,24 @@ pub fn call_tool(
                     dispatch_id: None,
                     task_id: None,
                     kind: "thread_send".to_string(),
-                    body: format!("to={thread_id}:{body}"),
+                    body: format!(
+                        "[Zoder MCP thread message from {}]\n{body}",
+                        scope.thread_id.as_deref().unwrap_or("unknown")
+                    ),
                     answer: None,
                     answered_by: None,
                     parent_thread_id: Some(thread_id.to_string()),
-                    delivery_state: None,
+                    delivery_state: Some("pending".to_string()),
                     delivery_attempts: None,
                     delivered_at: None,
                 },
             )?;
-            Ok(json!({ "threadId": thread_id, "messageId": message_id, "delivered": true }))
+            Ok(json!({
+                "threadId": thread_id,
+                "messageId": message_id,
+                "queued": true,
+                "deliveryState": "pending"
+            }))
         }
         "thread_interrupt" => {
             let thread_id = arg_str(args, "threadId")?;
@@ -1432,7 +1440,32 @@ pub fn call_tool(
             if thread.backend_id != scope.backend_id && !cross_backend_allowed(context, scope) {
                 return Err("线程不存在或无权访问".to_string());
             }
-            Ok(json!({ "threadId": thread_id, "interrupted": true }))
+            let message_id = format!("interrupt-{}", crate::goose::generate_token());
+            crate::orchestration::record_message(
+                &context.root,
+                crate::orchestration::Message {
+                    message_id: message_id.clone(),
+                    dispatch_id: None,
+                    task_id: None,
+                    kind: "thread_interrupt".to_string(),
+                    body: format!(
+                        "interrupt requested by {}",
+                        scope.thread_id.as_deref().unwrap_or("unknown")
+                    ),
+                    answer: None,
+                    answered_by: None,
+                    parent_thread_id: Some(thread_id.to_string()),
+                    delivery_state: Some("pending".to_string()),
+                    delivery_attempts: None,
+                    delivered_at: None,
+                },
+            )?;
+            Ok(json!({
+                "threadId": thread_id,
+                "messageId": message_id,
+                "queued": true,
+                "deliveryState": "pending"
+            }))
         }
         other => Err(format!("未知工具：{other}")),
     }
@@ -2288,7 +2321,7 @@ mod tests {
             "thread_send",
             &json!({"threadId": "c1", "messageId": "m2", "body": "hi"})
         )
-        .unwrap()["delivered"]
+        .unwrap()["queued"]
             .as_bool()
             .unwrap());
 
@@ -2396,6 +2429,14 @@ mod tests {
             &json!({"threadId": "c1"})
         )
         .is_ok());
+        let pending = crate::orchestration::pending_wakes(&root, Some("c1")).unwrap();
+        assert_eq!(pending.len(), 2);
+        assert!(pending.iter().any(|message| message.kind == "thread_send"
+            && message.body.contains("Zoder MCP thread message from p1")
+            && message.delivery_state.as_deref() == Some("pending")));
+        assert!(pending
+            .iter()
+            .any(|message| message.kind == "thread_interrupt"));
         assert!(call_tool(
             &granted,
             &scope,

@@ -489,13 +489,17 @@ pub fn settle_thread_turn(
 }
 
 /// Pending wake messages persisted for a parent thread (or all parents).
+fn is_deliverable_message_kind(kind: &str) -> bool {
+    matches!(kind, "wake" | "thread_send" | "thread_interrupt")
+}
+
 pub fn pending_wakes(root: &Path, parent_thread_id: Option<&str>) -> Result<Vec<Message>, String> {
     let file = load(root)?;
     Ok(file
         .messages
         .into_iter()
         .filter(|message| {
-            message.kind == "wake"
+            is_deliverable_message_kind(&message.kind)
                 && message.delivery_state.as_deref() == Some("pending")
                 && parent_thread_id
                     .is_none_or(|parent| message.parent_thread_id.as_deref() == Some(parent))
@@ -521,11 +525,9 @@ pub fn claim_wake(
             .unwrap_or(false)
     };
     mutate(root, |file| {
-        let Some(message) = file
-            .messages
-            .iter_mut()
-            .find(|message| message.message_id == message_id && message.kind == "wake")
-        else {
+        let Some(message) = file.messages.iter_mut().find(|message| {
+            message.message_id == message_id && is_deliverable_message_kind(&message.kind)
+        }) else {
             return Ok(None);
         };
         if message.delivery_state.as_deref() != Some("pending") {
@@ -564,11 +566,9 @@ pub fn ack_wake(
         return Err("wake 状态不合法".to_string());
     }
     mutate(root, |file| {
-        let Some(message) = file
-            .messages
-            .iter_mut()
-            .find(|message| message.message_id == message_id && message.kind == "wake")
-        else {
+        let Some(message) = file.messages.iter_mut().find(|message| {
+            message.message_id == message_id && is_deliverable_message_kind(&message.kind)
+        }) else {
             return Ok(None);
         };
         if message

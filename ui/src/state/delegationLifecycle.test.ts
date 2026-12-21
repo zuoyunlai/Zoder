@@ -15,6 +15,7 @@ import { createAppStore } from "./store";
 
 class WakeConnection implements AcpConnection {
   prompts: Array<{ sessionId: string; text: string }> = [];
+  cancelled: string[] = [];
   holdPrompt = false;
   private release: (() => void) | null = null;
   private updateHandler = (_notification: SessionNotification) => {};
@@ -51,7 +52,9 @@ class WakeConnection implements AcpConnection {
     this.release?.();
     this.release = null;
   }
-  async cancel() {}
+  async cancel(sessionId?: string) {
+    if (sessionId) this.cancelled.push(sessionId);
+  }
   async setMode() {
     return {};
   }
@@ -198,6 +201,46 @@ describe("delegation lifecycle store wiring", () => {
       expect(connection.prompts.some((entry) => entry.text.includes("[system] child done"))).toBe(true),
     );
     expect(store.getState().queued).toBe(0);
+  });
+
+  it("delivers thread_send prompts and thread_interrupt cancels to target threads", async () => {
+    const connection = new WakeConnection();
+    const store = await readyStore(connection);
+    await store.getState().deliverDelegationWakes(
+      [
+        {
+          messageId: "msg-1",
+          parentThreadId: "p1",
+          kind: "thread_send",
+          body: "[Zoder MCP thread message from p1]\nhello",
+          deliveryState: "pending",
+        },
+        {
+          messageId: "int-1",
+          parentThreadId: "p1",
+          kind: "thread_interrupt",
+          body: "interrupt requested by p1",
+          deliveryState: "pending",
+        },
+      ],
+      [parentThread],
+    );
+
+    expect(connection.prompts).toEqual([
+      {
+        sessionId: "s1",
+        text: "[Zoder MCP thread message from p1]\nhello",
+      },
+    ]);
+    expect(connection.cancelled).toEqual(["s1"]);
+    expect(commands("orchestration_claim_wake")).toEqual([
+      ["orchestration_claim_wake", { messageId: "msg-1", mode: "prompt" }],
+      ["orchestration_claim_wake", { messageId: "int-1", mode: "prompt" }],
+    ]);
+    expect(commands("orchestration_ack_wake")).toEqual([
+      ["orchestration_ack_wake", { messageId: "msg-1", state: "delivered" }],
+      ["orchestration_ack_wake", { messageId: "int-1", state: "delivered" }],
+    ]);
   });
 
   it("settles the delegated dispatch when a turn ends without worker_done", async () => {

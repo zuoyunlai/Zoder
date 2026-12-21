@@ -38,6 +38,8 @@ export interface DelegationAsk {
 export interface DelegationWakeMessage {
   messageId: string;
   parentThreadId?: string;
+  /** wake | thread_send | thread_interrupt */
+  kind?: string;
   body: string;
   deliveryState?: string;
   deliveryAttempts?: number;

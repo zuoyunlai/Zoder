@@ -111,7 +111,9 @@ export function DelegationDock({ rootThreadId }: { rootThreadId: string }) {
       setDelegationState(mappedAsks, orchestration.gates);
       setDelegatedSessions(childMap);
       void deliverDelegationWakes(
-        (orchestration.messages ?? []).filter((message) => message.kind === "wake"),
+        (orchestration.messages ?? []).filter((message) =>
+          ["wake", "thread_send", "thread_interrupt"].includes(message.kind),
+        ),
         nodes,
       ).catch((error) => logError("delegation-wakes", error));
     } catch (error) {
