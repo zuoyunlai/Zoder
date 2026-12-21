@@ -3,6 +3,7 @@ use crate::local_http::{header_value, read_head, request_line, respond_body, res
 use crate::workspace::{mime_for_path, preview_kind, resolve_within};
 use percent_encoding::percent_decode_str;
 use std::fs;
+use std::io::Read;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -291,17 +292,21 @@ fn handle_client(
         }
     };
 
-    let metadata = match fs::metadata(&file) {
+    let mut opened = match crate::platform::open_file_within(&file, &entry.root) {
+        Ok(file) => file,
+        Err(_) => return respond_empty(&mut client, 403, "Forbidden"),
+    };
+    let metadata = match opened.metadata() {
         Ok(metadata) if metadata.is_file() => metadata,
         _ => return respond_empty(&mut client, 404, "Not Found"),
     };
     if metadata.len() > MAX_ASSET_BYTES {
         return respond_empty(&mut client, 413, "Payload Too Large");
     }
-    let bytes = match fs::read(&file) {
-        Ok(bytes) => bytes,
-        Err(_) => return respond_empty(&mut client, 404, "Not Found"),
-    };
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    if opened.read_to_end(&mut bytes).is_err() {
+        return respond_empty(&mut client, 404, "Not Found");
+    }
 
     let mime = mime_for_path(&file);
     // Previewed pages are sandboxed into an opaque origin. Scripts still need
@@ -425,6 +430,29 @@ mod tests {
         assert!(js.ends_with("console.log('ok')"));
 
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn refuses_an_entry_outside_its_preview_root() {
+        let root = temp_workspace();
+        let outside = temp_workspace();
+        fs::write(root.join("index.html"), "<html/>ok</html>").unwrap();
+        fs::write(outside.join("index.html"), "secret-outside-root").unwrap();
+        let server = HtmlServer::start().unwrap();
+        let ticket = "a".repeat(32);
+        *server.allowed.lock().unwrap() = Some(HtmlEntry {
+            ticket: ticket.clone(),
+            origin: format!("http://{ticket}.localhost:{}", server.port),
+            root: root.canonicalize().unwrap(),
+            entry: outside.join("index.html").canonicalize().unwrap(),
+        });
+        let host = format!("{ticket}.localhost");
+        let response = get(server.port, &host, "/");
+        assert!(response.starts_with("HTTP/1.1 403 Forbidden"), "{response}");
+        assert!(!response.contains("secret-outside-root"));
+
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(outside).ok();
     }
 
     #[test]

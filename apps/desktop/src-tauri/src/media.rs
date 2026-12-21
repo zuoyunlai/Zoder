@@ -14,6 +14,7 @@ const IO_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Clone)]
 struct MediaEntry {
     ticket: String,
+    root: PathBuf,
     path: PathBuf,
     mime: String,
 }
@@ -47,16 +48,23 @@ impl MediaServer {
         })
     }
 
-    fn prepare(&self, path: PathBuf, mime: String) -> String {
+    fn prepare_in(&self, root: PathBuf, path: PathBuf, mime: String) -> String {
         let ticket = crate::goose::generate_token();
         if let Ok(mut slot) = self.allowed.lock() {
             *slot = Some(MediaEntry {
                 ticket: ticket.clone(),
+                root,
                 path,
                 mime,
             });
         }
         format!("http://127.0.0.1:{}/{ticket}", self.port)
+    }
+
+    #[cfg(test)]
+    fn prepare(&self, path: PathBuf, mime: String) -> String {
+        let root = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+        self.prepare_in(root, path, mime)
     }
 
     fn clear(&self) {
@@ -85,8 +93,10 @@ pub fn prepare_workspace_media(
     relative: String,
 ) -> Result<String, String> {
     crate::workspace_scope::require_local_scope(&backend)?;
-    let (path, _) =
-        resolve_media_path(Path::new(&workspace), &relative).map_err(|error| error.to_string())?;
+    let root = Path::new(&workspace)
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let (path, _) = resolve_media_path(&root, &relative).map_err(|error| error.to_string())?;
     let mime = mime_for_path(&path).to_string();
 
     let mut guard = state
@@ -99,7 +109,7 @@ pub fn prepare_workspace_media(
     Ok(guard
         .as_ref()
         .expect("media server was just initialized")
-        .prepare(path, mime))
+        .prepare_in(root, path, mime))
 }
 
 #[tauri::command]
@@ -165,7 +175,10 @@ fn serve_file(
     method: &str,
     range_header: Option<&str>,
 ) -> std::io::Result<()> {
-    let mut file = File::open(&entry.path)?;
+    let mut file = match crate::platform::open_file_within(&entry.path, &entry.root) {
+        Ok(file) => file,
+        Err(_) => return respond_empty(client, 403, "Forbidden"),
+    };
     let len = file.metadata()?.len();
 
     if len == 0 {
@@ -375,6 +388,31 @@ mod tests {
         assert!(response.ends_with("234"));
 
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn refuses_a_file_that_escaped_the_workspace_between_resolve_and_open() {
+        let root = temp_workspace();
+        let outside = temp_workspace();
+        let file = outside.join("secret.mp4");
+        fs::write(&file, b"secret-media-bytes").unwrap();
+
+        let server = MediaServer::start().unwrap();
+        let url = server.prepare_in(root.clone(), file, "video/mp4".to_string());
+        let (port, ticket) = url
+            .strip_prefix("http://127.0.0.1:")
+            .and_then(|rest| rest.split_once('/'))
+            .expect("media url");
+        let mut stream = TcpStream::connect(("127.0.0.1", port.parse::<u16>().unwrap())).unwrap();
+        write!(stream, "GET /{ticket} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+
+        assert!(response.starts_with("HTTP/1.1 403 Forbidden"));
+        assert!(!response.contains("secret-media-bytes"));
+
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(outside).ok();
     }
 
     #[test]

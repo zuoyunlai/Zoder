@@ -148,6 +148,29 @@ mod windows {
         }
     }
 
+    pub fn open_file_within(path: &Path, root: &Path) -> io::Result<fs::File> {
+        let root = root.canonicalize()?;
+        let file = fs::File::open(path)?;
+        let handle = file.as_raw_handle() as HANDLE;
+        let mut buffer = [0u16; 32768];
+        // SAFETY: the handle is live for `file`; the buffer is writable and its
+        // capacity is passed as the length.
+        let length = unsafe {
+            GetFinalPathNameByHandleW(handle, buffer.as_mut_ptr(), buffer.len() as u32, 0)
+        };
+        if length == 0 || length as usize >= buffer.len() {
+            return Err(io::Error::last_os_error());
+        }
+        let actual = PathBuf::from(String::from_utf16_lossy(&buffer[..length as usize]));
+        if !within_root(&actual, &root) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "文件路径已离开工作区",
+            ));
+        }
+        Ok(file)
+    }
+
     pub fn open_dir_guard(path: &Path, root: &Path) -> io::Result<DirGuard> {
         let path = wide(path.to_string_lossy().as_ref());
         // SAFETY: `path` is NUL-terminated and outlives the call; the remaining
@@ -600,6 +623,19 @@ mod fallback {
 
     pub fn open_dir_guard(_path: &Path, _root: &Path) -> io::Result<DirGuard> {
         Ok(DirGuard)
+    }
+
+    pub fn open_file_within(path: &Path, root: &Path) -> io::Result<fs::File> {
+        let file = fs::File::open(path)?;
+        let root = root.canonicalize()?;
+        let actual = path.canonicalize()?;
+        if !actual.starts_with(&root) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "文件路径已离开工作区",
+            ));
+        }
+        Ok(file)
     }
 
     pub fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
