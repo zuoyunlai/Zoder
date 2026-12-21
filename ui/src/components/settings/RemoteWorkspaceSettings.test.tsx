@@ -455,6 +455,7 @@ describe("RemoteWorkspaceSettings", () => {
     const cancel = await screen.findByLabelText("取消连接 Dev box");
     fireEvent.click(cancel);
     await waitFor(() => expect(calls("backend_test_cancel")).toHaveLength(1));
+    expect(calls("backend_test_cancel")[0]?.[1]).toEqual({ scope: "remote" });
     expect(screen.queryByLabelText("取消连接 Other box")).toBeNull();
     // No optimistic rewrite: Rust owns the connection state.
     expect(useAppStore.getState().remoteState).toBe("connecting");

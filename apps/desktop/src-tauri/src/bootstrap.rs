@@ -2099,23 +2099,39 @@ pub fn backend_status(state: State<'_, BackendState>) -> Result<BackendStatusVie
 /// holds, so a caller that bypassed the panel leaves that run uncancellable rather
 /// than cancelled — and every dial and probe is timeout-bounded, so it still
 /// finishes and reports its own outcome instead of hanging.
-static TEST_CANCEL: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> =
-    std::sync::Mutex::new(None);
+#[derive(Default)]
+struct CancelSlots {
+    remote: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    backend: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
+
+static TEST_CANCEL: std::sync::Mutex<CancelSlots> = std::sync::Mutex::new(CancelSlots {
+    remote: None,
+    backend: None,
+});
 
 /// A panic while holding the slot must not disable cancel for the rest of the
 /// session, so poisoning is recovered rather than ignored.
-fn test_cancel_slot(
-) -> std::sync::MutexGuard<'static, Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> {
+fn test_cancel_slot() -> std::sync::MutexGuard<'static, CancelSlots> {
     TEST_CANCEL
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Registers a fresh flag for the run that is about to start and hands it back.
-fn register_test_cancel() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+fn register_test_cancel_for(scope: &str) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
     let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    *test_cancel_slot() = Some(std::sync::Arc::clone(&flag));
+    let mut slots = test_cancel_slot();
+    if scope == "backend" {
+        slots.backend = Some(std::sync::Arc::clone(&flag));
+    } else {
+        slots.remote = Some(std::sync::Arc::clone(&flag));
+    }
     flag
+}
+
+/// Registers a fresh flag for a remote probe/dial and hands it back.
+fn register_test_cancel() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    register_test_cancel_for("remote")
 }
 
 /// Cancel the run in flight: the stdio and the SSH "test connection" probe
@@ -2132,8 +2148,17 @@ fn register_test_cancel() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
 /// whichever flag is in the slot now, which is a different run's cancel from the one the
 /// user pointed at (see `TEST_CANCEL` on the tab boundary).
 #[tauri::command]
-pub fn backend_test_cancel() {
-    if let Some(flag) = test_cancel_slot().take() {
+pub fn backend_test_cancel(scope: Option<String>) {
+    let key = scope.as_deref().unwrap_or("remote");
+    let flag = {
+        let mut slots = test_cancel_slot();
+        if key == "backend" {
+            slots.backend.take()
+        } else {
+            slots.remote.take()
+        }
+    };
+    if let Some(flag) = flag {
         flag.store(true, Ordering::SeqCst);
     }
 }
@@ -2175,7 +2200,7 @@ pub fn backend_test(profile: backend::BackendProfile) -> BackendTestView {
 
     let (live, reason, elapsed_ms) = match &profile.transport {
         backend::BackendTransport::Stdio { .. } => {
-            let cancel = register_test_cancel();
+            let cancel = register_test_cancel_for("backend");
             // The confirmed probe gets the same broker-backed environment the real
             // start uses, so it tests what the user would actually run.
             let env = backend::backend_env_values(&profile, |name| {
@@ -2553,11 +2578,29 @@ mod tests {
         let flag = register_test_cancel();
         assert!(!flag.load(Ordering::SeqCst));
 
-        backend_test_cancel();
+        backend_test_cancel(None);
 
         assert!(flag.load(Ordering::SeqCst), "cancel never reached the flag");
         // The slot is single-shot: a second cancel has nothing left to raise.
-        backend_test_cancel();
+        backend_test_cancel(None);
+    }
+
+    #[test]
+    fn cancelling_one_tab_scope_does_not_raise_or_consume_the_other() {
+        let _gate = test_gate();
+        let probe = register_test_cancel_for("backend");
+        let dial = register_test_cancel();
+        backend_test_cancel(Some("backend".to_string()));
+        assert!(probe.load(Ordering::SeqCst));
+        assert!(!dial.load(Ordering::SeqCst));
+
+        let probe = register_test_cancel_for("backend");
+        let dial = register_test_cancel();
+        backend_test_cancel(Some("remote".to_string()));
+        assert!(dial.load(Ordering::SeqCst));
+        assert!(!probe.load(Ordering::SeqCst));
+        backend_test_cancel(Some("backend".to_string()));
+        assert!(probe.load(Ordering::SeqCst));
     }
 
     // ---- T017c: the SSH dial is cancellable by the user ---------------------
@@ -2590,7 +2633,7 @@ mod tests {
         let probe = register_test_cancel();
         let dial = register_test_cancel();
 
-        backend_test_cancel();
+        backend_test_cancel(None);
 
         assert!(
             dial.load(Ordering::SeqCst),
@@ -2601,7 +2644,7 @@ mod tests {
             "one cancel reached two runs, so the slot is not latest-only"
         );
         // Spent: the next cancel raises nothing until somebody registers again.
-        backend_test_cancel();
+        backend_test_cancel(None);
         assert!(
             !probe.load(Ordering::SeqCst),
             "a spent slot cancelled the run that had already lost it"
@@ -2617,7 +2660,7 @@ mod tests {
     fn the_slot_cancel_answers_the_probe_with_a_cancel_not_a_failure() {
         let _gate = test_gate();
         let cancel = register_test_cancel();
-        backend_test_cancel();
+        backend_test_cancel(None);
 
         let view = run_remote_ssh_probe(&dial_transport("10.255.255.1", 22, 8_000), &cancel);
 
@@ -2731,7 +2774,7 @@ mod tests {
         // The connect path's shape: app is not exiting, the user raised the slot.
         state.exiting.store(false, Ordering::SeqCst);
         let cancel = register_test_cancel();
-        backend_test_cancel();
+        backend_test_cancel(None);
         let error = try_start_ssh_runtime(&candidate, &state.exiting, Some(&cancel), 1)
             .err()
             .expect("a dial must not start once the user cancelled it");
@@ -3253,7 +3296,7 @@ mod tests {
 
         // The cancel arrives through the command the UI calls, before the dial runs.
         let cancel = register_test_cancel();
-        backend_test_cancel();
+        backend_test_cancel(None);
         assert!(
             cancel.load(Ordering::SeqCst),
             "[1] backend_test_cancel must raise the flag the dial reads"
@@ -3329,7 +3372,7 @@ mod tests {
         );
 
         // The user raises the cancel; the app is not exiting.
-        backend_test_cancel();
+        backend_test_cancel(None);
         assert!(
             ssh_dial_cancelled(&exiting, Some(&cancel)),
             "[2] a user cancel with `exiting` false must stop the dial"

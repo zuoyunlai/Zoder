@@ -57,7 +57,7 @@ export function testBackend(profile: BackendProfile): Promise<BackendTestView> {
 }
 
 export async function cancelBackendTest(): Promise<void> {
-  await invoke("backend_test_cancel");
+  await invoke("backend_test_cancel", { scope: "backend" });
 }
 
 export async function setBackendEnv(

@@ -1462,6 +1462,9 @@ describe("BackendSettings", () => {
     await waitFor(() =>
       expect(callsTo("backend_test_cancel")).toHaveLength(1),
     );
+    expect(callsTo("backend_test_cancel")[0]?.[1]).toEqual({
+      scope: "backend",
+    });
 
     await act(async () => {
       resolveTest({

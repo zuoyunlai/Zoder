@@ -58,7 +58,7 @@ export function remoteTest(profile: BackendProfile): Promise<RemoteTestView> {
  * arrives after the run finished cannot pre-cancel the next one.
  */
 export async function cancelRemoteConnect(): Promise<void> {
-  await invoke("backend_test_cancel");
+  await invoke("backend_test_cancel", { scope: "remote" });
 }
 
 /**
