@@ -161,6 +161,19 @@ jobs:
             apps/desktop/src-tauri/target/release/bundle/nsis/*.cdx.json
           if-no-files-found: error
 
+      - name: Delete previous preview release
+        if: ${{ inputs.channel == 'preview' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $repo = '${{ github.repository }}'
+          gh release view preview --repo $repo 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release delete preview --repo $repo --yes --cleanup-tag
+            if ($LASTEXITCODE -ne 0) { throw 'failed to delete previous preview release' }
+          }
+
       - name: Publish release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:

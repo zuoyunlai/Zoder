@@ -17,6 +17,7 @@
     "check:model-surface": "node scripts/check-model-surface.mjs",
     "test:model-surface": "node --test scripts/check-model-surface.test.mjs",
     "test:skill-trigger": "node --test scripts/skill-trigger-eval.test.mjs",
+    "test:release-workflow": "node --test scripts/release-workflow.test.mjs",
     "eval:skill-trigger": "node scripts/skill-trigger-eval.mjs",
     "tauri:dev": "cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml"
   }

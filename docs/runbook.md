@@ -126,6 +126,7 @@ powershell -File scripts/build-installer.ps1
 
 - `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 可用；
 - `latest.json`、安装包与签名一起上传；
+- preview 通道固定使用 `preview` tag：发布前工作流会删除并重建旧的 preview release，确保同名 `latest.json` 与安装包资产被本次构建替换；stable 仍保持 `overwrite_files: false`，不得复用同名版本资产；
 - 版本号、`ui/src/settings/engine.json` 的 `introduced` 与 `check-versions` 一致；
 - 已退出 Zoder，避免 `target\release` 文件锁。
 
