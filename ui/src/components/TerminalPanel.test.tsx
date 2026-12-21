@@ -8,10 +8,14 @@ import {
   waitFor,
 } from "@testing-library/react";
 
-const { invokeMock, isTauriMock, listeners } = vi.hoisted(() => ({
+const { invokeMock, isTauriMock, listeners, listenControl } = vi.hoisted(() => ({
   invokeMock: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
   isTauriMock: vi.fn<() => boolean>(),
   listeners: new Map<string, (event: { payload: unknown }) => void>(),
+  listenControl: {
+    hold: false,
+    resolvers: [] as Array<() => void>,
+  },
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -22,6 +26,11 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async (event: string, handler: (e: unknown) => void) => {
     listeners.set(event, handler as (event: { payload: unknown }) => void);
+    if (listenControl.hold) {
+      await new Promise<void>((resolve) => {
+        listenControl.resolvers.push(resolve);
+      });
+    }
     return () => listeners.delete(event);
   }),
 }));
@@ -134,6 +143,8 @@ function snapshotIds(): string[] {
 describe("TerminalPanel", () => {
   beforeEach(() => {
     listeners.clear();
+    listenControl.hold = false;
+    listenControl.resolvers.length = 0;
     terminalState.instances.length = 0;
     invokeMock.mockReset();
     isTauriMock.mockReset();
@@ -284,6 +295,19 @@ describe("TerminalPanel", () => {
       expect(chunks.every((chunk) => chunk.length <= 8 * 1024)).toBe(true);
       expect(chunks.join("")).toBe(payload);
     });
+  });
+
+  it("unlistens when terminal listen resolves after unmount", async () => {
+    listenControl.hold = true;
+    const view = renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+    await waitFor(() => expect(listenControl.resolvers.length).toBeGreaterThan(0));
+    view.unmount();
+    const resolvers = listenControl.resolvers.splice(0);
+    for (const resolve of resolvers) resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(listeners.has("terminal://output")).toBe(false);
+    expect(listeners.has("terminal://exit")).toBe(false);
+    listenControl.hold = false;
   });
 
   it("writes streamed output and shows the exit code", async () => {

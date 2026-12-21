@@ -34,7 +34,8 @@ export function useWorkspaceWatcher(
     void (async () => {
       const { listen } = await import("@tauri-apps/api/event");
       if (disposed) return;
-      unlisten = await listen<string[]>("workspace-changed", (event) => {
+      const stop = await listen<string[]>("workspace-changed", (event) => {
+        if (disposed) return;
         const paths = Array.isArray(event.payload) ? event.payload : [];
         if (paths.length > 0 && !paths.some(isDiagnosticsSource)) return;
         if (timer) window.clearTimeout(timer);
@@ -43,6 +44,11 @@ export function useWorkspaceWatcher(
           void invalidateLspCache();
         }, 300);
       });
+      if (disposed) {
+        stop();
+        return;
+      }
+      unlisten = stop;
     })();
     return () => {
       disposed = true;
@@ -63,7 +69,8 @@ export function useWorkspaceWatcher(
     void (async () => {
       const { listen } = await import("@tauri-apps/api/event");
       if (disposed) return;
-      unlisten = await listen<string[]>("workspace-changed", (event) => {
+      const stop = await listen<string[]>("workspace-changed", (event) => {
+        if (disposed) return;
         const paths = Array.isArray(event.payload) ? event.payload : [];
         const changed = paths.filter((relative) => sourceFile.test(relative));
         if (changed.length === 0) return;
@@ -94,6 +101,11 @@ export function useWorkspaceWatcher(
           );
         }, 300);
       });
+      if (disposed) {
+        stop();
+        return;
+      }
+      unlisten = stop;
     })();
 
     return () => {

@@ -4,6 +4,8 @@ import { cleanup, renderHook, waitFor } from "@testing-library/react";
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(async (_command: string, _args?: unknown) => undefined),
   listeners: new Map<string, Set<(event: unknown) => void>>(),
+  holdListens: false,
+  holdResolvers: [] as Array<() => void>,
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -17,6 +19,11 @@ vi.mock("@tauri-apps/api/event", () => ({
     const handlers = mocks.listeners.get(event) ?? new Set();
     handlers.add(handler);
     mocks.listeners.set(event, handlers);
+    if (mocks.holdListens) {
+      await new Promise<void>((resolve) => {
+        mocks.holdResolvers.push(resolve);
+      });
+    }
     return () => {
       handlers.delete(handler);
     };
@@ -41,6 +48,20 @@ describe("useWorkspaceWatcher", () => {
     cleanup();
     mocks.invoke.mockClear();
     mocks.listeners.clear();
+    mocks.holdListens = false;
+    mocks.holdResolvers.length = 0;
+  });
+
+  it("unlistens when listen resolves after the hook unmounts", async () => {
+    mocks.holdListens = true;
+    const { unmount } = renderHook(() => useWorkspaceWatcher("C:/proj", true));
+    await waitFor(() => expect(mocks.holdResolvers).toHaveLength(2));
+    unmount();
+    const resolvers = mocks.holdResolvers.splice(0);
+    for (const resolve of resolvers) resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mocks.listeners.get("workspace-changed")?.size ?? 0).toBe(0);
+    mocks.holdListens = false;
   });
 
   it("batches files changed in the same debounce window into one update", async () => {

@@ -225,9 +225,10 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
             }
           })();
         });
-        unlistenOutput = await listen<{ id: string; data: string }>(
+        const stopOutput = await listen<{ id: string; data: string }>(
           "terminal://output",
           (event) => {
+            if (disposed) return;
             if (event.payload.id !== activeIdRef.current) return;
             if (pendingSnapshotIdRef.current === event.payload.id) {
               pendingOutputRef.current.push(event.payload.data);
@@ -236,9 +237,15 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
             term.write(event.payload.data);
           },
         );
-        unlistenExit = await listen<{ id: string; code: number }>(
+        if (disposed) {
+          stopOutput();
+          return;
+        }
+        unlistenOutput = stopOutput;
+        const stopExit = await listen<{ id: string; code: number }>(
           "terminal://exit",
           (event) => {
+            if (disposed) return;
             setRuntime((previous) => ({
               ...previous,
               [event.payload.id]: {
@@ -250,6 +257,11 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
             }));
           },
         );
+        if (disposed) {
+          stopExit();
+          return;
+        }
+        unlistenExit = stopExit;
         if (typeof ResizeObserver !== "undefined") {
           observer = new ResizeObserver(() => {
             fit.fit();
