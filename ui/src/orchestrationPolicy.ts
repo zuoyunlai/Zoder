@@ -29,6 +29,7 @@ export type DelegatePolicyFile = {
   version: number;
   targets: DelegatePolicyTarget[];
   limits?: DelegateLimits;
+  allowCrossBackendThreads?: boolean;
 };
 
 export function getOrchestrationPolicy(): Promise<DelegatePolicyFile> {
@@ -38,10 +39,12 @@ export function getOrchestrationPolicy(): Promise<DelegatePolicyFile> {
 export function setOrchestrationPolicy(
   targets: DelegatePolicyTarget[],
   limits?: DelegateLimits,
+  allowCrossBackendThreads?: boolean,
 ): Promise<DelegatePolicyFile> {
   return invoke<DelegatePolicyFile>("orchestration_policy_set", {
     targets,
     limits: limits ?? null,
+    allowCrossBackendThreads: allowCrossBackendThreads ?? null,
   });
 }
 

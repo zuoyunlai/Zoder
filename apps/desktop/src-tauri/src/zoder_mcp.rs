@@ -722,6 +722,7 @@ pub struct ServiceContext {
     pub root: std::path::PathBuf,
     pub targets: Vec<DelegateTarget>,
     pub limits: crate::orchestration::DelegateLimits,
+    pub allow_cross_backend_threads: bool,
     pub parent_busy: bool,
     pub requires_human: bool,
     pub now_iso: String,
@@ -729,18 +730,28 @@ pub struct ServiceContext {
 
 impl ServiceContext {
     pub fn new(root: std::path::PathBuf, targets: Vec<DelegateTarget>, now_iso: &str) -> Self {
-        let limits = crate::orchestration::load_policy(&root)
-            .map(|policy| policy.limits)
+        let policy = crate::orchestration::load_policy(&root).ok();
+        let limits = policy
+            .as_ref()
+            .map(|policy| policy.limits.clone())
             .unwrap_or_default();
+        let allow_cross_backend_threads = policy
+            .map(|policy| policy.allow_cross_backend_threads)
+            .unwrap_or(false);
         Self {
             root,
             targets,
             limits,
+            allow_cross_backend_threads,
             parent_busy: false,
             requires_human: false,
             now_iso: now_iso.to_string(),
         }
     }
+}
+
+fn cross_backend_allowed(context: &ServiceContext, scope: &CallerScope) -> bool {
+    scope.cross_backend || context.allow_cross_backend_threads
 }
 
 fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -800,9 +811,10 @@ fn visible_threads(
     let threads = crate::thread_store::load(&context.root)?.threads;
     let mut all = Vec::new();
     descendants(&threads, caller_thread, &mut all);
+    let allow_cross_backend = cross_backend_allowed(context, scope);
     Ok(all
         .into_iter()
-        .filter(|thread| thread.backend_id == scope.backend_id || scope.cross_backend)
+        .filter(|thread| thread.backend_id == scope.backend_id || allow_cross_backend)
         .collect())
 }
 
@@ -1345,6 +1357,7 @@ pub fn call_tool(
             },
             "asyncByDefault": true,
             "syncBudgetMaxSecs": MAX_SYNC_BUDGET_SECS,
+            "crossBackendThreads": context.allow_cross_backend_threads,
             "permissionApprovalViaMcp": false
         })),
         "list_backends" => {
@@ -1392,7 +1405,7 @@ pub fn call_tool(
             let message_id = arg_str(args, "messageId")?;
             let body = arg_str(args, "body")?;
             let thread = authorize_thread(context, scope, thread_id)?;
-            if thread.backend_id != scope.backend_id && !scope.cross_backend {
+            if thread.backend_id != scope.backend_id && !cross_backend_allowed(context, scope) {
                 return Err("线程不存在或无权访问".to_string());
             }
             crate::orchestration::record_message(
@@ -1416,7 +1429,7 @@ pub fn call_tool(
         "thread_interrupt" => {
             let thread_id = arg_str(args, "threadId")?;
             let thread = authorize_thread(context, scope, thread_id)?;
-            if thread.backend_id != scope.backend_id && !scope.cross_backend {
+            if thread.backend_id != scope.backend_id && !cross_backend_allowed(context, scope) {
                 return Err("线程不存在或无权访问".to_string());
             }
             Ok(json!({ "threadId": thread_id, "interrupted": true }))
@@ -2309,6 +2322,87 @@ mod tests {
         )
         .is_err());
         assert!(call_tool(&context, &scope, "approve_permission", &json!({})).is_err());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn cross_backend_thread_operations_require_explicit_policy_opt_in() {
+        let root = service_root(
+            "cross-thread-policy",
+            &[
+                test_thread("p1", "claude-code", None, "Parent"),
+                test_thread("c1", "codex", Some("p1"), "Cross child"),
+                test_thread("other", "codex", None, "Unrelated"),
+            ],
+        );
+        let scope = parent_scope();
+        let context = ServiceContext::new(root.clone(), test_targets(), "27");
+        assert!(!context.allow_cross_backend_threads);
+        let listed = call_tool(&context, &scope, "thread_list", &json!({})).unwrap();
+        let ids: Vec<&str> = listed["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["threadId"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec!["p1"]);
+        assert!(call_tool(&context, &scope, "thread_read", &json!({"threadId": "c1"})).is_err());
+        assert!(call_tool(
+            &context,
+            &scope,
+            "thread_send",
+            &json!({"threadId": "c1", "messageId": "m1", "body": "hi"})
+        )
+        .is_err());
+        assert!(call_tool(
+            &context,
+            &scope,
+            "thread_interrupt",
+            &json!({"threadId": "c1"})
+        )
+        .is_err());
+
+        crate::orchestration::save_policy_config(
+            &root,
+            Vec::new(),
+            crate::orchestration::DelegateLimits::default(),
+            true,
+        )
+        .unwrap();
+        let granted = ServiceContext::new(root.clone(), test_targets(), "28");
+        assert!(granted.allow_cross_backend_threads);
+        let listed = call_tool(&granted, &scope, "thread_list", &json!({})).unwrap();
+        let ids: Vec<&str> = listed["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["threadId"].as_str().unwrap())
+            .collect();
+        assert!(ids.contains(&"c1"));
+        // Policy grants descendant cross-backend threads only, never unrelated trees.
+        assert!(!ids.contains(&"other"));
+        assert!(call_tool(&granted, &scope, "thread_read", &json!({"threadId": "c1"})).is_ok());
+        assert!(call_tool(
+            &granted,
+            &scope,
+            "thread_send",
+            &json!({"threadId": "c1", "messageId": "m2", "body": "hi"})
+        )
+        .is_ok());
+        assert!(call_tool(
+            &granted,
+            &scope,
+            "thread_interrupt",
+            &json!({"threadId": "c1"})
+        )
+        .is_ok());
+        assert!(call_tool(
+            &granted,
+            &scope,
+            "thread_read",
+            &json!({"threadId": "other"})
+        )
+        .is_err());
         std::fs::remove_dir_all(root).ok();
     }
 

@@ -2129,6 +2129,9 @@ const EN: Record<string, string> = {
     "Lossy: only user and assistant text is included — no reasoning, tool output or attachments; source thread {source} is kept.",
   "目标后端": "Target backend",
   "委派上限": "Delegation limits",
+  "允许跨后端线程操作": "Allow cross-backend thread actions",
+  "允许 Zoder MCP 对子线程树中其他后端的线程执行读取、发送与中断；默认关闭，仅限本线程子树。":
+    "Allow Zoder MCP to read, message and interrupt threads owned by other backends inside this thread tree. Off by default and limited to this subtree.",
   "最大子线程数": "Maximum child threads",
   "最大委派深度": "Maximum delegation depth",
   "最大并发委派数": "Maximum concurrent delegations",

@@ -905,6 +905,10 @@ pub struct DelegatePolicyFile {
     pub targets: Vec<DelegatePolicyTarget>,
     #[serde(default)]
     pub limits: DelegateLimits,
+    /// Explicit opt-in for Zoder MCP cross-backend thread operations
+    /// (FR-013). Defaults off; each request re-checks this policy flag.
+    #[serde(default)]
+    pub allow_cross_backend_threads: bool,
 }
 
 impl Default for DelegatePolicyFile {
@@ -913,6 +917,7 @@ impl Default for DelegatePolicyFile {
             version: POLICY_VERSION,
             targets: Vec::new(),
             limits: DelegateLimits::default(),
+            allow_cross_backend_threads: false,
         }
     }
 }
@@ -947,13 +952,22 @@ pub fn save_policy(
     root: &Path,
     targets: Vec<DelegatePolicyTarget>,
 ) -> Result<DelegatePolicyFile, String> {
-    save_policy_with_limits(root, targets, DelegateLimits::default())
+    save_policy_config(root, targets, DelegateLimits::default(), false)
 }
 
 pub fn save_policy_with_limits(
     root: &Path,
     targets: Vec<DelegatePolicyTarget>,
     limits: DelegateLimits,
+) -> Result<DelegatePolicyFile, String> {
+    save_policy_config(root, targets, limits, false)
+}
+
+pub fn save_policy_config(
+    root: &Path,
+    targets: Vec<DelegatePolicyTarget>,
+    limits: DelegateLimits,
+    allow_cross_backend_threads: bool,
 ) -> Result<DelegatePolicyFile, String> {
     validate_limits(&limits)?;
     if targets.len() > MAX_POLICY_TARGETS {
@@ -994,6 +1008,7 @@ pub fn save_policy_with_limits(
         version: POLICY_VERSION,
         targets: normalized,
         limits,
+        allow_cross_backend_threads,
     };
     crate::persist::save_json(&policy_path(root), &file, MAX_BYTES)?;
     Ok(file)
@@ -1008,15 +1023,18 @@ pub fn orchestration_policy_get() -> Result<DelegatePolicyFile, String> {
 pub fn orchestration_policy_set(
     targets: Vec<DelegatePolicyTarget>,
     limits: Option<DelegateLimits>,
+    allow_cross_backend_threads: Option<bool>,
 ) -> Result<DelegatePolicyFile, String> {
     crate::features::require(crate::features::ZODER_MCP)?;
     let root = crate::data_root()?;
-    let limits = limits.unwrap_or_else(|| {
-        load_policy(&root)
-            .map(|policy| policy.limits)
-            .unwrap_or_default()
-    });
-    save_policy_with_limits(&root, targets, limits)
+    let existing = load_policy(&root).ok();
+    let limits = limits
+        .or_else(|| existing.as_ref().map(|policy| policy.limits.clone()))
+        .unwrap_or_default();
+    let allow_cross_backend_threads = allow_cross_backend_threads
+        .or_else(|| existing.map(|policy| policy.allow_cross_backend_threads))
+        .unwrap_or(false);
+    save_policy_config(&root, targets, limits, allow_cross_backend_threads)
 }
 
 #[cfg(test)]
@@ -1102,7 +1120,11 @@ mod tests {
         };
         let saved = save_policy_with_limits(&root, Vec::new(), custom.clone()).unwrap();
         assert_eq!(saved.limits, custom);
+        assert!(!saved.allow_cross_backend_threads);
         assert_eq!(load_policy(&root).unwrap().limits, custom);
+        let cross = save_policy_config(&root, Vec::new(), custom.clone(), true).unwrap();
+        assert!(cross.allow_cross_backend_threads);
+        assert!(load_policy(&root).unwrap().allow_cross_backend_threads);
 
         for bad in [
             DelegateLimits {

@@ -57,6 +57,8 @@ export function OrchestrationPolicySettings() {
   const [rows, setRows] = useState<RowState[]>([]);
   const [extra, setExtra] = useState<DelegatePolicyTarget[]>([]);
   const [limits, setLimits] = useState<DelegateLimits>(DEFAULT_DELEGATE_LIMITS);
+  const [allowCrossBackendThreads, setAllowCrossBackendThreads] =
+    useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -76,6 +78,7 @@ export function OrchestrationPolicySettings() {
       ]);
       setRows(rowsFromPolicy(list.profiles ?? [], policy.targets ?? []));
       setLimits(policy.limits ?? DEFAULT_DELEGATE_LIMITS);
+      setAllowCrossBackendThreads(Boolean(policy.allowCrossBackendThreads));
     } catch (cause) {
       setError(
         translate(
@@ -118,10 +121,17 @@ export function OrchestrationPolicySettings() {
         })),
         ...extra.filter((target) => !profileIds.has(target.backendId)),
       ];
-      const policy = await setOrchestrationPolicy(targets, limits);
+      const policy = await setOrchestrationPolicy(
+        targets,
+        limits,
+        allowCrossBackendThreads,
+      );
       setExtra(policy.targets ?? []);
       setRows(rowsFromPolicy(rows.map((row) => row.profile), policy.targets ?? []));
       setLimits(policy.limits ?? limits);
+      setAllowCrossBackendThreads(
+        Boolean(policy.allowCrossBackendThreads ?? allowCrossBackendThreads),
+      );
       setSaved(true);
     } catch (cause) {
       setError(
@@ -181,6 +191,25 @@ export function OrchestrationPolicySettings() {
               ))}
             </div>
           </div>
+          <label className="flex items-start gap-2 rounded border border-border/60 p-3 text-xs">
+            <input
+              type="checkbox"
+              checked={allowCrossBackendThreads}
+              aria-label={t("允许跨后端线程操作")}
+              onChange={(event) => {
+                setSaved(false);
+                setAllowCrossBackendThreads(event.target.checked);
+              }}
+            />
+            <span>
+              <span className="font-medium">{t("允许跨后端线程操作")}</span>
+              <span className="mt-0.5 block text-muted-foreground">
+                {t(
+                  "允许 Zoder MCP 对子线程树中其他后端的线程执行读取、发送与中断；默认关闭，仅限本线程子树。",
+                )}
+              </span>
+            </span>
+          </label>
           {rows.map((row) => (
             <div
               key={row.profile.id}

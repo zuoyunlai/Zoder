@@ -20,6 +20,7 @@ type Policy = {
     models: string[];
   }>;
   limits?: DelegateLimits;
+  allowCrossBackendThreads?: boolean;
 };
 
 describe("OrchestrationPolicySettings", () => {
@@ -63,6 +64,9 @@ describe("OrchestrationPolicySettings", () => {
           limits:
             (args?.limits as DelegateLimits | null | undefined) ??
             policy.limits,
+          allowCrossBackendThreads:
+            (args?.allowCrossBackendThreads as boolean | null | undefined) ??
+            policy.allowCrossBackendThreads,
         };
         return policy;
       }
@@ -145,6 +149,13 @@ describe("OrchestrationPolicySettings", () => {
       maxDepth: 3,
       maxConcurrency: 6,
     });
+    const crossToggle = screen.getByLabelText(
+      "允许跨后端线程操作",
+    ) as HTMLInputElement;
+    expect(crossToggle.checked).toBe(false);
+    fireEvent.click(crossToggle);
+    fireEvent.click(screen.getByRole("button", { name: "保存委派策略" }));
+    await waitFor(() => expect(policy.allowCrossBackendThreads).toBe(true));
   });
 
   it("shows save failures without clearing the form", async () => {
