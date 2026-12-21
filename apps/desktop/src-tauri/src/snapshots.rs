@@ -1094,10 +1094,15 @@ fn undo_store(
             let backup = store
                 .overwrite_dir(&checkpoint.id)
                 .join(file.path.replace('/', std::path::MAIN_SEPARATOR_STR));
-            if let (Some(parent), Ok(bytes)) = (backup.parent(), fs::read(&target)) {
-                let _ = fs::create_dir_all(parent);
-                let _ = fs::write(&backup, bytes);
-            }
+            let bytes = fs::read(&target)
+                .map_err(|error| format!("无法读取覆盖前文件 {}：{error}", file.path))?;
+            let parent = backup
+                .parent()
+                .ok_or_else(|| format!("覆盖前备份路径无效：{}", file.path))?;
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("无法创建覆盖前备份目录 {}：{error}", file.path))?;
+            crate::fsutil::atomic_write(&backup, &bytes)
+                .map_err(|error| format!("无法备份覆盖前文件 {}：{error}", file.path))?;
         }
         if file.status == "merge" {
             let Some(merged) = file.merged.as_deref() else {
@@ -1426,6 +1431,33 @@ mod tests {
         let restored = restore_overwritten_store(&store, &id).unwrap();
         assert_eq!(restored, 1);
         assert_eq!(read(&store, "a.txt"), "user\n");
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn forced_undo_refuses_to_overwrite_when_backup_fails() {
+        let (root, store) = test_store();
+        write(&store, "a.txt", "one\n");
+        let id = checkpoint_store(&store, "s1").unwrap();
+        write(&store, "a.txt", "two\n");
+        finish_store(&store, "s1", &id).unwrap();
+        write(&store, "a.txt", "user\n");
+
+        // A directory at the backup path makes the pre-overwrite backup fail.
+        let backup = store.overwrite_dir(&id).join("a.txt");
+        fs::create_dir_all(&backup).unwrap();
+
+        let error = undo_store(&store, "s1", None, true).unwrap_err();
+        assert!(error.contains("无法备份覆盖前文件"), "{error}");
+        assert_eq!(read(&store, "a.txt"), "user\n");
+        let session = load_session(&store, "s1");
+        let checkpoint = session
+            .checkpoints
+            .iter()
+            .find(|checkpoint| checkpoint.id == id)
+            .unwrap();
+        assert!(!checkpoint.undone);
+
         fs::remove_dir_all(root).ok();
     }
 
