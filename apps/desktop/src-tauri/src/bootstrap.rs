@@ -478,21 +478,32 @@ pub struct Diagnostics {
     pub data_dir: String,
     pub goose_home: String,
     pub sidecar_log: String,
+    /// The SSH client the remote-workspace probe and spawns will use. It is the
+    /// first `ssh.exe` in `PATH`, not an argv override; surfacing it lets a user
+    /// diagnose why a different client (for example an MSYS or Git copy) is
+    /// selected before a connection is attempted.
+    pub ssh_executable: Option<String>,
 }
 
-#[tauri::command]
-pub fn app_diagnostics(state: State<'_, BackendState>) -> Diagnostics {
+fn build_diagnostics(home: &std::path::Path) -> Diagnostics {
     Diagnostics {
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
         data_dir: crate::data_root()
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default(),
-        goose_home: state.home.to_string_lossy().into_owned(),
-        sidecar_log: crate::goose::sidecar_log_path(&state.home)
+        goose_home: home.to_string_lossy().into_owned(),
+        sidecar_log: crate::goose::sidecar_log_path(home)
             .to_string_lossy()
             .into_owned(),
+        ssh_executable: crate::remote_ssh::find_ssh_executable()
+            .map(|path| path.to_string_lossy().into_owned()),
     }
+}
+
+#[tauri::command]
+pub fn app_diagnostics(state: State<'_, BackendState>) -> Diagnostics {
+    build_diagnostics(&state.home)
 }
 
 /// Emitted after a save/delete/select and after every runtime status change.
@@ -5884,6 +5895,27 @@ mod tests {
         );
         assert_eq!(payload.workspace_scope, "remote");
         assert_eq!(payload.backend_kind, "bundled");
+    }
+
+    #[test]
+    fn diagnostics_reports_the_resolved_ssh_executable() {
+        let home = temp_root("diagnostics");
+        let diagnostics = build_diagnostics(&home);
+
+        assert_eq!(diagnostics.goose_home, home.to_string_lossy());
+        assert_eq!(
+            diagnostics.ssh_executable,
+            crate::remote_ssh::find_ssh_executable()
+                .map(|path| path.to_string_lossy().into_owned())
+        );
+        if let Some(path) = diagnostics.ssh_executable.as_deref() {
+            assert!(
+                std::path::Path::new(path).is_absolute(),
+                "the reported SSH executable must be an absolute path: {path}"
+            );
+        }
+        let json = serde_json::to_value(&diagnostics).expect("diagnostics serialize");
+        assert!(json.get("sshExecutable").is_some());
     }
 
     /// The other half of the same pairing: the guard and the payload answer for a

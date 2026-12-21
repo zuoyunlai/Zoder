@@ -463,6 +463,7 @@ interface DiagnosticsInfo {
   dataDir: string;
   gooseHome: string;
   sidecarLog: string;
+  sshExecutable: string | null;
 }
 
 function AboutSettings() {
@@ -512,6 +513,7 @@ function AboutSettings() {
       `${t("数据目录")}: ${diagnostics.dataDir}`,
       `${t("后端目录")}: ${diagnostics.gooseHome}`,
       `${t("后端日志")}: ${diagnostics.sidecarLog}`,
+      `${t("SSH 可执行文件")}: ${diagnostics.sshExecutable ?? t("未找到")}`,
     ].join("\n");
     try {
       await navigator.clipboard.writeText(text);
@@ -722,6 +724,15 @@ function AboutSettings() {
           <span className="shrink-0">{t("后端日志")}</span>
           <span className="truncate text-right" title={diagnostics?.sidecarLog}>
             {diagnostics?.sidecarLog ?? "…"}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="shrink-0">{t("SSH 可执行文件")}</span>
+          <span
+            className="truncate text-right"
+            title={diagnostics?.sshExecutable ?? undefined}
+          >
+            {diagnostics ? (diagnostics.sshExecutable ?? t("未找到")) : "…"}
           </span>
         </div>
         <div className="flex flex-wrap gap-2 pt-1">

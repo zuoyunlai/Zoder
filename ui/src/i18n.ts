@@ -1312,6 +1312,7 @@ const EN: Record<string, string> = {
   "数据目录": "Data folder",
   "后端目录": "Backend folder",
   "后端日志": "Backend log",
+  "SSH 可执行文件": "SSH executable",
   "打开数据目录": "Open data folder",
   "打开日志": "Open log",
   "复制诊断信息": "Copy diagnostics",

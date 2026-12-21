@@ -204,6 +204,7 @@ describe("SettingsDialog", () => {
           dataDir: "C:\Data",
           gooseHome: "C:\Goose",
           sidecarLog: "C:\Log",
+          sshExecutable: "C:\\Windows\\System32\\OpenSSH\\ssh.exe",
         };
       }
       return undefined;
@@ -215,11 +216,53 @@ describe("SettingsDialog", () => {
     expect(await screen.findByText("C:\Data")).toBeInTheDocument();
     expect(screen.getByText("C:\Goose")).toBeInTheDocument();
     expect(
+      screen.getByText("C:\\Windows\\System32\\OpenSSH\\ssh.exe"),
+    ).toBeInTheDocument();
+    expect(
       screen.getByRole("button", { name: "后端目录" }),
     ).toBeEnabled();
     expect(
       screen.getByRole("button", { name: "打开数据目录" }),
     ).toBeEnabled();
+  });
+
+  it("includes the resolved SSH executable when copying diagnostics", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    invoke.mockImplementation(async (command: string) => {
+      if (command === "app_diagnostics") {
+        return {
+          version: "0.1.0",
+          platform: "windows x86_64",
+          dataDir: "C:\\Data",
+          gooseHome: "C:\\Goose",
+          sidecarLog: "C:\\Log",
+          sshExecutable: "C:\\Windows\\System32\\OpenSSH\\ssh.exe",
+        };
+      }
+      return undefined;
+    });
+    render(<SettingsDialog open onClose={() => {}} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "关于" }));
+    const copy = await screen.findByRole("button", { name: "复制诊断信息" });
+    expect(copy).toBeEnabled();
+    fireEvent.click(copy);
+
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith(
+        [
+          "Zoder 0.1.0 (windows x86_64)",
+          "数据目录: C:\\Data",
+          "后端目录: C:\\Goose",
+          "后端日志: C:\\Log",
+          "SSH 可执行文件: C:\\Windows\\System32\\OpenSSH\\ssh.exe",
+        ].join("\n"),
+      ),
+    );
   });
 
   it("copies the app version", async () => {
