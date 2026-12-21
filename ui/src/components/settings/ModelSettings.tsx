@@ -218,10 +218,13 @@ export function ModelSettings() {
       setError(validation);
       return;
     }
+    let providerSaved = false;
+    const providerId = editing.draft.id.trim();
+    const savedFile = editing.file ?? `${providerId}.json`;
     try {
       await invoke("save_model_provider", {
         provider: {
-          id: editing.draft.id.trim(),
+          id: providerId,
           displayName: editing.draft.displayName.trim(),
           baseUrl: editing.draft.baseUrl.trim(),
           apiKeyEnv: editing.draft.apiKeyEnv.trim(),
@@ -249,21 +252,35 @@ export function ModelSettings() {
           preservesThinking: editing.draft.preservesThinking,
         },
       });
+      providerSaved = true;
+      setEditing((previous) =>
+        previous
+          ? {
+              ...previous,
+              originalId: providerId,
+              file: savedFile,
+            }
+          : previous,
+      );
+      await load();
       const key = keyInput.trim();
       if (key) {
         await invoke("set_model_provider_key", {
-          id: editing.draft.id.trim(),
+          id: providerId,
           key,
-          file: editing.file,
+          file: savedFile,
         });
       }
       setEditing(null);
       setKeyInput("");
-      await load();
       setError(null);
       setMessage(t("已保存，重启应用后生效"));
     } catch (saveError) {
-      setMessage(null);
+      setMessage(
+        providerSaved
+          ? t("供应商配置已保存，可重试保存 API 密钥")
+          : null,
+      );
       setError(
         saveError instanceof Error ? saveError.message : String(saveError),
       );
@@ -569,6 +586,9 @@ export function ModelSettings() {
           <p role="alert" className="text-sm text-destructive">
             {error}
           </p>
+        ) : null}
+        {message ? (
+          <p className="text-sm text-muted-foreground">{message}</p>
         ) : null}
 
         <div className="flex justify-end gap-2">

@@ -236,6 +236,79 @@ describe("ModelSettings", () => {
     );
   });
 
+  it("retries the API key after the provider configuration was already saved", async () => {
+    let keyAttempts = 0;
+    invoke.mockImplementation((command: string) => {
+      if (command === "list_model_providers") {
+        return Promise.resolve([deepseek, openrouter]);
+      }
+      if (command === "save_model_provider") {
+        return Promise.resolve(undefined);
+      }
+      if (command === "set_model_provider_key") {
+        keyAttempts += 1;
+        if (keyAttempts === 1) {
+          return Promise.reject(new Error("credential store busy"));
+        }
+        return Promise.resolve(undefined);
+      }
+      return Promise.resolve(undefined);
+    });
+    render(<ModelSettings />);
+    await screen.findByText("DeepSeek");
+    fireEvent.click(screen.getByRole("button", { name: "添加模型供应商" }));
+    fireEvent.change(screen.getByLabelText("供应商 ID"), {
+      target: { value: "myprovider" },
+    });
+    fireEvent.change(screen.getByLabelText("显示名称"), {
+      target: { value: "My Provider" },
+    });
+    fireEvent.change(screen.getByLabelText("API 密钥"), {
+      target: { value: "sk-retry" },
+    });
+    fireEvent.change(screen.getByLabelText("API 地址"), {
+      target: { value: "https://x.example/v1/chat/completions" },
+    });
+    fireEvent.change(screen.getByLabelText("环境变量名"), {
+      target: { value: "MY_PROVIDER_KEY" },
+    });
+    fireEvent.change(screen.getByLabelText("模型名称 1"), {
+      target: { value: "m1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "credential store busy",
+    );
+    expect(
+      screen.getByText("供应商配置已保存，可重试保存 API 密钥"),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("供应商 ID")).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() =>
+      expect(screen.getByText("已保存，重启应用后生效")).toBeInTheDocument(),
+    );
+    const saves = invoke.mock.calls.filter(
+      ([command]) => command === "save_model_provider",
+    );
+    expect(saves).toHaveLength(2);
+    expect(
+      (saves[1]?.[1] as { provider: { originalFile: string } }).provider
+        .originalFile,
+    ).toBe("myprovider.json");
+    const keys = invoke.mock.calls.filter(
+      ([command]) => command === "set_model_provider_key",
+    );
+    expect(keys).toHaveLength(2);
+    expect(keys[1]?.[1]).toEqual({
+      id: "myprovider",
+      key: "sk-retry",
+      file: "myprovider.json",
+    });
+  });
+
   it("clears a configured provider key", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<ModelSettings />);
