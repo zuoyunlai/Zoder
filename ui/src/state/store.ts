@@ -111,7 +111,7 @@ import {
   type ContinuationSourceKind,
   type ContinuationTarget,
 } from "../continuation";
-import { listThreads, upsertThread } from "../threads";
+import { listThreads, upsertThread, type ThreadHandoff } from "../threads";
 import { isFeatureEnabled } from "../features";
 import {
   loadLastModel,
@@ -309,7 +309,7 @@ export interface AppState {
    * this never optimistically claims the dial stopped (AC-002).
    */
   cancelRemoteConnect(): Promise<void>;
-  newSession(recipeId?: string): Promise<void>;
+  newSession(recipeId?: string, handoff?: ThreadHandoff): Promise<void>;
   openHandoffPreview(target: {
     backendId: string;
     backendName: string;
@@ -1273,6 +1273,7 @@ function createState(
     sessionId: string,
     info?: { title?: string; cwd?: string },
     forcedThreadId?: string,
+    handoff?: ThreadHandoff,
   ): Promise<string> {
     const backendId = backendScope();
     const key = `${backendId}:${sessionId}`;
@@ -1302,6 +1303,7 @@ function createState(
         title: session?.title?.trim() || "新会话",
         relation: "main",
         isolation: { kind: "shared" },
+        ...(handoff ? { handoff } : {}),
         createdAt: now,
         updatedAt: now,
       });
@@ -2708,7 +2710,7 @@ function createState(
       syncSidePermissionState();
     },
 
-    async newSession(recipeId) {
+    async newSession(recipeId, handoff) {
       if (get().readOnly) {
         set({ error: "只读连接无法创建会话" });
         return;
@@ -2732,10 +2734,32 @@ function createState(
         if (Array.isArray(created.configOptions)) {
           recordCapabilityProbeFor("configOptions", true, capabilityTarget);
         }
+        const handoffTitle = handoff
+          ? handoff.sourceTitle?.trim()
+            ? translate("有损接力：{source}", {
+                source: handoff.sourceTitle.trim().slice(0, 120),
+              })
+            : handoff.sourceThreadId
+              ? translate("有损接力：{source}", {
+                  source: handoff.sourceThreadId,
+                })
+              : translate("有损接力")
+          : "新会话";
         const threadId = await ensureThreadBinding(
           created.sessionId,
-          { title: "新会话", cwd: get().workspace },
+          { title: handoffTitle, cwd: get().workspace },
           pendingThreadId,
+          handoff
+            ? {
+                lossy: true,
+                ...(handoff.sourceThreadId
+                  ? { sourceThreadId: handoff.sourceThreadId }
+                  : {}),
+                ...(handoff.sourceTitle
+                  ? { sourceTitle: handoff.sourceTitle.slice(0, 200) }
+                  : {}),
+              }
+            : undefined,
         );
         if (isTauri() && get().workspace) {
           try {
@@ -3011,7 +3035,11 @@ function createState(
           await get().init();
           if (get().status === "error" || get().error) return;
         }
-        await get().newSession();
+        await get().newSession(undefined, {
+          lossy: true,
+          sourceThreadId: preview.sourceThreadId,
+          sourceTitle: preview.sourceTitle,
+        });
         if (get().error || !get().currentId) return;
         await get().send(preview.seed.text, []);
         set({ notice: "已在新后端线程继续（有损接力），源线程已保留" });

@@ -29,6 +29,19 @@ pub enum ThreadIsolation {
     Worktree { path: String },
 }
 
+/// Lossy handoff provenance attached to a thread created by cross-backend
+/// continuation (FR-015 / AC-015): the new thread is marked lossy and keeps a
+/// pointer back to the source thread without owning or deleting it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadHandoff {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_title: Option<String>,
+    pub lossy: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ZoderThread {
@@ -48,6 +61,9 @@ pub struct ZoderThread {
     pub permission_mode: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub isolation: Option<ThreadIsolation>,
+    /// Present only for threads created by an explicit lossy handoff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<ThreadHandoff>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -113,6 +129,18 @@ pub fn validate_thread(thread: &ZoderThread) -> Result<(), String> {
     if let Some(ThreadIsolation::Worktree { path }) = thread.isolation.as_ref() {
         if path.len() > 4096 {
             return Err("worktree 路径过长".to_string());
+        }
+    }
+    if let Some(handoff) = thread.handoff.as_ref() {
+        if let Some(source) = handoff.source_thread_id.as_deref() {
+            if !valid_id(source) {
+                return Err("来源线程 id 不合法".to_string());
+            }
+        }
+        if let Some(title) = handoff.source_title.as_deref() {
+            if title.chars().count() > 200 {
+                return Err("来源线程标题不能超过 200 个字符".to_string());
+            }
         }
     }
     Ok(())
@@ -260,6 +288,7 @@ mod tests {
             parent_thread_id: None,
             permission_mode: None,
             isolation: None,
+            handoff: None,
             created_at: "1".to_string(),
             updated_at: "1".to_string(),
         }
@@ -276,6 +305,36 @@ mod tests {
         let loaded = load(&root).unwrap();
         assert_eq!(loaded.version, THREADS_VERSION);
         assert_eq!(loaded.threads, file.threads);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn round_trips_handoff_provenance_and_rejects_invalid_sources() {
+        let root = temp_root("handoff");
+        let mut thread = sample("t-handoff", "codex");
+        thread.title = "有损接力：Source".to_string();
+        thread.handoff = Some(ThreadHandoff {
+            source_thread_id: Some("source-1".to_string()),
+            source_title: Some("Source".to_string()),
+            lossy: true,
+        });
+        upsert(&root, thread.clone()).unwrap();
+        let loaded = load(&root).unwrap();
+        assert_eq!(loaded.threads[0].handoff, thread.handoff);
+
+        let mut bad = sample("t-bad", "codex");
+        bad.handoff = Some(ThreadHandoff {
+            source_thread_id: Some("../escape".to_string()),
+            source_title: None,
+            lossy: true,
+        });
+        assert!(validate_thread(&bad).is_err());
+        bad.handoff = Some(ThreadHandoff {
+            source_thread_id: Some("source-1".to_string()),
+            source_title: Some("x".repeat(201)),
+            lossy: true,
+        });
+        assert!(validate_thread(&bad).is_err());
         fs::remove_dir_all(root).ok();
     }
 

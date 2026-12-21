@@ -7,6 +7,12 @@ export type ThreadIsolation =
   | { kind: "shared" }
   | { kind: "worktree"; path: string };
 
+export interface ThreadHandoff {
+  lossy: boolean;
+  sourceThreadId?: string;
+  sourceTitle?: string;
+}
+
 export interface ZoderThread {
   threadId: string;
   backendId: string;
@@ -19,6 +25,7 @@ export interface ZoderThread {
   parentThreadId?: string;
   permissionMode?: string;
   isolation?: ThreadIsolation;
+  handoff?: ThreadHandoff;
   createdAt: string;
   updatedAt: string;
 }

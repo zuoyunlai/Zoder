@@ -1219,6 +1219,7 @@ mod tests {
             parent_thread_id: None,
             permission_mode: None,
             isolation: Some(crate::thread_store::ThreadIsolation::Shared),
+            handoff: None,
             created_at: "1".to_string(),
             updated_at: "1".to_string(),
         };

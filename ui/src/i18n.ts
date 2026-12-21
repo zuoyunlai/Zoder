@@ -2128,6 +2128,8 @@ const EN: Record<string, string> = {
   "有损：仅包含用户与助手文本，不含推理、工具输出和附件；源线程 {source} 会保留。":
     "Lossy: only user and assistant text is included — no reasoning, tool output or attachments; source thread {source} is kept.",
   "目标后端": "Target backend",
+  "有损接力": "Lossy handoff",
+  "有损接力：{source}": "Lossy handoff: {source}",
   "请选择接力目标后端": "Select a handoff target backend",
   "请选择续接目标后端": "Select a continuation target backend",
   "目标后端：{backend}；包含 {included} 条消息，丢弃 {dropped} 条，省略 {attachments} 个附件。":

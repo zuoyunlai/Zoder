@@ -1017,6 +1017,7 @@ fn tool_delegate_task(
         parent_thread_id: Some(caller_thread.to_string()),
         permission_mode: effective_permission,
         isolation: Some(crate::thread_store::ThreadIsolation::Shared),
+        handoff: None,
         created_at: context.now_iso.clone(),
         updated_at: context.now_iso.clone(),
     };
@@ -2139,6 +2140,7 @@ mod tests {
             parent_thread_id: parent.map(str::to_string),
             permission_mode: None,
             isolation: Some(crate::thread_store::ThreadIsolation::Shared),
+            handoff: None,
             created_at: "1".to_string(),
             updated_at: "1".to_string(),
         }
