@@ -8,6 +8,7 @@ use tree_sitter::{Node, Parser};
 
 const MAX_INDEX_FILES: usize = 5000;
 const MAX_INDEX_FILE_BYTES: u64 = 512 * 1024;
+const MAX_INDEX_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_SIGNATURE_CHARS: usize = 200;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -454,10 +455,18 @@ pub fn cache_path(root: &Path) -> Result<PathBuf, String> {
         .join(format!("{}.json", workspace_key(root))))
 }
 
+fn load_cached_from(path: &Path) -> Option<Vec<Symbol>> {
+    let bytes = match crate::fsutil::read_capped(path, MAX_INDEX_CACHE_BYTES) {
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
+        _ => return None,
+    };
+    let data = String::from_utf8(bytes).ok()?;
+    serde_json::from_str(&data).ok()
+}
+
 fn load_cached(root: &Path) -> Option<Vec<Symbol>> {
     let path = cache_path(root).ok()?;
-    let data = fs::read_to_string(path).ok()?;
-    serde_json::from_str(&data).ok()
+    load_cached_from(&path)
 }
 
 fn save_cached(root: &Path, symbols: &[Symbol]) -> io::Result<()> {
@@ -466,6 +475,9 @@ fn save_cached(root: &Path, symbols: &[Symbol]) -> io::Result<()> {
         fs::create_dir_all(parent)?;
     }
     let data = serde_json::to_vec(symbols).map_err(io::Error::other)?;
+    if data.len() > MAX_INDEX_CACHE_BYTES {
+        return Err(io::Error::other("符号索引缓存过大"));
+    }
     crate::fsutil::atomic_write(&path, &data)
 }
 
@@ -1059,6 +1071,16 @@ const Limit = 3
             elapsed < std::time::Duration::from_secs(30),
             "indexing 10k files took {elapsed:?}"
         );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn ignores_an_oversized_index_cache_file() {
+        let root = unique_temp_root();
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("cache.json");
+        std::fs::write(&path, vec![b' '; MAX_INDEX_CACHE_BYTES + 1]).unwrap();
+        assert!(load_cached_from(&path).is_none());
         std::fs::remove_dir_all(root).ok();
     }
 }

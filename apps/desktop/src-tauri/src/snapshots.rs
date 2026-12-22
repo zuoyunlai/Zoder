@@ -17,6 +17,7 @@ const MAX_SNAPSHOT_BYTES: u64 = 1024 * 1024;
 const MAX_CHECKPOINTS: usize = 100;
 const MAX_SNAPSHOT_GIT_OUTPUT: usize = 32 * 1024 * 1024;
 const MAX_SNAPSHOT_GIT_STDERR: usize = 64 * 1024;
+const MAX_SNAPSHOT_META_BYTES: usize = 1024 * 1024;
 
 const DEFAULT_EXCLUDES: &[&str] = &[
     "node_modules/",
@@ -252,7 +253,7 @@ fn add_exclude_lines(store: &Store, lines: &[String]) -> Result<(), String> {
         return Ok(());
     }
     let path = store.git_dir.join("info").join("exclude");
-    let mut content = fs::read_to_string(&path).unwrap_or_default();
+    let mut content = read_snapshot_meta(&path).unwrap_or_default();
     let mut known: HashSet<String> = content.lines().map(str::trim).map(str::to_string).collect();
     let mut extra = Vec::new();
     for line in lines {
@@ -428,9 +429,16 @@ fn session_path(store: &Store, session_id: &str) -> PathBuf {
     store.sessions.join(format!("{}.json", fnv_hex(session_id)))
 }
 
+fn read_snapshot_meta(path: &Path) -> Option<String> {
+    match crate::fsutil::read_capped(path, MAX_SNAPSHOT_META_BYTES) {
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => String::from_utf8(bytes).ok(),
+        _ => None,
+    }
+}
+
 fn load_session(store: &Store, session_id: &str) -> SessionCheckpoints {
     let path = session_path(store, session_id);
-    let Ok(content) = fs::read_to_string(path) else {
+    let Some(content) = read_snapshot_meta(&path) else {
         return SessionCheckpoints {
             session_id: session_id.to_string(),
             checkpoints: Vec::new(),
@@ -661,7 +669,7 @@ fn overlap_message(root: &Path, current_session: &str, checkpoint: &Checkpoint) 
         if path.extension().and_then(|value| value.to_str()) != Some("json") {
             continue;
         }
-        let Ok(content) = fs::read_to_string(&path) else {
+        let Some(content) = read_snapshot_meta(&path) else {
             continue;
         };
         let Ok(session) = serde_json::from_str::<SessionCheckpoints>(&content) else {
@@ -1504,6 +1512,19 @@ mod tests {
             String::from_utf8_lossy(&git_ok(&store, &["ls-files", "-z"]).unwrap()).to_string();
         assert!(listing.contains("small.txt"));
         assert!(!listing.contains("big.bin"));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn ignores_an_oversized_session_file() {
+        let (root, store) = test_store();
+        fs::create_dir_all(&store.sessions).unwrap();
+        fs::write(
+            session_path(&store, "s1"),
+            vec![b' '; MAX_SNAPSHOT_META_BYTES + 1],
+        )
+        .unwrap();
+        assert!(load_session(&store, "s1").checkpoints.is_empty());
         fs::remove_dir_all(root).ok();
     }
 
