@@ -147,10 +147,12 @@ pub(crate) fn read_scoped_at(
         return Err("归档标识无效".to_string());
     }
     let path = session_dir(root, session_id, backend_id)?.join(format!("{id}.json"));
-    let bytes = fs::read(&path).map_err(|error| error.to_string())?;
-    if bytes.len() > MAX_ARCHIVE_BYTES {
-        return Err("归档内容超过 16 MB".to_string());
-    }
+    let bytes = match crate::fsutil::read_capped(&path, MAX_ARCHIVE_BYTES) {
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
+        Ok(crate::fsutil::CappedRead::TooLarge) => return Err("归档内容超过 16 MB".to_string()),
+        Ok(crate::fsutil::CappedRead::Missing) => return Err("归档不存在".to_string()),
+        Err(error) => return Err(error.to_string()),
+    };
     String::from_utf8(bytes).map_err(|_| "归档不是有效的 UTF-8".to_string())
 }
 
@@ -297,6 +299,21 @@ mod tests {
         let listed = list_at(&root, "s").unwrap();
         assert_eq!(listed.len(), MAX_ARCHIVES_PER_SESSION);
 
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn read_rejects_an_oversized_archive_file() {
+        let root = temp_root();
+        let dir = session_dir(&root, "s", None).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let id = "1700000000000-big";
+        fs::write(
+            dir.join(format!("{id}.json")),
+            vec![b'x'; MAX_ARCHIVE_BYTES + 1],
+        )
+        .unwrap();
+        assert!(read_at(&root, "s", id).is_err());
         fs::remove_dir_all(root).ok();
     }
 }

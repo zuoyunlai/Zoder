@@ -10,16 +10,12 @@ fn sources_path(root: &Path) -> PathBuf {
 
 fn read_at(root: &Path) -> Result<String, String> {
     let path = sources_path(root);
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok("{}".to_string());
-        }
+    let bytes = match crate::fsutil::read_capped(&path, MAX_BYTES) {
+        Ok(crate::fsutil::CappedRead::Missing) => return Ok("{}".to_string()),
+        Ok(crate::fsutil::CappedRead::TooLarge) => return Err("配方来源记录超过 1 MB".to_string()),
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
         Err(error) => return Err(format!("无法读取配方来源记录：{error}")),
     };
-    if bytes.len() > MAX_BYTES {
-        return Err("配方来源记录超过 1 MB".to_string());
-    }
     let text = String::from_utf8(bytes).map_err(|_| "配方来源记录不是 UTF-8".to_string())?;
     parse_object(&text)?;
     Ok(text)
@@ -94,6 +90,8 @@ mod tests {
         let root = temp_root("invalid");
         assert!(write_at(&root, "[]").is_err());
         assert!(write_at(&root, &"x".repeat(MAX_BYTES + 1)).is_err());
+        fs::write(sources_path(&root), vec![b' '; MAX_BYTES + 1]).unwrap();
+        assert!(read_at(&root).is_err());
         fs::remove_dir_all(root).ok();
     }
 }

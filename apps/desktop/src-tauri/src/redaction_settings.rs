@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 pub const MAX_PATTERNS: usize = 50;
 pub const MAX_PATTERN_LEN: usize = 500;
 pub const MAX_PREVIEW_CHARS: usize = 100_000;
+const MAX_RULES_FILE_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct RedactionRules {
@@ -60,10 +61,15 @@ pub fn normalize_patterns(patterns: &[String]) -> Result<Vec<String>, String> {
 }
 
 fn read_rules_from(path: &Path) -> Result<RedactionRules, String> {
-    if !path.exists() {
-        return Ok(RedactionRules::default());
-    }
-    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let bytes = match crate::fsutil::read_capped(path, MAX_RULES_FILE_BYTES) {
+        Ok(crate::fsutil::CappedRead::Missing) => return Ok(RedactionRules::default()),
+        Ok(crate::fsutil::CappedRead::TooLarge) => {
+            return Err("redaction.yaml 超过 256 KiB".to_string())
+        }
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
+        Err(error) => return Err(error.to_string()),
+    };
+    let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
     serde_yaml::from_str(&text).map_err(|error| format!("无法解析 redaction.yaml：{error}"))
 }
 
@@ -186,5 +192,14 @@ mod tests {
     fn rejects_invalid_preview_inputs() {
         assert!(preview_redaction("x".to_string(), vec!["(".to_string()]).is_err());
         assert!(preview_redaction("x".repeat(MAX_PREVIEW_CHARS + 1), vec![]).is_err());
+    }
+
+    #[test]
+    fn rejects_an_oversized_rules_file() {
+        let dir = temp_dir("oversized");
+        let path = dir.join("redaction.yaml");
+        std::fs::write(&path, vec![b' '; MAX_RULES_FILE_BYTES + 1]).unwrap();
+        assert!(read_rules_from(&path).is_err());
+        std::fs::remove_dir_all(dir).ok();
     }
 }
