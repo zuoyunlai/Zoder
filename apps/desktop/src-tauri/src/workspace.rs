@@ -5,6 +5,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -1475,6 +1476,32 @@ mod tests {
     }
 
     #[test]
+    fn truncates_large_git_diff_before_buffering_it() {
+        let root = temp_workspace();
+        let git = |args: &[&str]| {
+            let output = crate::platform::quiet_command("git")
+                .arg("-C")
+                .arg(&root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "git {:?} failed", args);
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "test@example.com"]);
+        git(&["config", "user.name", "Test"]);
+        fs::write(root.join("big.txt"), "base\n").unwrap();
+        git(&["add", "big.txt"]);
+        git(&["commit", "-q", "-m", "base"]);
+        fs::write(root.join("big.txt"), "line\n".repeat(MAX_GIT_DIFF_BYTES)).unwrap();
+
+        let diff = git_diff(root.to_str().unwrap(), "big.txt", false).unwrap();
+        assert!(diff.contains("diff truncated at"));
+        assert!(diff.len() <= MAX_GIT_DIFF_BYTES + 80);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn validates_worktree_names_and_paths() {
         assert!(valid_worktree_name("zoder-claude-run1"));
         assert!(!valid_worktree_name(""));
@@ -1874,6 +1901,9 @@ pub struct GitBranches {
 
 const MAX_GIT_FILES: usize = 500;
 const MAX_GIT_DIFF_BYTES: usize = 1024 * 1024;
+const MAX_GIT_OUTPUT_BYTES: usize = 1024 * 1024;
+const MAX_GIT_STATUS_BYTES: usize = 8 * 1024 * 1024;
+const MAX_GIT_STDERR_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1972,9 +2002,20 @@ fn git_status(workspace: &str) -> Result<GitStatus, String> {
     let branch = run_git(root, &["rev-parse", "--abbrev-ref", "HEAD"])
         .map(|value| value.trim().to_string())
         .unwrap_or_default();
-    let output =
-        run_git(root, &["status", "--porcelain=v1", "-z"]).map_err(|error| error.to_string())?;
-    Ok(parse_git_status(&output, branch))
+    let (output, truncated) = run_git_capped(
+        root,
+        &["status", "--porcelain=v1", "-z"],
+        MAX_GIT_STATUS_BYTES,
+    )
+    .map_err(|error| error.to_string())?;
+    let complete = if truncated {
+        output.rsplit_once('\0').map(|(head, _)| head).unwrap_or("")
+    } else {
+        output.as_str()
+    };
+    let mut status = parse_git_status(complete, branch);
+    status.truncated |= truncated;
+    Ok(status)
 }
 
 #[tauri::command]
@@ -2001,9 +2042,10 @@ fn git_diff(workspace: &str, path: &str, staged: bool) -> Result<String, String>
     }
     args.push("--");
     args.push(path);
-    let output = run_git(root, &args).map_err(|error| error.to_string())?;
-    if output.len() > MAX_GIT_DIFF_BYTES {
-        let mut end = MAX_GIT_DIFF_BYTES;
+    let (output, truncated) =
+        run_git_capped(root, &args, MAX_GIT_DIFF_BYTES).map_err(|error| error.to_string())?;
+    if truncated || output.len() > MAX_GIT_DIFF_BYTES {
+        let mut end = output.len().min(MAX_GIT_DIFF_BYTES);
         while end > 0 && !output.is_char_boundary(end) {
             end -= 1;
         }
@@ -2052,22 +2094,81 @@ fn git_log(workspace: &str, limit: Option<u32>) -> Result<Vec<GitCommit>, String
         .collect())
 }
 
-fn run_git(workspace: &Path, args: &[&str]) -> io::Result<String> {
-    let output = crate::platform::quiet_command("git")
+fn run_git_capped(workspace: &Path, args: &[&str], limit: usize) -> io::Result<(String, bool)> {
+    let mut child = crate::platform::quiet_command("git")
         .arg("-C")
         .arg(workspace)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .output()?;
-    if !output.status.success() {
-        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("无法读取 git 输出"))?;
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| io::Error::other("无法读取 git 错误输出"))?;
+    let stderr_reader = std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        let mut discard = [0u8; 4096];
+        loop {
+            match stderr.read(&mut discard) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => {
+                    if kept.len() < MAX_GIT_STDERR_BYTES {
+                        let take = read.min(MAX_GIT_STDERR_BYTES - kept.len());
+                        kept.extend_from_slice(&discard[..take]);
+                    }
+                }
+            }
+        }
+        kept
+    });
+    let mut buffer = Vec::with_capacity(limit.min(64 * 1024));
+    let mut chunk = [0u8; 8192];
+    let mut truncated = false;
+    loop {
+        let read = stdout.read(&mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        let remaining = limit.saturating_sub(buffer.len());
+        if remaining == 0 {
+            truncated = true;
+            let _ = child.kill();
+            break;
+        }
+        let take = read.min(remaining);
+        buffer.extend_from_slice(&chunk[..take]);
+        if take < read {
+            truncated = true;
+            let _ = child.kill();
+            break;
+        }
+    }
+    drop(stdout);
+    let status = child.wait()?;
+    let stderr = stderr_reader.join().unwrap_or_default();
+    if !truncated && !status.success() {
+        let message = String::from_utf8_lossy(&stderr).trim().to_string();
         return Err(io::Error::other(if message.is_empty() {
             "git 命令失败".to_string()
         } else {
             message
         }));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok((String::from_utf8_lossy(&buffer).into_owned(), truncated))
+}
+
+fn run_git(workspace: &Path, args: &[&str]) -> io::Result<String> {
+    let (output, truncated) = run_git_capped(workspace, args, MAX_GIT_OUTPUT_BYTES)?;
+    if truncated {
+        return Err(io::Error::other("git 输出过大"));
+    }
+    Ok(output)
 }
 
 fn valid_branch_name(branch: &str) -> bool {
