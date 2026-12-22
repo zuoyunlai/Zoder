@@ -40,11 +40,11 @@ pub fn list_logs_in(dir: &Path) -> std::io::Result<Vec<LogFile>> {
 pub fn read_tail_from(path: &Path, max_bytes: usize) -> std::io::Result<String> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(path)?;
-    let len = file.seek(SeekFrom::End(0))? as usize;
-    let start = len.saturating_sub(max_bytes);
-    file.seek(SeekFrom::Start(start as u64))?;
-    let mut bytes = Vec::with_capacity(len - start);
-    file.read_to_end(&mut bytes)?;
+    let len = file.seek(SeekFrom::End(0))?;
+    let start = len.saturating_sub(max_bytes as u64);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::with_capacity((len - start) as usize);
+    file.take(len - start).read_to_end(&mut bytes)?;
     let slice = bytes.as_slice();
     // Keep the first complete line when the tail starts mid-line.
     let slice = if start > 0 {
@@ -131,6 +131,20 @@ mod tests {
         assert_eq!(logs[0].size, 6);
         assert_eq!(logs[0].day, 12);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_only_the_requested_tail_from_a_large_file() {
+        let dir = temp_dir("large-tail");
+        let path = dir.join("zoder-2.log");
+        let mut content = "x".repeat(2 * 1024 * 1024);
+        content.push_str("\nlast line\n");
+        std::fs::write(&path, content).unwrap();
+
+        let tail = read_tail_from(&path, 1024).unwrap();
+        assert!(tail.len() <= 1024);
+        assert!(tail.ends_with("last line\n"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
