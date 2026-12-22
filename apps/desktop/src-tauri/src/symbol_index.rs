@@ -394,7 +394,12 @@ fn build_index_until(root: &Path, cancelled: impl Fn() -> bool) -> io::Result<Op
         if metadata.len() == 0 || metadata.len() > MAX_INDEX_FILE_BYTES {
             continue;
         }
-        let Ok(source) = fs::read_to_string(path) else {
+        let Ok(crate::fsutil::CappedRead::Loaded(bytes)) =
+            crate::fsutil::read_capped(path, MAX_INDEX_FILE_BYTES as usize)
+        else {
+            continue;
+        };
+        let Ok(source) = String::from_utf8(bytes) else {
             continue;
         };
         let relative = path

@@ -809,7 +809,13 @@ fn diagnose(
             return Ok(cached);
         }
     }
-    let bytes = std::fs::read(&file).map_err(|error| error.to_string())?;
+    let bytes = match crate::fsutil::read_capped(&file, MAX_SOURCE_BYTES as usize) {
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
+        Ok(crate::fsutil::CappedRead::TooLarge | crate::fsutil::CappedRead::Missing) => {
+            return Ok(unavailable())
+        }
+        Err(error) => return Err(error.to_string()),
+    };
     let source = String::from_utf8_lossy(&bytes).into_owned();
     let timeout = Duration::from_millis(
         timeout_ms
