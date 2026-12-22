@@ -143,6 +143,7 @@ mod windows {
     };
 
     const SYNCHRONIZE: u32 = 0x0010_0000;
+    pub(super) const MAX_PID_FILE_BYTES: usize = 4 * 1024;
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
@@ -595,9 +596,12 @@ mod windows {
     pub fn kill_stale_sidecar(pid_file: &Path) -> io::Result<()> {
         let temporary = PathBuf::from(format!("{}.tmp", pid_file.display()));
         let _ = fs::remove_file(temporary);
-        let contents = match fs::read_to_string(pid_file) {
-            Ok(contents) => contents,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        let contents = match crate::fsutil::read_capped(pid_file, MAX_PID_FILE_BYTES) {
+            Ok(crate::fsutil::CappedRead::Loaded(bytes)) => {
+                String::from_utf8(bytes).unwrap_or_default()
+            }
+            Ok(crate::fsutil::CappedRead::Missing) => return Ok(()),
+            Ok(crate::fsutil::CappedRead::TooLarge) => String::new(),
             Err(error) => return Err(error),
         };
         let Some((pid, expected)) = super::parse_pid_file(&contents) else {
@@ -952,6 +956,20 @@ mod tests {
         let dir = temp_dir("invalid-pid");
         let pid_file = dir.join("goose-sidecar.pid");
         fs::write(&pid_file, "not-a-pid\nC:\\Tools\\goose.exe\n").unwrap();
+
+        kill_stale_sidecar(&pid_file).unwrap();
+
+        assert!(!pid_file.exists());
+        assert!(pid_file.with_extension("pid.invalid").exists());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn moves_aside_an_oversized_pid_file() {
+        let dir = temp_dir("oversized-pid");
+        let pid_file = dir.join("goose-sidecar.pid");
+        fs::write(&pid_file, vec![b'9'; windows::MAX_PID_FILE_BYTES + 1]).unwrap();
 
         kill_stale_sidecar(&pid_file).unwrap();
 
