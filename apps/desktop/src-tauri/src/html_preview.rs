@@ -228,6 +228,20 @@ fn is_sensitive_asset(relative: &str) -> bool {
     )
 }
 
+/// Reads at most `max_bytes` from `reader`. A file can grow after the metadata
+/// check, so the cap is enforced on the bytes actually consumed as well; one
+/// extra byte distinguishes "exactly at the limit" from "over the limit".
+fn read_bounded<R: Read>(reader: R, max_bytes: u64) -> std::io::Result<Option<Vec<u8>>> {
+    let mut bytes = Vec::new();
+    reader
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max_bytes {
+        return Ok(None);
+    }
+    Ok(Some(bytes))
+}
+
 fn handle_client(
     mut client: TcpStream,
     allowed: &Arc<Mutex<Option<HtmlEntry>>>,
@@ -303,10 +317,11 @@ fn handle_client(
     if metadata.len() > MAX_ASSET_BYTES {
         return respond_empty(&mut client, 413, "Payload Too Large");
     }
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    if opened.read_to_end(&mut bytes).is_err() {
-        return respond_empty(&mut client, 404, "Not Found");
-    }
+    let bytes = match read_bounded(&mut opened, MAX_ASSET_BYTES) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return respond_empty(&mut client, 413, "Payload Too Large"),
+        Err(_) => return respond_empty(&mut client, 404, "Not Found"),
+    };
 
     let mime = mime_for_path(&file);
     // Previewed pages are sandboxed into an opaque origin. Scripts still need
@@ -537,5 +552,13 @@ mod tests {
         assert!(resolve_html_path(&root, "huge.html").is_err());
 
         fs::remove_dir_all(root).ok();
+    }
+    #[test]
+    fn read_bounded_enforces_the_limit_on_bytes_consumed() {
+        let exact = std::io::Cursor::new(vec![b'a'; 8]);
+        assert_eq!(read_bounded(exact, 8).unwrap().unwrap().len(), 8);
+
+        let over = std::io::Cursor::new(vec![b'a'; 9]);
+        assert!(read_bounded(over, 8).unwrap().is_none());
     }
 }
