@@ -15,6 +15,8 @@ use tauri::State;
 
 const MAX_SNAPSHOT_BYTES: u64 = 1024 * 1024;
 const MAX_CHECKPOINTS: usize = 100;
+const MAX_SNAPSHOT_GIT_OUTPUT: usize = 32 * 1024 * 1024;
+const MAX_SNAPSHOT_GIT_STDERR: usize = 64 * 1024;
 
 const DEFAULT_EXCLUDES: &[&str] = &[
     "node_modules/",
@@ -141,7 +143,8 @@ fn store_for(home: &Path, workspace: &str) -> Result<Store, String> {
 }
 
 fn run_git(git_dir: &Path, work_tree: &Path, args: &[&str]) -> io::Result<Output> {
-    crate::platform::quiet_command("git")
+    let mut command = crate::platform::quiet_command("git");
+    command
         .arg("--git-dir")
         .arg(git_dir)
         .arg("--work-tree")
@@ -162,8 +165,20 @@ fn run_git(git_dir: &Path, work_tree: &Path, args: &[&str]) -> io::Result<Output
         .env("GIT_AUTHOR_NAME", "Zoder Snapshots")
         .env("GIT_AUTHOR_EMAIL", "snapshots@zoder.local")
         .env("GIT_COMMITTER_NAME", "Zoder Snapshots")
-        .env("GIT_COMMITTER_EMAIL", "snapshots@zoder.local")
-        .output()
+        .env("GIT_COMMITTER_EMAIL", "snapshots@zoder.local");
+    let output = crate::platform::run_command_capped(
+        command,
+        MAX_SNAPSHOT_GIT_OUTPUT,
+        MAX_SNAPSHOT_GIT_STDERR,
+    )?;
+    if output.truncated {
+        return Err(io::Error::other("git 输出过大"));
+    }
+    Ok(Output {
+        status: output.status,
+        stdout: output.stdout,
+        stderr: output.stderr,
+    })
 }
 
 fn git_ok(store: &Store, args: &[&str]) -> Result<Vec<u8>, String> {

@@ -5,7 +5,6 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -2095,72 +2094,25 @@ fn git_log(workspace: &str, limit: Option<u32>) -> Result<Vec<GitCommit>, String
 }
 
 fn run_git_capped(workspace: &Path, args: &[&str], limit: usize) -> io::Result<(String, bool)> {
-    let mut child = crate::platform::quiet_command("git")
+    let mut command = crate::platform::quiet_command("git");
+    command
         .arg("-C")
         .arg(workspace)
         .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| io::Error::other("无法读取 git 输出"))?;
-    let mut stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| io::Error::other("无法读取 git 错误输出"))?;
-    let stderr_reader = std::thread::spawn(move || {
-        let mut kept = Vec::new();
-        let mut discard = [0u8; 4096];
-        loop {
-            match stderr.read(&mut discard) {
-                Ok(0) | Err(_) => break,
-                Ok(read) => {
-                    if kept.len() < MAX_GIT_STDERR_BYTES {
-                        let take = read.min(MAX_GIT_STDERR_BYTES - kept.len());
-                        kept.extend_from_slice(&discard[..take]);
-                    }
-                }
-            }
-        }
-        kept
-    });
-    let mut buffer = Vec::with_capacity(limit.min(64 * 1024));
-    let mut chunk = [0u8; 8192];
-    let mut truncated = false;
-    loop {
-        let read = stdout.read(&mut chunk)?;
-        if read == 0 {
-            break;
-        }
-        let remaining = limit.saturating_sub(buffer.len());
-        if remaining == 0 {
-            truncated = true;
-            let _ = child.kill();
-            break;
-        }
-        let take = read.min(remaining);
-        buffer.extend_from_slice(&chunk[..take]);
-        if take < read {
-            truncated = true;
-            let _ = child.kill();
-            break;
-        }
-    }
-    drop(stdout);
-    let status = child.wait()?;
-    let stderr = stderr_reader.join().unwrap_or_default();
-    if !truncated && !status.success() {
-        let message = String::from_utf8_lossy(&stderr).trim().to_string();
+        .env("GIT_TERMINAL_PROMPT", "0");
+    let output = crate::platform::run_command_capped(command, limit, MAX_GIT_STDERR_BYTES)?;
+    if !output.truncated && !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(io::Error::other(if message.is_empty() {
             "git 命令失败".to_string()
         } else {
             message
         }));
     }
-    Ok((String::from_utf8_lossy(&buffer).into_owned(), truncated))
+    Ok((
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        output.truncated,
+    ))
 }
 
 fn run_git(workspace: &Path, args: &[&str]) -> io::Result<String> {

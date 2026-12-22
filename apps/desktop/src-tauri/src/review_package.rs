@@ -1,8 +1,6 @@
 use serde::Serialize;
 use std::fs;
-use std::io::Read;
 use std::path::Path;
-use std::process::Stdio;
 
 pub const MAX_DIFF_BYTES: usize = 256 * 1024;
 pub const MAX_SECTION_BYTES: usize = 64 * 1024;
@@ -38,55 +36,23 @@ fn run_git_limited(
     args: &[&str],
     limit: usize,
 ) -> Result<(String, bool), String> {
-    let mut child = crate::platform::quiet_command("git")
+    let mut command = crate::platform::quiet_command("git");
+    command
         .arg("-C")
         .arg(workspace)
         .args(["-c", "core.quotepath=false", "-c", "core.autocrlf=false"])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    let output = crate::platform::run_command_capped(command, limit, 64 * 1024)
         .map_err(|error| format!("无法运行 git：{error}"))?;
-
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "无法读取 git 输出".to_string())?;
-    let mut buffer = Vec::with_capacity(limit.min(64 * 1024));
-    let mut chunk = [0u8; 8192];
-    let mut truncated = false;
-    loop {
-        let read = stdout
-            .read(&mut chunk)
-            .map_err(|error| format!("无法读取 git 输出：{error}"))?;
-        if read == 0 {
-            break;
-        }
-        let remaining = limit.saturating_sub(buffer.len());
-        if remaining == 0 {
-            truncated = true;
-            let _ = child.kill();
-            break;
-        }
-        let take = read.min(remaining);
-        buffer.extend_from_slice(&chunk[..take]);
-        if take < read {
-            truncated = true;
-            let _ = child.kill();
-            break;
-        }
-    }
-    drop(stdout);
-
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("无法等待 git：{error}"))?;
-    if !truncated && !output.status.success() {
+    if !output.truncated && !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
-    Ok((String::from_utf8_lossy(&buffer).to_string(), truncated))
+    Ok((
+        String::from_utf8_lossy(&output.stdout).to_string(),
+        output.truncated,
+    ))
 }
 
 fn truncate_at_boundary(text: &str, max: usize) -> (String, bool) {

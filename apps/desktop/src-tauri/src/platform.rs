@@ -1,5 +1,92 @@
 use std::path::PathBuf;
 
+pub(crate) struct CappedCommandOutput {
+    pub status: std::process::ExitStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub truncated: bool,
+}
+
+/// Runs `command` while draining stdout and stderr concurrently, capping both
+/// buffers. If stdout exceeds `stdout_limit` the child is killed so a runaway
+/// command cannot fill memory or block on a full stderr pipe.
+pub(crate) fn run_command_capped(
+    mut command: std::process::Command,
+    stdout_limit: usize,
+    stderr_limit: usize,
+) -> std::io::Result<CappedCommandOutput> {
+    use std::io::Read;
+    use std::process::Stdio;
+
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| std::io::Error::other("无法读取子进程输出"))?;
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| std::io::Error::other("无法读取子进程错误输出"))?;
+    let stderr_reader = std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        let mut discard = [0u8; 4096];
+        loop {
+            match stderr.read(&mut discard) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => {
+                    if kept.len() < stderr_limit {
+                        let take = read.min(stderr_limit - kept.len());
+                        kept.extend_from_slice(&discard[..take]);
+                    }
+                }
+            }
+        }
+        kept
+    });
+    let mut kept = Vec::with_capacity(stdout_limit.min(64 * 1024));
+    let mut chunk = [0u8; 8192];
+    let mut truncated = false;
+    let mut read_error = None;
+    loop {
+        match stdout.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => {
+                let remaining = stdout_limit.saturating_sub(kept.len());
+                if remaining == 0 {
+                    truncated = true;
+                    let _ = child.kill();
+                    break;
+                }
+                let take = read.min(remaining);
+                kept.extend_from_slice(&chunk[..take]);
+                if take < read {
+                    truncated = true;
+                    let _ = child.kill();
+                    break;
+                }
+            }
+            Err(error) => {
+                read_error = Some(error);
+                let _ = child.kill();
+                break;
+            }
+        }
+    }
+    drop(stdout);
+    let status = child.wait()?;
+    let stderr = stderr_reader.join().unwrap_or_default();
+    if let Some(error) = read_error {
+        return Err(error);
+    }
+    Ok(CappedCommandOutput {
+        status,
+        stdout: kept,
+        stderr,
+        truncated,
+    })
+}
+
 #[allow(dead_code)]
 fn parse_pid_file(contents: &str) -> Option<(u32, PathBuf)> {
     let mut lines = contents.lines();
