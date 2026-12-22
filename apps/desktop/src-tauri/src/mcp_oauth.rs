@@ -12,7 +12,7 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -21,6 +21,87 @@ use url::Url;
 pub const CALLBACK_TIMEOUT_SECS: u64 = 120;
 pub const EXPIRY_SKEW_SECS: u64 = 60;
 const MAX_RESPONSE_BYTES: usize = 512 * 1024;
+
+#[derive(Debug, PartialEq, Eq)]
+enum BoundedReadError {
+    TooLarge,
+    Transport(String),
+}
+
+struct BodyBudget {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+impl BodyBudget {
+    fn new(limit: usize, expected: Option<u64>) -> Self {
+        let capacity = expected.unwrap_or(0).min(limit as u64) as usize;
+        Self {
+            bytes: Vec::with_capacity(capacity),
+            limit,
+        }
+    }
+
+    fn push(&mut self, chunk: &[u8]) -> Result<(), BoundedReadError> {
+        if chunk.len() > self.limit.saturating_sub(self.bytes.len()) {
+            return Err(BoundedReadError::TooLarge);
+        }
+        self.bytes.extend_from_slice(chunk);
+        Ok(())
+    }
+
+    fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+}
+
+/// Streams an async response body while enforcing the cap on bytes actually
+/// received. Checking `content_length` alone is insufficient because a server
+/// may omit it or lie about it, and `Response::bytes()` buffers the whole body
+/// before returning.
+async fn read_limited_response(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<Vec<u8>, BoundedReadError> {
+    let expected = response.content_length();
+    if expected.is_some_and(|len| len > limit as u64) {
+        return Err(BoundedReadError::TooLarge);
+    }
+    let mut budget = BodyBudget::new(limit, expected);
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| BoundedReadError::Transport(error.to_string()))?
+    {
+        budget.push(&chunk)?;
+    }
+    Ok(budget.into_bytes())
+}
+
+/// Blocking counterpart of [`read_limited_response`] for the bridge refresh
+/// path. Reads at most `limit + 1` bytes so an oversized body cannot be
+/// buffered before the check.
+fn read_limited_blocking(
+    mut response: reqwest::blocking::Response,
+    limit: usize,
+) -> Result<Vec<u8>, BoundedReadError> {
+    let expected = response.content_length();
+    if expected.is_some_and(|len| len > limit as u64) {
+        return Err(BoundedReadError::TooLarge);
+    }
+    let mut budget = BodyBudget::new(limit, expected);
+    let mut buffer = [0u8; 16 * 1024];
+    loop {
+        let read = response
+            .read(&mut buffer)
+            .map_err(|error| BoundedReadError::Transport(error.to_string()))?;
+        if read == 0 {
+            break;
+        }
+        budget.push(&buffer[..read])?;
+    }
+    Ok(budget.into_bytes())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -228,19 +309,14 @@ async fn fetch_json(client: &reqwest::Client, url: &str) -> Result<serde_json::V
     if !response.status().is_success() {
         return Err(format!("授权元数据请求失败：{}", response.status()));
     }
-    if response
-        .content_length()
-        .is_some_and(|len| len as usize > MAX_RESPONSE_BYTES)
-    {
-        return Err("授权元数据过大".to_string());
-    }
-    let bytes = response
-        .bytes()
+    let bytes = read_limited_response(response, MAX_RESPONSE_BYTES)
         .await
-        .map_err(|error| format!("无法读取授权元数据：{error}"))?;
-    if bytes.len() > MAX_RESPONSE_BYTES {
-        return Err("授权元数据过大".to_string());
-    }
+        .map_err(|error| match error {
+            BoundedReadError::TooLarge => "授权元数据过大".to_string(),
+            BoundedReadError::Transport(message) => {
+                format!("无法读取授权元数据：{message}")
+            }
+        })?;
     serde_json::from_slice(&bytes).map_err(|_| "授权元数据不是有效的 JSON".to_string())
 }
 
@@ -339,10 +415,16 @@ async fn register_client(
     if !response.status().is_success() {
         return Err(format!("动态客户端注册失败：{}", response.status()));
     }
-    let value: serde_json::Value = response
-        .json()
+    let bytes = read_limited_response(response, MAX_RESPONSE_BYTES)
         .await
-        .map_err(|_| "客户端注册响应无效".to_string())?;
+        .map_err(|error| match error {
+            BoundedReadError::TooLarge => "客户端注册响应过大".to_string(),
+            BoundedReadError::Transport(message) => {
+                format!("无法读取客户端注册响应：{message}")
+            }
+        })?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|_| "客户端注册响应无效".to_string())?;
     let client_id = value
         .get("client_id")
         .and_then(|item| item.as_str())
@@ -381,13 +463,14 @@ async fn post_token(
         .await
         .map_err(|error| format!("令牌请求失败：{error}"))?;
     let status = response.status();
-    let bytes = response
-        .bytes()
+    let bytes = read_limited_response(response, MAX_RESPONSE_BYTES)
         .await
-        .map_err(|error| format!("无法读取令牌响应：{error}"))?;
-    if bytes.len() > MAX_RESPONSE_BYTES {
-        return Err("令牌响应过大".to_string());
-    }
+        .map_err(|error| match error {
+            BoundedReadError::TooLarge => "令牌响应过大".to_string(),
+            BoundedReadError::Transport(message) => {
+                format!("无法读取令牌响应：{message}")
+            }
+        })?;
     let body = String::from_utf8_lossy(&bytes);
     if !status.is_success() {
         return Err(format!("令牌请求被拒绝：{status}"));
@@ -691,12 +774,13 @@ pub fn refresh_blocking(host_id: &str, server_id: &str) -> Result<TokenSet, Stri
         .send()
         .map_err(|error| format!("刷新令牌请求失败：{error}"))?;
     let status = response.status();
-    let bytes = response
-        .bytes()
-        .map_err(|error| format!("无法读取刷新响应：{error}"))?;
-    if bytes.len() > MAX_RESPONSE_BYTES {
-        return Err("令牌响应过大".to_string());
-    }
+    let bytes =
+        read_limited_blocking(response, MAX_RESPONSE_BYTES).map_err(|error| match error {
+            BoundedReadError::TooLarge => "令牌响应过大".to_string(),
+            BoundedReadError::Transport(message) => {
+                format!("无法读取刷新响应：{message}")
+            }
+        })?;
     if !status.is_success() {
         return Err("需要重新授权：刷新令牌被拒绝".to_string());
     }
@@ -901,5 +985,66 @@ mod tests {
         );
         assert!(valid_endpoint("http://127.0.0.1:8080/token"));
         assert!(!valid_endpoint("javascript:alert(1)"));
+    }
+
+    fn chunked_server(body: Vec<u8>) -> String {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request);
+            let head =
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+            let _ = stream.write_all(head);
+            let _ = write!(stream, "{:x}\r\n", body.len());
+            let _ = stream.write_all(&body);
+            let _ = stream.write_all(b"\r\n0\r\n\r\n");
+            let _ = stream.flush();
+        });
+        format!("http://127.0.0.1:{port}/")
+    }
+
+    #[test]
+    fn response_readers_accept_bodies_within_the_limit() {
+        let body = vec![b'y'; 8];
+        let url = chunked_server(body.clone());
+        let client = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap();
+        let response = client.get(url).send().unwrap();
+        assert_eq!(read_limited_blocking(response, 16).unwrap(), body);
+
+        let url = chunked_server(vec![b'y'; 8]);
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let result = tauri::async_runtime::block_on(async move {
+            let response = client.get(url).send().await.unwrap();
+            read_limited_response(response, 16).await
+        });
+        assert_eq!(result.unwrap(), vec![b'y'; 8]);
+    }
+
+    #[test]
+    fn response_readers_stop_at_the_byte_limit() {
+        let body = vec![b'x'; 64];
+        let url = chunked_server(body.clone());
+        let client = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap();
+        let response = client.get(url).send().unwrap();
+        assert_eq!(
+            read_limited_blocking(response, 16),
+            Err(BoundedReadError::TooLarge)
+        );
+
+        let url = chunked_server(body);
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let result = tauri::async_runtime::block_on(async move {
+            let response = client.get(url).send().await.unwrap();
+            read_limited_response(response, 16).await
+        });
+        assert_eq!(result, Err(BoundedReadError::TooLarge));
     }
 }
