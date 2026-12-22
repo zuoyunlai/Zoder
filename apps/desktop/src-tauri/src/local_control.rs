@@ -15,6 +15,8 @@ const MAX_CONNECTIONS: usize = 16;
 const UI_TIMEOUT: Duration = Duration::from_secs(30);
 const DISCOVERY_FILE: &str = "local-control.json";
 const TOKEN_FILE: &str = "local-control.token";
+const MAX_TOKEN_FILE_BYTES: usize = 4 * 1024;
+const MAX_DISCOVERY_FILE_BYTES: usize = 64 * 1024;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const EVENT_CAPACITY: usize = 2000;
 const EVENT_SCHEMA: u32 = 1;
@@ -514,9 +516,16 @@ pub fn discovery_json(port: u16, instance_id: &str, version: &str) -> Value {
     })
 }
 
+fn read_small_text(path: &Path, limit: usize) -> Option<String> {
+    match crate::fsutil::read_capped(path, limit) {
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => String::from_utf8(bytes).ok(),
+        _ => None,
+    }
+}
+
 fn load_or_create_token(root: &Path) -> Result<String, String> {
     let path = root.join(TOKEN_FILE);
-    if let Ok(existing) = std::fs::read_to_string(&path) {
+    if let Some(existing) = read_small_text(&path, MAX_TOKEN_FILE_BYTES) {
         let token = existing.trim();
         if token.len() >= 32 {
             return Ok(token.to_string());
@@ -535,8 +544,7 @@ fn write_discovery(root: &Path, port: u16, instance_id: &str) -> Result<(), Stri
 
 fn remove_discovery(root: &Path, instance_id: &str) {
     let path = root.join(DISCOVERY_FILE);
-    let ours = std::fs::read_to_string(&path)
-        .ok()
+    let ours = read_small_text(&path, MAX_DISCOVERY_FILE_BYTES)
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| value["instanceId"].as_str().map(str::to_string))
         .is_some_and(|value| value == instance_id);
@@ -1331,5 +1339,19 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(fault.code, -32002);
+    }
+
+    #[test]
+    fn replaces_an_oversized_token_file_instead_of_reading_it() {
+        let root = std::env::temp_dir().join(format!(
+            "zoder-local-control-{}-{}",
+            std::process::id(),
+            crate::goose::generate_token()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(TOKEN_FILE), vec![b'x'; MAX_TOKEN_FILE_BYTES + 1]).unwrap();
+        let token = load_or_create_token(&root).unwrap();
+        assert!(token.len() >= 32 && token.len() < MAX_TOKEN_FILE_BYTES);
+        std::fs::remove_dir_all(root).ok();
     }
 }

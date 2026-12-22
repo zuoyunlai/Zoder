@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 const REGISTRY_VERSION: u32 = 1;
 const REGISTRY_FILE: &str = "workspace-trust.json";
+const MAX_REGISTRY_BYTES: usize = 1024 * 1024;
 
 /// Mutations read the whole registry and write it back, so serialize them
 /// within this process.
@@ -94,10 +95,14 @@ enum RegistryRead {
 }
 
 fn read_registry(path: &Path) -> io::Result<RegistryRead> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(RegistryRead::Missing),
+    let bytes = match crate::fsutil::read_capped(path, MAX_REGISTRY_BYTES) {
+        Ok(crate::fsutil::CappedRead::Missing) => return Ok(RegistryRead::Missing),
+        Ok(crate::fsutil::CappedRead::TooLarge) => return Ok(RegistryRead::Corrupt),
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
         Err(error) => return Err(error),
+    };
+    let Ok(text) = String::from_utf8(bytes) else {
+        return Ok(RegistryRead::Corrupt);
     };
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     match serde_json::from_str::<Registry>(text) {
@@ -343,6 +348,16 @@ mod tests {
     fn missing_registry_is_unset() {
         let dir = tempdir();
         assert_eq!(status(&dir, r"C:\work\demo").unwrap(), None);
+    }
+
+    #[test]
+    fn oversized_registry_is_treated_as_corrupt() {
+        let dir = tempdir();
+        fs::write(trust_path(&dir), vec![b' '; MAX_REGISTRY_BYTES + 1]).unwrap();
+        assert!(matches!(
+            read_registry(&trust_path(&dir)).unwrap(),
+            RegistryRead::Corrupt
+        ));
     }
 
     #[test]
