@@ -461,7 +461,11 @@ fn read_request(stream: &mut TcpStream) -> Option<(String, String, String)> {
             }
         }
         if let Some(end) = header_end {
-            if buffer.len() >= end + content_length {
+            if content_length > 64 * 1024 {
+                return None;
+            }
+            let body_end = end.checked_add(content_length)?;
+            if buffer.len() >= body_end {
                 break;
             }
         }
@@ -1485,6 +1489,24 @@ mod tests {
         let mut response = String::new();
         stream.read_to_string(&mut response).unwrap();
         response
+    }
+
+    #[test]
+    fn rejects_an_overflowing_content_length_without_panicking() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let writer = thread::spawn(move || {
+            let mut stream = TcpStream::connect(address).unwrap();
+            stream
+                .write_all(
+                    b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 18446744073709551615\r\n\r\n",
+                )
+                .unwrap();
+            stream.flush().unwrap();
+        });
+        let (mut stream, _) = listener.accept().unwrap();
+        assert!(read_request(&mut stream).is_none());
+        writer.join().unwrap();
     }
 
     #[test]
