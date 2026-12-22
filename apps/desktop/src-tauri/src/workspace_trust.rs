@@ -158,6 +158,9 @@ pub fn set(goose_home: &Path, workspace: &str, trusted: bool) -> Result<(), Stri
         workspaces: entries,
     };
     let json = serde_json::to_vec_pretty(&registry).map_err(|error| error.to_string())?;
+    if json.len() > MAX_REGISTRY_BYTES {
+        return Err("工作区信任配置超过 1 MiB".to_string());
+    }
     crate::fsutil::atomic_write(&path, &json).map_err(|error| error.to_string())
 }
 
@@ -331,8 +334,10 @@ mod tests {
     }
 
     fn tempdir() -> TempHome {
+        static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "zoder-workspace-trust-{}-{}",
+            "zoder-workspace-trust-{}-{}-{sequence}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -348,6 +353,14 @@ mod tests {
     fn missing_registry_is_unset() {
         let dir = tempdir();
         assert_eq!(status(&dir, r"C:\work\demo").unwrap(), None);
+    }
+
+    #[test]
+    fn refuses_to_write_a_registry_over_the_cap() {
+        let dir = tempdir();
+        let huge = "a".repeat(MAX_REGISTRY_BYTES + 1);
+        assert!(set(&dir, &huge, true).is_err());
+        assert!(!trust_path(&dir).exists());
     }
 
     #[test]
