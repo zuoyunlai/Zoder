@@ -700,9 +700,9 @@ pub fn spawn_goose(
 
 #[cfg(windows)]
 fn git_shell_dirs() -> Vec<PathBuf> {
-    let output = crate::platform::quiet_command("git")
-        .arg("--exec-path")
-        .output()
+    let mut command = crate::platform::quiet_command("git");
+    command.arg("--exec-path");
+    let output = crate::platform::run_command_capped(command, 64 * 1024, 64 * 1024)
         .ok()
         .filter(|output| output.status.success());
     let Some(output) = output else {

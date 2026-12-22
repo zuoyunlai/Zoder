@@ -6,6 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAGIC: &[u8] = b"SQLite format 3\0";
 const HEADER_SIZE: usize = 100;
+const MAX_VERIFY_OUTPUT_BYTES: usize = 256 * 1024;
 
 pub enum SessionDbOutcome {
     Untouched,
@@ -183,6 +184,34 @@ fn quarantine(db_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+// Drain both pipes while the child runs. `session list` prints a line per
+// session; leaving the pipes unread fills the OS buffer and blocks the child,
+// which then looks like a timeout. Keep only a bounded prefix for diagnostics
+// and discard the rest so an unexpectedly huge database cannot exhaust memory.
+fn drain_limited<R: Read + Send + 'static>(
+    pipe: Option<R>,
+    limit: usize,
+) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        let mut discard = [0u8; 8192];
+        if let Some(mut pipe) = pipe {
+            loop {
+                match pipe.read(&mut discard) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => {
+                        if kept.len() < limit {
+                            let take = read.min(limit - kept.len());
+                            kept.extend_from_slice(&discard[..take]);
+                        }
+                    }
+                }
+            }
+        }
+        kept
+    })
+}
+
 fn verify_sessions(goose_bin: &Path, home: &Path) -> Result<(), String> {
     if !goose_bin.is_file() {
         return Err("sidecar binary is not a local file".to_string());
@@ -201,20 +230,8 @@ fn verify_sessions(goose_bin: &Path, home: &Path) -> Result<(), String> {
         command.creation_flags(0x0800_0000);
     }
     let mut child = command.spawn().map_err(|error| error.to_string())?;
-    // Drain both pipes while the child runs. `session list` prints a line per
-    // session; leaving the pipes unread fills the OS buffer and blocks the
-    // child, which then looks like a timeout.
-    fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
-        std::thread::spawn(move || {
-            let mut buffer = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut buffer);
-            }
-            buffer
-        })
-    }
-    let stdout = drain(child.stdout.take());
-    let stderr = drain(child.stderr.take());
+    let stdout = drain_limited(child.stdout.take(), MAX_VERIFY_OUTPUT_BYTES);
+    let stderr = drain_limited(child.stderr.take(), MAX_VERIFY_OUTPUT_BYTES);
 
     let deadline = Instant::now() + Duration::from_secs(5);
     let status = loop {
@@ -463,5 +480,14 @@ mod tests {
             .count();
         assert_eq!(count, 5);
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn caps_drained_output_while_continuing_to_drain() {
+        let data = vec![b'x'; MAX_VERIFY_OUTPUT_BYTES + 4096];
+        let captured = drain_limited(Some(std::io::Cursor::new(data)), MAX_VERIFY_OUTPUT_BYTES)
+            .join()
+            .unwrap();
+        assert_eq!(captured.len(), MAX_VERIFY_OUTPUT_BYTES);
     }
 }
