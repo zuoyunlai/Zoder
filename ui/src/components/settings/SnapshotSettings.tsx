@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getPlatformCapabilities } from "../../platform/policy";
 import { HardDrive, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
 import { logError } from "../../log";
@@ -44,7 +45,7 @@ export function SnapshotSettings() {
   }
 
   useEffect(() => {
-    void load();
+    if (getPlatformCapabilities().desktop) void load();
   }, []);
 
   async function openFolder() {
@@ -80,6 +81,14 @@ export function SnapshotSettings() {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (!getPlatformCapabilities().desktop) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {t("文件快照仅在桌面端可用")}
+      </p>
+    );
   }
 
   return (

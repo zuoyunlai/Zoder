@@ -504,6 +504,16 @@ const EN: Record<string, string> = {
   "被覆盖": "Shadowed",
   "浏览器模式无法编辑模型供应商，请在桌面端操作。":
     "Model providers can only be edited in the desktop app.",
+  "浏览器模式无法编辑引擎设置，请在桌面端操作。":
+    "Engine settings can only be edited in the desktop app.",
+  "浏览器模式无法编辑脱敏规则，请在桌面端操作。":
+    "Redaction rules can only be edited in the desktop app.",
+  "浏览器模式无法编辑提示词，请在桌面端操作。":
+    "Prompts can only be edited in the desktop app.",
+  "文件快照仅在桌面端可用":
+    "File snapshots are only available in the desktop app",
+  "语音输入设置仅在桌面端可用":
+    "Dictation settings are only available in the desktop app",
   "供应商 ID 只能包含字母、数字、- 和 _":
     "Provider ID may only contain letters, digits, - and _",
   "显示名称不能为空": "Display name is required",

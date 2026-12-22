@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { errorText as errorMessage } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
+import { getPlatformCapabilities } from "../../platform/policy";
 import { useT } from "../../i18n";
 import {
   getDictationProvider,
@@ -109,6 +110,7 @@ export function ChatSettings({
   const [voiceError, setVoiceError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!getPlatformCapabilities().desktop) return;
     let cancelled = false;
     invoke<VoiceSettings>("read_voice_settings")
       .then((settings) => {
@@ -465,6 +467,11 @@ export function ChatSettings({
             </span>
             <input type="checkbox" disabled className="h-4 w-4" />
           </label>
+          {!getPlatformCapabilities().desktop ? (
+            <p className="text-[11px] text-muted-foreground">
+              {t("语音输入设置仅在桌面端可用")}
+            </p>
+          ) : (
           <div className="space-y-2">
             <label className="flex items-center justify-between gap-3 text-sm">
               <span>{t("语音输入提供商")}</span>
@@ -583,6 +590,7 @@ export function ChatSettings({
               <p className="text-[11px] text-muted-foreground">{voiceMessage}</p>
             ) : null}
           </div>
+          )}
           <label className="flex items-center justify-between gap-3 text-sm">
             <span>{t("启用拼写检查")}</span>
             <input

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getPlatformCapabilities } from "../../platform/policy";
 import { AlertTriangle, Check, Copy } from "lucide-react";
 import { useT } from "../../i18n";
 
@@ -34,7 +35,7 @@ export function PromptSettings() {
   }
 
   useEffect(() => {
-    void load();
+    if (getPlatformCapabilities().desktop) void load();
   }, []);
 
   function startEdit(prompt: PromptFile) {
@@ -119,6 +120,14 @@ export function PromptSettings() {
     } finally {
       setSaving(false);
     }
+  }
+
+  if (!getPlatformCapabilities().desktop) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {t("浏览器模式无法编辑提示词，请在桌面端操作。")}
+      </p>
+    );
   }
 
   const filtered = prompts.filter((prompt) => {

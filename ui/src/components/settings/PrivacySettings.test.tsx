@@ -7,12 +7,13 @@ import {
   waitFor,
 } from "@testing-library/react";
 
-const { invokeMock } = vi.hoisted(() => ({
+const { invokeMock, isTauriMock } = vi.hoisted(() => ({
   invokeMock: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
+  isTauriMock: vi.fn(() => true),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
-  isTauri: () => true,
+  isTauri: isTauriMock,
   invoke: invokeMock,
 }));
 
@@ -20,6 +21,7 @@ import { PrivacySettings } from "./PrivacySettings";
 
 describe("PrivacySettings", () => {
   beforeEach(() => {
+    isTauriMock.mockReturnValue(true);
     invokeMock.mockReset();
     invokeMock.mockImplementation((command: string) => {
       if (command === "get_redaction_rules") {
@@ -43,7 +45,21 @@ describe("PrivacySettings", () => {
     });
   });
 
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    isTauriMock.mockReset();
+  });
+
+  it("shows a desktop-only notice outside the desktop runtime", async () => {
+    isTauriMock.mockReturnValue(false);
+
+    render(<PrivacySettings />);
+
+    expect(
+      await screen.findByText("浏览器模式无法编辑脱敏规则，请在桌面端操作。"),
+    ).toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
 
   it("loads, previews and saves custom rules", async () => {
     render(<PrivacySettings />);

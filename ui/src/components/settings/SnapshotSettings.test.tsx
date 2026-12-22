@@ -7,15 +7,20 @@ import {
   waitFor,
 } from "@testing-library/react";
 
-const invoke = vi.fn();
+const { invoke, isTauriMock } = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  isTauriMock: vi.fn(() => true),
+}));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invoke(...args),
+  isTauri: isTauriMock,
 }));
 
 import { SnapshotSettings } from "./SnapshotSettings";
 
 describe("SnapshotSettings", () => {
   beforeEach(() => {
+    isTauriMock.mockReturnValue(true);
     invoke.mockReset();
     invoke.mockImplementation((command: string) => {
       if (command === "snapshot_usage") {
@@ -34,7 +39,19 @@ describe("SnapshotSettings", () => {
 
   afterEach(() => {
     cleanup();
+    isTauriMock.mockReset();
     vi.restoreAllMocks();
+  });
+
+  it("shows a desktop-only notice outside the desktop runtime", async () => {
+    isTauriMock.mockReturnValue(false);
+
+    render(<SnapshotSettings />);
+
+    expect(
+      await screen.findByText("文件快照仅在桌面端可用"),
+    ).toBeInTheDocument();
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it("shows usage and prunes old snapshots", async () => {

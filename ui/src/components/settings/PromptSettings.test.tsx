@@ -7,10 +7,13 @@ import {
   waitFor,
 } from "@testing-library/react";
 
-const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+const { invokeMock, isTauriMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn(),
+  isTauriMock: vi.fn(() => true),
+}));
 
 vi.mock("@tauri-apps/api/core", () => ({
-  isTauri: () => true,
+  isTauri: isTauriMock,
   invoke: invokeMock,
 }));
 
@@ -29,11 +32,26 @@ const prompts = [
 
 describe("PromptSettings", () => {
   beforeEach(() => {
+    isTauriMock.mockReturnValue(true);
     invokeMock.mockReset();
     invokeMock.mockResolvedValue(prompts);
   });
 
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    isTauriMock.mockReset();
+  });
+
+  it("shows a desktop-only notice outside the desktop runtime", async () => {
+    isTauriMock.mockReturnValue(false);
+
+    render(<PromptSettings />);
+
+    expect(
+      await screen.findByText("浏览器模式无法编辑提示词，请在桌面端操作。"),
+    ).toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
 
   it("lists every template with a count", async () => {
     render(<PromptSettings />);

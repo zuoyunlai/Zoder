@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-const { invokeMock } = vi.hoisted(() => ({
+const { invokeMock, isTauriMock } = vi.hoisted(() => ({
   invokeMock: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
+  isTauriMock: vi.fn(() => true),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: invokeMock,
+  isTauri: isTauriMock,
 }));
 
 import { AgentSettings } from "./AgentSettings";
@@ -27,6 +29,7 @@ const settings = {
 
 describe("AgentSettings", () => {
   beforeEach(() => {
+    isTauriMock.mockReturnValue(true);
     invokeMock.mockReset();
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "read_engine_settings") return settings;
@@ -35,7 +38,21 @@ describe("AgentSettings", () => {
     });
   });
 
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    isTauriMock.mockReset();
+  });
+
+  it("shows a desktop-only notice outside the desktop runtime", async () => {
+    isTauriMock.mockReturnValue(false);
+
+    render(<AgentSettings />);
+
+    expect(
+      await screen.findByText("浏览器模式无法编辑引擎设置，请在桌面端操作。"),
+    ).toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
 
   it("resets every setting to its default after confirmation", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);

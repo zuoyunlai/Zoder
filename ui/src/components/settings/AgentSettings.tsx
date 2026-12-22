@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getPlatformCapabilities } from "../../platform/policy";
 import { useT } from "../../i18n";
 import {
   setSlashCommandsEnabled,
@@ -56,6 +57,7 @@ export function AgentSettings() {
   const [hasTypesafeKey, setHasTypesafeKey] = useState(false);
 
   useEffect(() => {
+    if (!getPlatformCapabilities().desktop) return;
     let cancelled = false;
     void Promise.all([
       invoke<Record<string, string>>("read_engine_settings"),
@@ -203,6 +205,14 @@ export function AgentSettings() {
     } finally {
       setSaving(false);
     }
+  }
+
+  if (!getPlatformCapabilities().desktop) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {t("浏览器模式无法编辑引擎设置，请在桌面端操作。")}
+      </p>
+    );
   }
 
   if (loading) {

@@ -7,11 +7,15 @@ import {
   waitFor,
 } from "@testing-library/react";
 
-const { invokeMock } = vi.hoisted(() => ({
+const { invokeMock, isTauriMock } = vi.hoisted(() => ({
   invokeMock: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
+  isTauriMock: vi.fn(() => true),
 }));
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: invokeMock,
+  isTauri: isTauriMock,
+}));
 
 import {
   getDefaultMode,
@@ -37,7 +41,19 @@ import {
 import { ChatSettings } from "./ChatSettings";
 
 describe("ChatSettings", () => {
+  it("does not read voice settings outside the desktop runtime", async () => {
+    isTauriMock.mockReturnValue(false);
+
+    render(<ChatSettings />);
+
+    expect(
+      await screen.findByText("语音输入设置仅在桌面端可用"),
+    ).toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalledWith("read_voice_settings");
+  });
+
   beforeEach(() => {
+    isTauriMock.mockReturnValue(true);
     invokeMock.mockReset();
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "read_voice_settings") {
@@ -63,6 +79,7 @@ describe("ChatSettings", () => {
 
   afterEach(() => {
     cleanup();
+    isTauriMock.mockReset();
     setDictationProvider("siliconflow");
     setDefaultMode("smart_approve");
     setReplyStyle("compact");

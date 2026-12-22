@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { errorText as errorMessage } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
+import { getPlatformCapabilities } from "../../platform/policy";
 import { Lock } from "lucide-react";
 import { useT } from "../../i18n";
 import {
@@ -21,6 +22,7 @@ export function PrivacySettings() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (!getPlatformCapabilities().desktop) return;
     void invoke<RedactionInfo>("get_redaction_rules")
       .then((info) => {
         setRules(patternsToText(info.patterns));
@@ -78,6 +80,14 @@ export function PrivacySettings() {
     } catch (restartError) {
       setError(errorMessage(restartError));
     }
+  }
+
+  if (!getPlatformCapabilities().desktop) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {t("浏览器模式无法编辑脱敏规则，请在桌面端操作。")}
+      </p>
+    );
   }
 
   return (
