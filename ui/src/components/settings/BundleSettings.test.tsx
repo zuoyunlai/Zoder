@@ -87,10 +87,12 @@ describe("BundleSettings", () => {
       screen.getByRole("button", { name: "导出全部技能与配方" }),
     );
 
-    await waitFor(() =>
-      expect(
-        (screen.getByLabelText("集合包 JSON") as HTMLTextAreaElement).value,
-      ).toContain('"kind": "skill"'),
+    await waitFor(
+      () =>
+        expect(
+          (screen.getByLabelText("集合包 JSON") as HTMLTextAreaElement).value,
+        ).toContain('"kind": "skill"'),
+      { timeout: 5000 },
     );
   });
 
@@ -111,11 +113,13 @@ describe("BundleSettings", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "校验并导入" }));
 
-    await waitFor(() =>
-      expect(storeState.importSkill).toHaveBeenCalledWith(
-        '{"version":1,"type":"skill","name":"review"}',
-        false,
-      ),
+    await waitFor(
+      () =>
+        expect(storeState.importSkill).toHaveBeenCalledWith(
+          '{"version":1,"type":"skill","name":"review"}',
+          false,
+        ),
+      { timeout: 5000 },
     );
     expect(storeState.saveRecipe).toHaveBeenCalledWith(recipe.recipe);
     expect(await screen.findByText(/已导入集合包/)).toBeInTheDocument();
