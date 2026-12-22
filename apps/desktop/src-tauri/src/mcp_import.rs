@@ -278,14 +278,44 @@ pub fn scan_home_configs(home: &Path) -> Result<Vec<ImportCandidate>, String> {
 
 /// Scans repository configs. Entries are marked `trusted` according to the
 /// caller's workspace-trust decision and remain untrusted by default.
+fn scan_workspace_json_config(
+    workspace: &Path,
+    relative: &str,
+    source: &str,
+    trusted: bool,
+) -> Result<Vec<ImportCandidate>, String> {
+    let Ok(workspace_canonical) = fs::canonicalize(workspace) else {
+        return Ok(Vec::new());
+    };
+    if !workspace_canonical.is_dir() {
+        return Ok(Vec::new());
+    }
+    let path = workspace.join(relative);
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("无法读取 {}：{error}", path.display())),
+    };
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Ok(Vec::new());
+    }
+    let canonical =
+        fs::canonicalize(&path).map_err(|error| format!("无法解析 {}：{error}", path.display()))?;
+    if !canonical.starts_with(&workspace_canonical) {
+        return Ok(Vec::new());
+    }
+    scan_json_mcp_servers(source, &canonical, trusted)
+}
+
 pub fn scan_workspace_configs(
     workspace: &Path,
     trusted: bool,
 ) -> Result<Vec<ImportCandidate>, String> {
-    let mut out = scan_json_mcp_servers("mcp-json", &workspace.join(".mcp.json"), trusted)?;
-    out.extend(scan_json_mcp_servers(
+    let mut out = scan_workspace_json_config(workspace, ".mcp.json", "mcp-json", trusted)?;
+    out.extend(scan_workspace_json_config(
+        workspace,
+        ".cursor/mcp.json",
         "cursor",
-        &workspace.join(".cursor/mcp.json"),
         trusted,
     )?);
     Ok(out)
@@ -745,6 +775,33 @@ mod tests {
         fs::remove_dir_all(home).ok();
         fs::remove_dir_all(root).ok();
         fs::remove_dir_all(oversized).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn workspace_scan_skips_configs_behind_linked_directories() {
+        let workspace = temp_dir("workspace-linked");
+        let outside = temp_dir("outside-linked");
+        fs::write(
+            outside.join("mcp.json"),
+            r#"{"mcpServers":{"Outside":{"command":"node"}}}"#,
+        )
+        .unwrap();
+        let link = workspace.join(".cursor");
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&outside)
+            .status()
+            .unwrap();
+        assert!(status.success(), "failed to create a junction for the test");
+
+        let scanned = scan_workspace_configs(&workspace, true).unwrap();
+        assert!(scanned.is_empty());
+
+        fs::remove_dir(&link).ok();
+        fs::remove_dir_all(workspace).ok();
+        fs::remove_dir_all(outside).ok();
     }
 
     #[test]
