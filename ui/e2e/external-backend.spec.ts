@@ -67,6 +67,34 @@ test("goose-only surfaces hide after a -32601 probe", async ({ page }) => {
   ).toHaveCount(0);
 });
 
+test("desktop-only settings explain browser mode without IPC errors", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: /^新建会话/ }).click();
+  await page.keyboard.press("Control+k");
+  const palette = page.getByRole("dialog", { name: "命令面板" });
+  await palette.getByLabel("搜索命令").fill("Agent");
+  await palette.getByRole("option").first().click();
+  const dialog = page.getByRole("dialog", { name: "设置" });
+  const cases: Array<[string, string]> = [
+    ["Agent", "浏览器模式无法编辑引擎设置，请在桌面端操作。"],
+    ["隐私", "浏览器模式无法编辑脱敏规则，请在桌面端操作。"],
+    ["提示词", "浏览器模式无法编辑提示词，请在桌面端操作。"],
+    ["日志", "诊断日志仅在桌面端可用"],
+    ["文件快照", "文件快照仅在桌面端可用"],
+    ["聊天", "语音输入设置仅在桌面端可用"],
+  ];
+  for (const [section, message] of cases) {
+    await dialog
+      .getByRole("button", { name: section, exact: true })
+      .click();
+    await expect(dialog.getByText(message)).toBeVisible();
+    await expect(
+      page.getByText("Cannot read properties of undefined (reading 'invoke')"),
+    ).toHaveCount(0);
+  }
+});
+
 test("surfaces a child death and retries", async ({ page }) => {
   await page.getByRole("button", { name: /^新建会话/ }).click();
   const composer = page.getByPlaceholder(composerPlaceholder);

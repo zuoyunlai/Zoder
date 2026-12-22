@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { errorText as errorMessage } from "../../errors";
 import { RefreshCw, ScrollText, Trash2 } from "lucide-react";
+import { getPlatformCapabilities } from "../../platform/policy";
 import { useT } from "../../i18n";
 import {
   clearLogs,
@@ -56,8 +57,16 @@ export function LogSettings() {
   }
 
   useEffect(() => {
-    void refresh();
+    if (getPlatformCapabilities().desktop) void refresh();
   }, []);
+
+  if (!getPlatformCapabilities().desktop) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {t("诊断日志仅在桌面端可用")}
+      </p>
+    );
+  }
 
   return (
     <div className="space-y-4 text-sm">

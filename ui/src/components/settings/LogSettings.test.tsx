@@ -7,12 +7,13 @@ import {
   waitFor,
 } from "@testing-library/react";
 
-const { invokeMock } = vi.hoisted(() => ({
+const { invokeMock, isTauriMock } = vi.hoisted(() => ({
   invokeMock: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
+  isTauriMock: vi.fn(() => true),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
-  isTauri: () => true,
+  isTauri: isTauriMock,
   invoke: invokeMock,
 }));
 
@@ -20,6 +21,7 @@ import { LogSettings } from "./LogSettings";
 
 describe("LogSettings", () => {
   beforeEach(() => {
+    isTauriMock.mockReturnValue(true);
     invokeMock.mockReset();
     invokeMock.mockImplementation((command: string, args?: unknown) => {
       if (command === "list_logs") {
@@ -39,7 +41,21 @@ describe("LogSettings", () => {
     });
   });
 
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    isTauriMock.mockReset();
+  });
+
+  it("shows a desktop-only notice outside the desktop runtime", async () => {
+    isTauriMock.mockReturnValue(false);
+
+    render(<LogSettings />);
+
+    expect(
+      await screen.findByText("诊断日志仅在桌面端可用"),
+    ).toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
 
   it("lists logs and previews the newest", async () => {
     render(<LogSettings />);

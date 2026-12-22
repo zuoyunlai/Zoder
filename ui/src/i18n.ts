@@ -514,6 +514,8 @@ const EN: Record<string, string> = {
     "File snapshots are only available in the desktop app",
   "语音输入设置仅在桌面端可用":
     "Dictation settings are only available in the desktop app",
+  "诊断日志仅在桌面端可用":
+    "Diagnostic logs are only available in the desktop app",
   "供应商 ID 只能包含字母、数字、- 和 _":
     "Provider ID may only contain letters, digits, - and _",
   "显示名称不能为空": "Display name is required",
