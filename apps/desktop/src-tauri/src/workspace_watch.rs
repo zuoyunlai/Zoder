@@ -146,7 +146,7 @@ impl ChangeFilter {
     }
 
     fn interesting_paths(&self, buffer: &[u8], transferred: usize) -> Vec<String> {
-        if transferred < 12 {
+        if transferred < 12 || transferred > buffer.len() {
             return vec![String::new()];
         }
         let mut paths = Vec::new();
@@ -432,6 +432,10 @@ mod tests {
         let malformed = vec![0u8; 8];
         assert_eq!(
             filter.interesting_paths(&malformed, malformed.len()),
+            vec![String::new()]
+        );
+        assert_eq!(
+            filter.interesting_paths(&interesting[..4], interesting.len()),
             vec![String::new()]
         );
 
