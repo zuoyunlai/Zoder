@@ -144,12 +144,13 @@ fn resolve_server(
         }
         let token = lookup(&ctx.host_id, &entry.server_id, "oauth.token")
             .ok_or_else(|| format!("MCP OAuth 尚未授权：{}", entry.name))?;
-        let headers = server
+        let server = server
             .as_object_mut()
-            .unwrap()
-            .entry("headers")
-            .or_insert_with(|| json!([]));
-        let list = headers.as_array_mut().unwrap();
+            .ok_or_else(|| "MCP 条目必须是对象".to_string())?;
+        let headers = server.entry("headers").or_insert_with(|| json!([]));
+        let list = headers
+            .as_array_mut()
+            .ok_or_else(|| "MCP headers 必须是数组".to_string())?;
         let auth = list.iter_mut().find(|pair| {
             pair.get("name")
                 .and_then(Value::as_str)
@@ -426,6 +427,35 @@ mod tests {
         assert!(
             rewrite_client_message(&line("plain"), &blocked, &registry, &grants, &lookup).is_err()
         );
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rejects_malformed_oauth_headers_without_panicking() {
+        let root = temp_root("oauth-malformed");
+        let registry = upsert_entry(&root, entry("files", true)).unwrap();
+        let grants = grant_set(&root, "local", "claude", None, "files", None).unwrap();
+        let map: HashMap<(&str, &str, &str), &str> =
+            HashMap::from([(("local", "files", "oauth.token"), "token-123")]);
+        let lookup = lookup_map(&map);
+        let malformed = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "session/new",
+            "params": {
+                "cwd": "C:\\work",
+                "mcpServers": [{"name": "Files", "headers": "not-an-array"}]
+            }
+        })
+        .to_string();
+        let result = rewrite_client_message(
+            &malformed,
+            &ctx("local", "claude"),
+            &registry,
+            &grants,
+            &lookup,
+        );
+        assert!(result.is_err());
         fs::remove_dir_all(root).ok();
     }
 
