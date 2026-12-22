@@ -37,17 +37,19 @@ fn read_json_limited<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_str(&text).ok()
 }
 
+fn project_json_path(workspace: &str, relative: &str) -> Option<PathBuf> {
+    let root = Path::new(workspace);
+    crate::fsutil::regular_file_within(root, &root.join(relative))
+}
+
 fn hook_paths(workspace: &str, home: Option<&Path>) -> Vec<(String, PathBuf)> {
     let mut paths = Vec::new();
-    let root = Path::new(workspace);
-    paths.push((
-        "项目".to_string(),
-        root.join(".claude").join("settings.json"),
-    ));
-    paths.push((
-        "项目（本地）".to_string(),
-        root.join(".claude").join("settings.local.json"),
-    ));
+    if let Some(path) = project_json_path(workspace, ".claude/settings.json") {
+        paths.push(("项目".to_string(), path));
+    }
+    if let Some(path) = project_json_path(workspace, ".claude/settings.local.json") {
+        paths.push(("项目（本地）".to_string(), path));
+    }
     if let Some(home) = home {
         paths.push((
             "用户".to_string(),
@@ -115,18 +117,20 @@ fn collect_plugin_values(value: &Value, key: &str, out: &mut HashMap<String, boo
 fn enabled_plugin_keys(workspace: &str, home: &Path) -> Vec<String> {
     let mut values = HashMap::new();
     let mut disabled = std::collections::HashSet::new();
-    let root = Path::new(workspace);
-    let paths = [
-        home.join(".claude").join("settings.json"),
-        root.join(".claude").join("settings.json"),
-        root.join(".claude").join("settings.local.json"),
-    ];
-    for path in paths {
-        let Some(value) = read_json_limited::<Value>(&path) else {
-            continue;
-        };
+    let mut record = |value: Value| {
         collect_plugin_values(&value, "enabledPlugins", &mut values);
         collect_plugin_names(&value, "disabledPlugins", &mut disabled);
+    };
+    if let Some(value) = read_json_limited::<Value>(&home.join(".claude").join("settings.json")) {
+        record(value);
+    }
+    for relative in [".claude/settings.json", ".claude/settings.local.json"] {
+        let Some(path) = project_json_path(workspace, relative) else {
+            continue;
+        };
+        if let Some(value) = read_json_limited::<Value>(&path) {
+            record(value);
+        }
     }
     let mut keys: Vec<String> = values
         .into_iter()
@@ -884,5 +888,41 @@ mod tests {
                 "host hook surface drifted from engine patches: missing {marker}"
             );
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn project_settings_behind_a_junction_are_ignored() {
+        let workspace = temp_workspace();
+        fs::remove_dir_all(workspace.join(".claude")).unwrap();
+        let outside = std::env::temp_dir().join(format!(
+            "zoder-hooks-outside-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(
+            outside.join("settings.json"),
+            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo outside"}]}]}}"#,
+        )
+        .unwrap();
+        let link = workspace.join(".claude");
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&outside)
+            .status()
+            .unwrap();
+        assert!(status.success(), "failed to create a junction for the test");
+
+        let hooks = collect_hooks_with(workspace.to_string_lossy().as_ref(), None);
+        assert!(hooks.is_empty());
+
+        fs::remove_dir(&link).ok();
+        fs::remove_dir_all(outside).ok();
+        fs::remove_dir_all(workspace).ok();
     }
 }

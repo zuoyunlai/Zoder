@@ -41,6 +41,23 @@ pub(crate) fn read_capped(path: &Path, max_bytes: usize) -> io::Result<CappedRea
     Ok(CappedRead::Loaded(bytes))
 }
 
+/// Returns the canonical path of `path` when it is a regular file (not a
+/// symbolic link) whose real location is inside `root`. Used for workspace
+/// config discovery so a checked-in link cannot point at data outside the
+/// workspace.
+pub(crate) fn regular_file_within(root: &Path, path: &Path) -> Option<std::path::PathBuf> {
+    let metadata = fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return None;
+    }
+    let root = root.canonicalize().ok()?;
+    if !root.is_dir() {
+        return None;
+    }
+    let canonical = path.canonicalize().ok()?;
+    canonical.starts_with(&root).then_some(canonical)
+}
+
 pub(crate) fn backup_corrupt(path: &Path, backup: &Path) -> io::Result<()> {
     if fs::rename(path, backup).is_ok() {
         return Ok(());

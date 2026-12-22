@@ -139,18 +139,29 @@ fn read_agent(path: &Path, global: bool) -> Option<ClaudeAgentInfo> {
     })
 }
 
-fn collect_from_dir(dir: &Path, global: bool, out: &mut Vec<ClaudeAgentInfo>) {
+fn collect_from_dir(
+    dir: &Path,
+    global: bool,
+    workspace_root: Option<&Path>,
+    out: &mut Vec<ClaudeAgentInfo>,
+) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     let mut paths: Vec<PathBuf> = entries
         .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_file()
-                && path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+            {
+                return None;
+            }
+            match workspace_root {
+                Some(root) => crate::fsutil::regular_file_within(root, &path),
+                None => path.is_file().then_some(path),
+            }
         })
         .collect();
     paths.sort();
@@ -166,15 +177,22 @@ fn collect_from_dir(dir: &Path, global: bool, out: &mut Vec<ClaudeAgentInfo>) {
 
 fn collect_with(workspace: &str, home: Option<&Path>) -> Vec<ClaudeAgentInfo> {
     let mut project = Vec::new();
+    let project_root = Path::new(workspace);
     collect_from_dir(
-        &Path::new(workspace).join(".claude").join("agents"),
+        &project_root.join(".claude").join("agents"),
         false,
+        Some(project_root),
         &mut project,
     );
 
     let mut global = Vec::new();
     if let Some(home) = home {
-        collect_from_dir(&home.join(".claude").join("agents"), true, &mut global);
+        collect_from_dir(
+            &home.join(".claude").join("agents"),
+            true,
+            None,
+            &mut global,
+        );
     }
 
     let project_names: Vec<&str> = project.iter().map(|agent| agent.name.as_str()).collect();
@@ -320,6 +338,42 @@ mod tests {
         assert_eq!(agents.len(), 1);
         assert_eq!(agents[0].name, "small");
 
+        fs::remove_dir_all(workspace).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn project_agents_behind_a_junction_are_ignored() {
+        let workspace = temp_workspace();
+        fs::remove_dir_all(workspace.join(".claude")).unwrap();
+        let outside = std::env::temp_dir().join(format!(
+            "zoder-agents-outside-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(outside.join("agents")).unwrap();
+        fs::write(
+            outside.join("agents/escape.md"),
+            "---\nname: escape\ndescription: Outside\n---\n",
+        )
+        .unwrap();
+        let link = workspace.join(".claude");
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&outside)
+            .status()
+            .unwrap();
+        assert!(status.success(), "failed to create a junction for the test");
+
+        let agents = collect_with(workspace.to_str().unwrap(), None);
+        assert!(agents.is_empty());
+
+        fs::remove_dir(&link).ok();
+        fs::remove_dir_all(outside).ok();
         fs::remove_dir_all(workspace).ok();
     }
 }
