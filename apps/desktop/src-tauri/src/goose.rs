@@ -365,7 +365,24 @@ fn sweep_stale_temps(dir: &Path) {
     }
 }
 
-pub const SKILL_BOOTSTRAP: &str = r#"# 技能使用规则
+pub const MAX_GOOSE_CONFIG_BYTES: usize = 1024 * 1024;
+
+fn read_config_text(path: &Path) -> io::Result<String> {
+    match crate::fsutil::read_capped(path, MAX_GOOSE_CONFIG_BYTES) {
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => String::from_utf8(bytes)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
+        Ok(crate::fsutil::CappedRead::TooLarge) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "配置文件超过 1 MiB",
+        )),
+        Ok(crate::fsutil::CappedRead::Missing) => {
+            Err(io::Error::new(io::ErrorKind::NotFound, "配置文件不存在"))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+const SKILL_BOOTSTRAP: &str = r#"# 技能使用规则
 
 <EXTREMELY_IMPORTANT>
 你有可用的技能（skills）。在开始任何实现、修改文件或执行命令之前，必须先检查是否有适用的技能；只要有 1% 的可能适用，就必须先调用 load_skill 加载它，再行动。
@@ -436,7 +453,7 @@ fn write_provider_preset(path: &Path, defaults: &str) -> io::Result<()> {
         return crate::fsutil::atomic_write(path, defaults.as_bytes());
     }
 
-    let text = match std::fs::read_to_string(path) {
+    let text = match read_config_text(path) {
         Ok(text) => text,
         Err(error) => {
             crate::log_error!(
@@ -814,7 +831,7 @@ const PROVIDER_ID_RENAMES: &[(&str, &str)] = &[
 ];
 
 fn migrate_config_provider(path: &Path) -> io::Result<()> {
-    let text = match std::fs::read_to_string(path) {
+    let text = match read_config_text(path) {
         Ok(text) => text,
         Err(error) => {
             crate::log_error!("goose", "failed to read config {}: {error}", path.display());
@@ -852,7 +869,7 @@ fn yaml_list_names(content: &str) -> Vec<String> {
 }
 
 fn ensure_context_files(path: &Path) -> io::Result<()> {
-    let text = std::fs::read_to_string(path)?;
+    let text = read_config_text(path)?;
     let required = [".goosehints", "AGENTS.md", "CLAUDE.md"];
     let mut changed = false;
     let mut found = false;
@@ -1087,7 +1104,7 @@ fn write_capabilities(path: &Path) -> io::Result<()> {
         return crate::fsutil::atomic_write(path, CAPABILITIES_JSON.as_bytes());
     }
 
-    let text = match std::fs::read_to_string(path) {
+    let text = match read_config_text(path) {
         Ok(text) => text,
         Err(error) => {
             crate::log_error!(
@@ -1656,5 +1673,14 @@ mod tests {
 
         assert!(!sidecar_health_ok(port, "test-token"));
         let _ = server.join();
+    }
+
+    #[test]
+    fn rejects_an_oversized_goose_config_file() {
+        let root = temp_root();
+        let path = root.join("config.yaml");
+        fs::write(&path, vec![b'x'; MAX_GOOSE_CONFIG_BYTES + 1]).unwrap();
+        assert!(ensure_context_files(&path).is_err());
+        fs::remove_dir_all(root).ok();
     }
 }
