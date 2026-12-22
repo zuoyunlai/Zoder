@@ -1,9 +1,13 @@
 use crate::goose::BackendState;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use tauri::State;
+
+const MAX_CONFIG_BYTES: usize = 1024 * 1024;
+const MAX_PROMPT_BYTES: usize = 1024 * 1024;
 
 const PROMPTS: [(&str, &str, &str); 10] = [
     (
@@ -110,6 +114,28 @@ pub(crate) fn config_path(state: &BackendState) -> PathBuf {
     config_dir(state).join("config.yaml")
 }
 
+pub(crate) fn read_config_text(path: &Path) -> io::Result<String> {
+    match crate::fsutil::read_capped(path, MAX_CONFIG_BYTES) {
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => String::from_utf8(bytes)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
+        Ok(crate::fsutil::CappedRead::TooLarge) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "配置文件超过 1 MiB",
+        )),
+        Ok(crate::fsutil::CappedRead::Missing) => {
+            Err(io::Error::new(io::ErrorKind::NotFound, "配置文件不存在"))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn read_prompt_override(path: &Path) -> Option<String> {
+    match crate::fsutil::read_capped(path, MAX_PROMPT_BYTES) {
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => String::from_utf8(bytes).ok(),
+        _ => None,
+    }
+}
+
 pub(crate) fn read_value(content: &str, key: &str) -> String {
     let prefix = format!("{key}:");
     for line in content.lines() {
@@ -127,7 +153,7 @@ pub(crate) fn read_value(content: &str, key: &str) -> String {
 pub fn read_engine_settings(
     state: State<'_, BackendState>,
 ) -> Result<BTreeMap<String, String>, String> {
-    let content = std::fs::read_to_string(config_path(&state)).map_err(|e| e.to_string())?;
+    let content = read_config_text(&config_path(&state)).map_err(|e| e.to_string())?;
     Ok(schema()
         .settings
         .iter()
@@ -215,8 +241,7 @@ pub fn save_engine_setting(
     }
     validate_setting_value(&key, &value)?;
     let path = config_path(&state);
-    let content =
-        std::fs::read_to_string(&path).map_err(|error| format!("无法读取配置：{error}"))?;
+    let content = read_config_text(&path).map_err(|error| format!("无法读取配置：{error}"))?;
     let output = update_setting_content(&content, &key, &value);
     crate::fsutil::atomic_write(&path, output.as_bytes()).map_err(|error| error.to_string())
 }
@@ -227,7 +252,7 @@ pub fn list_prompts(state: State<'_, BackendState>) -> Vec<PromptFile> {
     PROMPTS
         .iter()
         .map(|(name, description, builtin)| {
-            let override_content = std::fs::read_to_string(dir.join(name)).ok();
+            let override_content = read_prompt_override(&dir.join(name));
             let customized = override_content.is_some();
             PromptFile {
                 name: (*name).to_string(),
@@ -247,6 +272,9 @@ pub fn save_prompt(
 ) -> Result<(), String> {
     if !PROMPTS.iter().any(|(prompt, _, _)| *prompt == name) {
         return Err("不支持的提示词".to_string());
+    }
+    if content.len() > MAX_PROMPT_BYTES {
+        return Err("提示词超过 1 MiB".to_string());
     }
     let dir = config_dir(&state).join("prompts");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -386,5 +414,23 @@ mod tests {
         assert!(validate_setting_value("TYPESAFE_API_STYLE", "other").is_err());
         assert!(validate_setting_value("TYPESAFE_BASE_URL", "ftp://example.com").is_err());
         assert!(validate_setting_value("GOOSE_MAX_TURNS", "0").is_err());
+    }
+
+    #[test]
+    fn rejects_oversized_config_and_prompt_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "zoder-engine-settings-{}-{}",
+            std::process::id(),
+            crate::goose::generate_token()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("config.yaml");
+        std::fs::write(&config, vec![b'x'; MAX_CONFIG_BYTES + 1]).unwrap();
+        assert!(read_config_text(&config).is_err());
+
+        let prompt = dir.join("system.md");
+        std::fs::write(&prompt, vec![b'x'; MAX_PROMPT_BYTES + 1]).unwrap();
+        assert!(read_prompt_override(&prompt).is_none());
+        std::fs::remove_dir_all(dir).ok();
     }
 }

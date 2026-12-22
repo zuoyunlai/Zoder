@@ -81,6 +81,24 @@ const RESERVED_API_KEY_ENVS: &[&str] = &[
     "ZODER_SECRET_ENV_NAMES",
 ];
 
+const MAX_PROVIDER_FILE_BYTES: usize = 1024 * 1024;
+
+fn read_provider_text(path: &std::path::Path) -> std::io::Result<String> {
+    match crate::fsutil::read_capped(path, MAX_PROVIDER_FILE_BYTES) {
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => String::from_utf8(bytes)
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error)),
+        Ok(crate::fsutil::CappedRead::TooLarge) => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "供应商配置文件超过 1 MiB",
+        )),
+        Ok(crate::fsutil::CappedRead::Missing) => Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "供应商配置文件不存在",
+        )),
+        Err(error) => Err(error),
+    }
+}
+
 fn config_dir() -> Result<PathBuf, String> {
     Ok(crate::data_root()?
         .join("goose-home")
@@ -213,7 +231,7 @@ pub fn list_providers() -> Result<Vec<ProviderSummary>, String> {
         }
         let file = entry.file_name().to_string_lossy().into_owned();
         let short = preset_for_file(&file).map(|(short, _)| short);
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok(text) = read_provider_text(&path) else {
             continue;
         };
         let Ok(value) = serde_json::from_str::<Value>(&text) else {
@@ -403,7 +421,7 @@ fn validate_api_key_env(
         if current_path.is_some_and(|current| current == path) {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok(text) = read_provider_text(&path) else {
             continue;
         };
         let Ok(value) = serde_json::from_str::<Value>(&text) else {
@@ -450,7 +468,7 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
             }
             let path = provider_path(directory, id);
             if path.exists() {
-                let usable = std::fs::read_to_string(&path)
+                let usable = read_provider_text(&path)
                     .ok()
                     .and_then(|text| serde_json::from_str::<Value>(&text).ok())
                     .and_then(|value| value.get("name").and_then(Value::as_str).map(|_| ()))
@@ -474,7 +492,7 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
         input.api_key_env.trim(),
     )?;
     let mut value: Value = if path.exists() && !overwrite_invalid {
-        let text = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
+        let text = read_provider_text(&path).map_err(|error| error.to_string())?;
         serde_json::from_str(&text).map_err(|error| error.to_string())?
     } else {
         json!({
@@ -1060,6 +1078,15 @@ mod tests {
         assert_eq!(summary.models[0].name, "ok-model");
         assert_eq!(summary.models[0].context_limit, Some(4096));
 
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn rejects_an_oversized_provider_file() {
+        let dir = temp_dir();
+        let path = dir.join("huge.json");
+        std::fs::write(&path, vec![b'x'; MAX_PROVIDER_FILE_BYTES + 1]).unwrap();
+        assert!(read_provider_text(&path).is_err());
         std::fs::remove_dir_all(dir).ok();
     }
 }

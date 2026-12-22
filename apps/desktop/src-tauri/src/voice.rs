@@ -42,7 +42,8 @@ fn validate_model(value: &str) -> Result<(), String> {
 
 #[tauri::command]
 pub fn read_voice_settings(state: State<'_, BackendState>) -> Result<VoiceSettings, String> {
-    let content = std::fs::read_to_string(engine_settings::config_path(&state)).unwrap_or_default();
+    let content = engine_settings::read_config_text(&engine_settings::config_path(&state))
+        .unwrap_or_default();
     Ok(VoiceSettings {
         base_url: engine_settings::read_value(&content, BASE_URL_KEY),
         model: engine_settings::read_value(&content, MODEL_KEY),
@@ -59,7 +60,11 @@ pub fn save_voice_settings(
     validate_base_url(&base_url)?;
     validate_model(&model)?;
     let path = engine_settings::config_path(&state);
-    let mut content = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut content = match engine_settings::read_config_text(&path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("无法读取配置：{error}")),
+    };
     content = engine_settings::update_setting_content(&content, BASE_URL_KEY, base_url.trim());
     content = engine_settings::update_setting_content(&content, MODEL_KEY, model.trim());
     crate::fsutil::atomic_write(&path, content.as_bytes()).map_err(|error| error.to_string())
