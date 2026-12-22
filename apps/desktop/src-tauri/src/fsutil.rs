@@ -73,6 +73,27 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     result
 }
 
+/// Copies `source` to `destination` through a unique temp file in the same
+/// directory, syncing before the atomic rename. Forced-undo backups use this so
+/// a large user file is streamed instead of read into one `Vec<u8>`.
+pub fn atomic_copy(source: &Path, destination: &Path) -> io::Result<()> {
+    let parent = destination.parent().unwrap_or_else(|| Path::new("."));
+    let name = destination
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("file");
+    let temp = parent.join(format!("{name}.{}.tmp", crate::goose::generate_token()));
+    let result = (|| {
+        let mut input = File::open(source)?;
+        let mut output = File::create(&temp)?;
+        io::copy(&mut input, &mut output)?;
+        output.sync_all()?;
+        fs::rename(&temp, destination)
+    })();
+    let _ = fs::remove_file(&temp);
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,6 +224,32 @@ mod tests {
             read_capped(&path, 7).unwrap(),
             CappedRead::TooLarge
         ));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn atomic_copy_streams_and_replaces_without_leaving_temp_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "zoder-fsutil-copy-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source.bin");
+        let destination = dir.join("destination.bin");
+        let data = vec![b'z'; 256 * 1024];
+        fs::write(&source, &data).unwrap();
+        fs::write(&destination, b"old").unwrap();
+
+        atomic_copy(&source, &destination).unwrap();
+        assert_eq!(fs::read(&destination).unwrap(), data);
+        assert!(!fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().ends_with(".tmp")));
         fs::remove_dir_all(dir).ok();
     }
 }

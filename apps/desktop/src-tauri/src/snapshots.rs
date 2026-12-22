@@ -1096,14 +1096,12 @@ fn undo_store(
             let backup = store
                 .overwrite_dir(&checkpoint.id)
                 .join(file.path.replace('/', std::path::MAIN_SEPARATOR_STR));
-            let bytes = fs::read(&target)
-                .map_err(|error| format!("无法读取覆盖前文件 {}：{error}", file.path))?;
             let parent = backup
                 .parent()
                 .ok_or_else(|| format!("覆盖前备份路径无效：{}", file.path))?;
             fs::create_dir_all(parent)
                 .map_err(|error| format!("无法创建覆盖前备份目录 {}：{error}", file.path))?;
-            crate::fsutil::atomic_write(&backup, &bytes)
+            crate::fsutil::atomic_copy(&target, &backup)
                 .map_err(|error| format!("无法备份覆盖前文件 {}：{error}", file.path))?;
         }
         if file.status == "merge" {
@@ -1250,8 +1248,10 @@ mod tests {
     use super::*;
 
     fn unique_root() -> PathBuf {
+        static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         std::env::temp_dir().join(format!(
-            "zoder-snapshots-{}-{}",
+            "zoder-snapshots-{}-{}-{sequence}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -1671,5 +1671,25 @@ mod tests {
             merge_three_way(base, ours, theirs).as_deref(),
             Some("a\r\nB\r\nc\r\n")
         );
+    }
+
+    #[test]
+    fn forced_undo_streams_the_backup_of_an_oversized_conflict() {
+        let (root, store) = test_store();
+        write(&store, "a.txt", "base\n");
+        let id = checkpoint_store(&store, "s1").unwrap();
+        write(&store, "a.txt", "agent\n");
+        finish_store(&store, "s1", &id).unwrap();
+        let grown = vec![b'x'; (MAX_SNAPSHOT_BYTES + 1024) as usize];
+        fs::write(store.work_tree.join("a.txt"), &grown).unwrap();
+
+        let result = undo_store(&store, "s1", None, true).unwrap();
+        assert_eq!(result.restored, 1);
+        assert_eq!(read(&store, "a.txt"), "base\n");
+        assert_eq!(
+            fs::read(store.overwrite_dir(&id).join("a.txt")).unwrap(),
+            grown
+        );
+        fs::remove_dir_all(root).ok();
     }
 }
