@@ -52,6 +52,7 @@ pub struct ProjectionBinding {
 }
 
 pub const MAX_BINDINGS: usize = 128;
+const MAX_SKILL_BYTES: usize = 512 * 1024;
 
 pub fn validate_binding(binding: &ProjectionBinding) -> Result<(), String> {
     if !valid_skill_name(&binding.host_id) || !valid_skill_name(&binding.backend_id) {
@@ -184,7 +185,7 @@ pub fn copy_skill_to_remote(
     {
         return Err("规范技能路径包含链接，拒绝复制".to_string());
     }
-    let bytes = fs::read(&source).map_err(|error| format!("规范技能不存在：{error}"))?;
+    let bytes = read_canonical_skill(&source)?;
     let text = String::from_utf8(bytes).map_err(|_| "规范技能不是有效的 UTF-8 文本".to_string())?;
     if contains_secret_marker(&text) {
         return Err("技能内容包含秘密或秘密引用，不能复制到远端".to_string());
@@ -294,6 +295,15 @@ pub fn canonical_skill_path(workspace: &Path, name: &str) -> PathBuf {
         .join("SKILL.md")
 }
 
+fn read_canonical_skill(path: &Path) -> Result<Vec<u8>, String> {
+    match crate::fsutil::read_capped(path, MAX_SKILL_BYTES) {
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => Ok(bytes),
+        Ok(crate::fsutil::CappedRead::TooLarge) => Err("规范技能超过 512 KiB 上限".to_string()),
+        Ok(crate::fsutil::CappedRead::Missing) => Err("规范技能不存在".to_string()),
+        Err(error) => Err(format!("规范技能不存在：{error}")),
+    }
+}
+
 fn manifest_path(workspace: &Path, target: &str) -> PathBuf {
     workspace.join(target).join(MANIFEST_NAME)
 }
@@ -316,26 +326,21 @@ fn quarantine_corrupt_manifest(path: &Path) {
 /// empty one after being quarantined next to the original, so existing copies
 /// are treated as foreign/Left alone rather than ever being overwritten.
 fn load_manifest(path: &Path) -> Result<ProjectionManifest, String> {
-    match fs::read(path) {
-        Ok(bytes) => {
-            if bytes.len() > crate::persist::DEFAULT_MAX_BYTES {
-                return Err("技能投影 manifest 过大".to_string());
-            }
-            let parsed = serde_json::from_slice::<ProjectionManifest>(&bytes)
-                .ok()
-                .filter(|manifest| manifest.version == MANIFEST_VERSION);
-            match parsed {
-                Some(manifest) => Ok(manifest),
-                None => {
-                    quarantine_corrupt_manifest(path);
-                    Ok(ProjectionManifest::default())
-                }
-            }
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+    let bytes = match crate::fsutil::read_capped(path, crate::persist::DEFAULT_MAX_BYTES) {
+        Ok(crate::fsutil::CappedRead::Missing) => return Ok(ProjectionManifest::default()),
+        Ok(crate::fsutil::CappedRead::TooLarge) => return Err("技能投影 manifest 过大".to_string()),
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
+        Err(error) => return Err(format!("无法读取技能投影 manifest：{error}")),
+    };
+    let parsed = serde_json::from_slice::<ProjectionManifest>(&bytes)
+        .ok()
+        .filter(|manifest| manifest.version == MANIFEST_VERSION);
+    match parsed {
+        Some(manifest) => Ok(manifest),
+        None => {
+            quarantine_corrupt_manifest(path);
             Ok(ProjectionManifest::default())
         }
-        Err(error) => Err(format!("无法读取技能投影 manifest：{error}")),
     }
 }
 
@@ -444,7 +449,7 @@ pub fn plan_update_with_options(
         return Err("工作区未受信任，不能投影技能".to_string());
     }
     let canonical = canonical_skill_path(workspace, name);
-    let bytes = fs::read(&canonical).map_err(|error| format!("规范技能不存在：{error}"))?;
+    let bytes = read_canonical_skill(&canonical)?;
     let canonical_hash = sha256_hex(&bytes);
     let relative_file = format!("{name}/SKILL.md");
     let mut entries = Vec::new();
@@ -511,12 +516,13 @@ pub fn plan_update_with_options(
                     Some("目标路径是符号链接".to_string()),
                 )
             } else {
-                match fs::read(&target_file) {
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                        (PlanAction::WillUpdate, None)
-                    }
-                    Err(_) => (PlanAction::LeftAlone, Some("无法读取目标文件".to_string())),
-                    Ok(current) => {
+                match crate::fsutil::read_capped(&target_file, MAX_SKILL_BYTES) {
+                    Ok(crate::fsutil::CappedRead::Missing) => (PlanAction::WillUpdate, None),
+                    Ok(crate::fsutil::CappedRead::TooLarge) => (
+                        PlanAction::LeftAlone,
+                        Some("目标文件超过 512 KiB 上限".to_string()),
+                    ),
+                    Ok(crate::fsutil::CappedRead::Loaded(current)) => {
                         let current_hash = sha256_hex(&current);
                         if current_hash == canonical_hash {
                             (PlanAction::NoChange, None)
@@ -531,6 +537,7 @@ pub fn plan_update_with_options(
                             )
                         }
                     }
+                    Err(_) => (PlanAction::LeftAlone, Some("无法读取目标文件".to_string())),
                 }
             };
         entries.push(PlanEntry {
@@ -698,8 +705,7 @@ pub fn apply_plan_with_options(
     if plan.digest != expected_digest {
         return Err("Changed since you reviewed it".to_string());
     }
-    let canonical = fs::read(canonical_skill_path(workspace, name))
-        .map_err(|error| format!("规范技能不存在：{error}"))?;
+    let canonical = read_canonical_skill(&canonical_skill_path(workspace, name))?;
     let mut updated = 0;
     let mut linked = 0;
     let mut fallback_copied = 0;
@@ -829,10 +835,10 @@ pub fn remove_skill(workspace: &Path, name: &str) -> Result<RemoveOutcome, Strin
             continue;
         };
         let target_file = workspace.join(target).join(&relative_file);
-        let untouched = fs::read(&target_file)
-            .ok()
-            .map(|bytes| sha256_hex(&bytes) == recorded)
-            .unwrap_or(false);
+        let untouched = matches!(
+            crate::fsutil::read_capped(&target_file, MAX_SKILL_BYTES),
+            Ok(crate::fsutil::CappedRead::Loaded(bytes)) if sha256_hex(&bytes) == recorded
+        );
         if untouched
             && !is_symlink(&target_file)
             && !has_link_in_chain(workspace, &Path::new(target).join(&relative_file))
@@ -935,14 +941,14 @@ pub fn sync_zoder_stub(
             {
                 continue;
             }
-            let unchanged_owned = match fs::read(&target_file) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
-                Ok(current) => {
+            let unchanged_owned = match crate::fsutil::read_capped(&target_file, MAX_SKILL_BYTES) {
+                Ok(crate::fsutil::CappedRead::Missing) => true,
+                Ok(crate::fsutil::CappedRead::Loaded(current)) => {
                     let current_hash = sha256_hex(&current);
                     current_hash == content_hash
                         || recorded.as_deref() == Some(current_hash.as_str())
                 }
-                Err(_) => false,
+                Ok(crate::fsutil::CappedRead::TooLarge) | Err(_) => false,
             };
             if !unchanged_owned {
                 continue;
@@ -958,10 +964,11 @@ pub fn sync_zoder_stub(
             save_manifest(&manifest_file, &manifest)?;
             projected += 1;
         } else if let Some(recorded_hash) = recorded {
-            let untouched = fs::read(&target_file)
-                .ok()
-                .map(|bytes| sha256_hex(&bytes) == recorded_hash)
-                .unwrap_or(false);
+            let untouched = matches!(
+                crate::fsutil::read_capped(&target_file, MAX_SKILL_BYTES),
+                Ok(crate::fsutil::CappedRead::Loaded(bytes))
+                    if sha256_hex(&bytes) == recorded_hash
+            );
             if untouched && !is_symlink(&target_file) {
                 fs::remove_file(&target_file).map_err(|error| error.to_string())?;
                 manifest.files.remove(&relative_file);
@@ -1662,6 +1669,35 @@ mod tests {
             fs::read_to_string(outside.join("SKILL.md")).unwrap(),
             "outside"
         );
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rejects_and_leaves_alone_oversized_skill_files() {
+        let root = temp_workspace("oversized-canonical");
+        fs::write(
+            canonical_skill_path(&root, "demo"),
+            vec![b'x'; MAX_SKILL_BYTES + 1],
+        )
+        .unwrap();
+        assert!(plan_update(&root, "demo", true)
+            .unwrap_err()
+            .contains("512 KiB"));
+        assert!(copy_skill_to_remote(&root, "demo", &root.join("remote")).is_err());
+        fs::remove_dir_all(root).ok();
+
+        let root = temp_workspace("oversized-target");
+        let target_file = root.join(".agents/skills/demo/SKILL.md");
+        fs::create_dir_all(target_file.parent().unwrap()).unwrap();
+        fs::write(&target_file, vec![b'y'; MAX_SKILL_BYTES + 1]).unwrap();
+        let plan = plan_update(&root, "demo", true).unwrap();
+        let agents = plan
+            .entries
+            .iter()
+            .find(|entry| entry.target == ".agents/skills")
+            .unwrap();
+        assert_eq!(agents.action, PlanAction::LeftAlone);
+        assert!(agents.reason.as_deref().unwrap().contains("512 KiB"));
         fs::remove_dir_all(root).ok();
     }
 }
