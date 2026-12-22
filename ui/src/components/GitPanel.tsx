@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { GitBranch, RefreshCw } from "lucide-react";
 import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
+import { getPlatformCapabilities } from "../platform/policy";
 import { logError } from "../log";
 import { useAppStore } from "../state/store";
 
@@ -40,7 +41,7 @@ export function GitPanel({ workspace }: { workspace: string }) {
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    if (!workspace) return;
+    if (!workspace || !getPlatformCapabilities().desktop) return;
     // The panel renders an empty state under a remote scope, but this effect-based
     // fetch is not gated by it, so a remount (or any caller that mounts the panel
     // outside the dock) still fired two commands the Rust side refuses (F-15).
@@ -117,6 +118,16 @@ export function GitPanel({ workspace }: { workspace: string }) {
       staged: false,
     },
   ].filter((group) => group.items.length > 0);
+
+  if (!getPlatformCapabilities().desktop) {
+    return (
+      <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+        <p role="status" className="text-sm text-muted-foreground">
+          {t("Git 面板仅在桌面端可用")}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

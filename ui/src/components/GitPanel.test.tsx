@@ -39,6 +39,7 @@ const invoke = vi.fn(async (command: string) => {
 });
 
 vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => true,
   invoke: (...args: unknown[]) => invoke(...(args as [string])),
 }));
 

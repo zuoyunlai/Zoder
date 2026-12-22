@@ -14,7 +14,7 @@ test("switches between right dock modes", async ({ page }) => {
   await expect(page.getByText("从这里开始", { exact: true })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Git", exact: true }).click();
-  await expect(page.getByLabel("刷新")).toBeVisible();
+  await expect(page.getByText("Git 面板仅在桌面端可用")).toBeVisible();
 
   await page.getByRole("button", { name: "代码变更", exact: true }).click();
   await expect(page.getByText("本轮还没有代码变更。")).toBeVisible();

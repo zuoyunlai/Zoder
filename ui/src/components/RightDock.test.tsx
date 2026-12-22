@@ -119,6 +119,15 @@ describe("RightDock shortcut hints", () => {
 });
 
 describe("RightDock browser mode", () => {
+  it("explains that the Git panel is desktop-only", () => {
+    render(<RightDock {...props} mode="git" onModeChange={() => {}} />);
+
+    expect(
+      screen.getByText("Git 面板仅在桌面端可用"),
+    ).toBeInTheDocument();
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
   it("sandboxes the preview frame", () => {
     render(
       <RightDock
