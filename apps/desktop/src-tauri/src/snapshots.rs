@@ -795,7 +795,9 @@ fn merge_undo_content(
     let Some(base_bytes) = blob_bytes(store, checkpoint_commit, path)? else {
         return Ok(None);
     };
-    let Ok(current_bytes) = fs::read(current_path) else {
+    let Ok(crate::fsutil::CappedRead::Loaded(current_bytes)) =
+        crate::fsutil::read_capped(current_path, MAX_SNAPSHOT_BYTES as usize)
+    else {
         return Ok(None);
     };
     let (Ok(end_text), Ok(base_text), Ok(current_text)) = (
@@ -1487,6 +1489,23 @@ mod tests {
             String::from_utf8_lossy(&git_ok(&store, &["ls-files", "-z"]).unwrap()).to_string();
         assert!(listing.contains("small.txt"));
         assert!(!listing.contains("big.bin"));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_file_that_grew_past_the_snapshot_cap_is_a_conflict_without_reading_it() {
+        let (root, store) = test_store();
+        write(&store, "a.txt", "base\n");
+        let id = checkpoint_store(&store, "s1").unwrap();
+        write(&store, "a.txt", "agent\n");
+        finish_store(&store, "s1", &id).unwrap();
+        let grown = vec![b'x'; (MAX_SNAPSHOT_BYTES + 1024) as usize];
+        fs::write(store.work_tree.join("a.txt"), &grown).unwrap();
+
+        let result = undo_store(&store, "s1", None, false).unwrap();
+        assert_eq!(result.restored, 0);
+        assert_eq!(result.kept, 1);
+        assert_eq!(fs::read(store.work_tree.join("a.txt")).unwrap(), grown);
         fs::remove_dir_all(root).ok();
     }
 

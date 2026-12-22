@@ -693,7 +693,9 @@ fn search_contents(
         if metadata.len() == 0 || metadata.len() > MAX_CONTENT_FILE_BYTES {
             continue;
         }
-        let Ok(bytes) = std::fs::read(entry.path()) else {
+        let Ok(crate::fsutil::CappedRead::Loaded(bytes)) =
+            crate::fsutil::read_capped(entry.path(), MAX_CONTENT_FILE_BYTES as usize)
+        else {
             continue;
         };
         if bytes.contains(&0) {
@@ -1225,6 +1227,22 @@ mod tests {
             .is_empty());
 
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn content_search_skips_files_over_the_size_cap() {
+        let root = temp_workspace();
+        let large = format!(
+            "needle\n{}",
+            "x".repeat((MAX_CONTENT_FILE_BYTES + 1) as usize)
+        );
+        std::fs::write(root.join("large.txt"), large).unwrap();
+        std::fs::write(root.join("small.txt"), "needle\n").unwrap();
+
+        let matches = search_contents(&root, "needle", 10, false).unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].path, "small.txt");
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[test]
