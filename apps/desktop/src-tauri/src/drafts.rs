@@ -14,6 +14,7 @@ const MAX_ATTACHMENT_TEXT_BYTES: usize = 512 * 1024;
 const MAX_ATTACHMENT_DATA_URL_BYTES: usize = 7_000_000;
 const MAX_ATTACHMENT_TOTAL_BYTES: usize = 12_000_000;
 const MAX_ATTACHMENT_NAME_CHARS: usize = 256;
+const MAX_DRAFT_FILE_BYTES: usize = 64 * 1024 * 1024;
 const DRAFT_FILE: &str = "drafts.json";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,10 +203,13 @@ fn backup_corrupt(path: &Path) {
 }
 
 fn load_file(path: &Path) -> Result<DraftFile, String> {
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(DraftFile::default())
+    let bytes = match crate::fsutil::read_capped(path, MAX_DRAFT_FILE_BYTES) {
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
+        Ok(crate::fsutil::CappedRead::Missing) => return Ok(DraftFile::default()),
+        Ok(crate::fsutil::CappedRead::TooLarge) => {
+            crate::log_warn!("drafts", "drafts file exceeds size cap; resetting");
+            backup_corrupt(path);
+            return Ok(DraftFile::default());
         }
         Err(error) => {
             crate::log_warn!("drafts", "read {:?}: {}", path, error);
@@ -223,6 +227,9 @@ fn load_file(path: &Path) -> Result<DraftFile, String> {
 
 fn write_file(path: &Path, file: &DraftFile) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(file).map_err(|error| error.to_string())?;
+    if bytes.len() > MAX_DRAFT_FILE_BYTES {
+        return Err("草稿文件超过 64 MB".to_string());
+    }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
@@ -516,6 +523,25 @@ mod tests {
 
         assert!(load_file(&path).is_err());
         assert!(path.is_dir());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn oversized_draft_file_is_backed_up_and_reset() {
+        let root = temp_root();
+        let path = drafts_path(&root);
+        let file = fs::File::create(&path).unwrap();
+        file.set_len((MAX_DRAFT_FILE_BYTES + 1) as u64).unwrap();
+        let state = DraftsState::default();
+
+        assert!(list(&state, &root).unwrap().is_empty());
+        assert!(fs::read_dir(&root).unwrap().flatten().any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("drafts.json.corrupt-")
+        }));
 
         let _ = fs::remove_dir_all(&root);
     }

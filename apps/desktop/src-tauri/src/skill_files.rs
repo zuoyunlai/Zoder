@@ -113,7 +113,14 @@ fn walk(
         if *total > MAX_TOTAL_BYTES {
             return Err("技能附属文件过大".to_string());
         }
-        let bytes = fs::read(&path).map_err(|error| error.to_string())?;
+        let bytes = match crate::fsutil::read_capped(&path, metadata.len() as usize) {
+            Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
+            Ok(crate::fsutil::CappedRead::TooLarge) => return Err("技能附属文件过大".to_string()),
+            Ok(crate::fsutil::CappedRead::Missing) => {
+                return Err(format!("无法读取 {}：文件不存在", path.display()))
+            }
+            Err(error) => return Err(error.to_string()),
+        };
         let relative = path
             .strip_prefix(root)
             .map_err(|error| error.to_string())?
