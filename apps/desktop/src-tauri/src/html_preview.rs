@@ -7,7 +7,7 @@ use std::io::Read;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 const MAX_HTML_BYTES: u64 = 5 * 1024 * 1024;
@@ -131,7 +131,14 @@ pub fn release_workspace_html(state: tauri::State<'_, HtmlState>) -> Result<(), 
 /// Serves exported app HTML from a ticket origin. The app bundle relies on
 /// inline scripts, which an iframe would not run under the main window CSP.
 fn app_preview_root() -> PathBuf {
-    std::env::temp_dir().join("zoder-app-preview")
+    static ROOT: OnceLock<PathBuf> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        std::env::temp_dir().join(format!(
+            "zoder-app-preview-{}",
+            crate::goose::generate_token()
+        ))
+    })
+    .clone()
 }
 
 /// Exported apps can contain session data; do not leave them behind in %TEMP%.
@@ -529,6 +536,15 @@ mod tests {
         assert!(get(port, &host, "/icon.svg").starts_with("HTTP/1.1 200 OK"));
 
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn app_preview_root_is_process_scoped() {
+        let root = app_preview_root();
+        assert!(root.starts_with(std::env::temp_dir()));
+        let name = root.file_name().unwrap().to_string_lossy();
+        assert!(name.starts_with("zoder-app-preview-"));
+        assert_ne!(name, "zoder-app-preview");
     }
 
     #[test]
