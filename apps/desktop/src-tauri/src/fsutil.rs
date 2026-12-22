@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 
 pub(crate) fn fnv_hex(value: &str) -> String {
@@ -9,6 +9,36 @@ pub(crate) fn fnv_hex(value: &str) -> String {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     format!("{hash:016x}")
+}
+
+/// Reads a file with a hard byte cap enforced on the bytes actually consumed.
+/// A metadata pre-check alone is racy: the file can grow between `metadata` and
+/// `fs::read`, and `fs::read` pre-allocates the whole file. Returns `Missing`
+/// for a missing file and `TooLarge` instead of returning oversized data.
+pub(crate) enum CappedRead {
+    Missing,
+    TooLarge,
+    Loaded(Vec<u8>),
+}
+
+pub(crate) fn read_capped(path: &Path, max_bytes: usize) -> io::Result<CappedRead> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(CappedRead::Missing),
+        Err(error) => return Err(error),
+    };
+    let expected = file
+        .metadata()
+        .ok()
+        .map(|metadata| metadata.len().min(max_bytes as u64) as usize)
+        .unwrap_or(0);
+    let mut bytes = Vec::with_capacity(expected);
+    let limit = (max_bytes as u64).saturating_add(1);
+    file.take(limit).read_to_end(&mut bytes)?;
+    if bytes.len() > max_bytes {
+        return Ok(CappedRead::TooLarge);
+    }
+    Ok(CappedRead::Loaded(bytes))
 }
 
 pub(crate) fn backup_corrupt(path: &Path, backup: &Path) -> io::Result<()> {
@@ -143,6 +173,36 @@ mod tests {
             .unwrap()
             .flatten()
             .any(|entry| entry.file_name().to_string_lossy().ends_with(".tmp")));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn read_capped_returns_missing_loaded_and_too_large() {
+        let dir = std::env::temp_dir().join(format!(
+            "zoder-fsutil-capped-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let missing = dir.join("missing.json");
+        assert!(matches!(
+            read_capped(&missing, 8).unwrap(),
+            CappedRead::Missing
+        ));
+
+        let path = dir.join("data.json");
+        fs::write(&path, b"12345678").unwrap();
+        assert!(matches!(
+            read_capped(&path, 8).unwrap(),
+            CappedRead::Loaded(bytes) if bytes == b"12345678"
+        ));
+        assert!(matches!(
+            read_capped(&path, 7).unwrap(),
+            CappedRead::TooLarge
+        ));
         fs::remove_dir_all(dir).ok();
     }
 }

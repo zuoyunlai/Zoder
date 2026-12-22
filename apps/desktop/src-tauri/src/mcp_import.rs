@@ -72,19 +72,14 @@ fn sanitize_id(name: &str) -> String {
 }
 
 fn read_limited(path: &Path) -> Result<Option<String>, String> {
-    match fs::metadata(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("无法读取 {}：{error}", path.display())),
-        Ok(meta) => {
-            if meta.len() as usize > MAX_CONFIG_BYTES {
-                return Err(format!("{} 超过大小上限", path.display()));
-            }
+    let bytes = match crate::fsutil::read_capped(path, MAX_CONFIG_BYTES) {
+        Ok(crate::fsutil::CappedRead::Missing) => return Ok(None),
+        Ok(crate::fsutil::CappedRead::TooLarge) => {
+            return Err(format!("{} 超过大小上限", path.display()))
         }
-    }
-    let bytes = fs::read(path).map_err(|error| format!("无法读取 {}：{error}", path.display()))?;
-    if bytes.len() > MAX_CONFIG_BYTES {
-        return Err(format!("{} 超过大小上限", path.display()));
-    }
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
+        Err(error) => return Err(format!("无法读取 {}：{error}", path.display())),
+    };
     String::from_utf8(bytes)
         .map(Some)
         .map_err(|_| format!("{} 不是有效的 UTF-8", path.display()))

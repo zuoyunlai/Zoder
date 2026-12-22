@@ -13,16 +13,12 @@ fn store_path(root: &std::path::Path, name: &str) -> Result<PathBuf, String> {
 
 fn read_at(root: &std::path::Path, name: &str) -> Result<String, String> {
     let path = store_path(root, name)?;
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok("null".to_string());
-        }
+    let bytes = match crate::fsutil::read_capped(&path, MAX_BYTES) {
+        Ok(crate::fsutil::CappedRead::Missing) => return Ok("null".to_string()),
+        Ok(crate::fsutil::CappedRead::TooLarge) => return Err("本地存储超过 4 MB".to_string()),
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
         Err(error) => return Err(format!("无法读取本地存储：{error}")),
     };
-    if bytes.len() > MAX_BYTES {
-        return Err("本地存储超过 4 MB".to_string());
-    }
     String::from_utf8(bytes).map_err(|_| "本地存储不是 UTF-8".to_string())
 }
 

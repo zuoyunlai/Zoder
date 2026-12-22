@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -134,18 +133,12 @@ pub(crate) fn load_file(path: &Path) -> Result<BackendsFile, String> {
         backup_corrupt(path);
         BackendsFile::default()
     };
-    if exceeds_cap(path) {
-        return Ok(corrupt("exceeds 64 KiB"));
-    }
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BackendsFile::default()),
+    let bytes = match crate::fsutil::read_capped(path, MAX_BYTES) {
+        Ok(crate::fsutil::CappedRead::Missing) => return Ok(BackendsFile::default()),
+        Ok(crate::fsutil::CappedRead::TooLarge) => return Ok(corrupt("exceeds 64 KiB")),
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
         Err(error) => return Err(format!("无法读取后端配置：{error}")),
     };
-    // Belt and braces: the file may have grown between `metadata` and `read`.
-    if bytes.len() > MAX_BYTES {
-        return Ok(corrupt("exceeds 64 KiB"));
-    }
     match serde_json::from_slice::<BackendsFile>(&bytes) {
         Ok(file) if file.version == BACKENDS_VERSION => Ok(file),
         Ok(file) => Ok(corrupt(&format!(

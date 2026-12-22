@@ -110,11 +110,11 @@ fn string_list(value: Option<&Value>) -> Vec<String> {
 }
 
 fn read_agent(path: &Path, global: bool) -> Option<ClaudeAgentInfo> {
-    let metadata = std::fs::metadata(path).ok()?;
-    if metadata.len() > MAX_AGENT_BYTES {
-        return None;
-    }
-    let text = std::fs::read_to_string(path).ok()?;
+    let bytes = match crate::fsutil::read_capped(path, MAX_AGENT_BYTES as usize).ok()? {
+        crate::fsutil::CappedRead::Loaded(bytes) => bytes,
+        crate::fsutil::CappedRead::Missing | crate::fsutil::CappedRead::TooLarge => return None,
+    };
+    let text = String::from_utf8(bytes).ok()?;
     let yaml = frontmatter(&text)?;
     let meta: AgentFrontmatter = serde_yaml::from_str(&yaml).ok()?;
     let fallback_name = path.file_stem()?.to_string_lossy().to_string();

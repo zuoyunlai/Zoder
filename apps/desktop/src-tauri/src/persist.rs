@@ -88,19 +88,18 @@ pub(crate) fn load_json<T: DeserializeOwned>(
     max_bytes: usize,
     corrupt_prefix: &str,
 ) -> Result<Option<T>, String> {
-    let metadata = match fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+    let bytes = match crate::fsutil::read_capped(path, max_bytes) {
+        Ok(crate::fsutil::CappedRead::Missing) => return Ok(None),
+        Ok(crate::fsutil::CappedRead::TooLarge) => {
+            return Err(format!(
+                "{} 超过大小上限（{} 字节）",
+                path.display(),
+                max_bytes
+            ))
+        }
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
         Err(error) => return Err(format!("无法读取 {}：{error}", path.display())),
     };
-    if metadata.len() > max_bytes as u64 {
-        return Err(format!(
-            "{} 超过大小上限（{} 字节）",
-            path.display(),
-            max_bytes
-        ));
-    }
-    let bytes = fs::read(path).map_err(|error| format!("无法读取 {}：{error}", path.display()))?;
     match serde_json::from_slice::<T>(&bytes) {
         Ok(value) => Ok(Some(value)),
         Err(error) => {
