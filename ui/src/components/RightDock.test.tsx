@@ -36,6 +36,7 @@ const props = {
 afterEach(() => {
   cleanup();
   invokeMock.mockReset();
+  isTauriMock.mockReturnValue(false);
   setFeatureEnabled("Terminal", false);
   resetAll();
 });
@@ -174,6 +175,7 @@ describe("RightDock side chat mode", () => {
 
 describe("RightDock companion mode", () => {
   it("renders the companion panel in companion mode", async () => {
+    isTauriMock.mockReturnValue(true);
     invokeMock.mockResolvedValue('<button data-choice="a">A</button>');
 
     render(<RightDock {...props} mode="companion" onModeChange={() => {}} />);
@@ -182,6 +184,7 @@ describe("RightDock companion mode", () => {
   });
 
   it("shows a hint when there is no companion screen", async () => {
+    isTauriMock.mockReturnValue(true);
     invokeMock.mockRejectedValue(new Error("not found"));
 
     render(<RightDock {...props} mode="companion" onModeChange={() => {}} />);
@@ -206,6 +209,7 @@ describe("RightDock companion mode", () => {
   });
 
   it("lets the companion iframe fill the dock", async () => {
+    isTauriMock.mockReturnValue(true);
     invokeMock.mockResolvedValue('<button data-choice="a">A</button>');
 
     render(<RightDock {...props} mode="companion" onModeChange={() => {}} />);

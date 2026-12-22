@@ -7,9 +7,15 @@ import {
   waitFor,
 } from "@testing-library/react";
 
-const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+const { invokeMock, isTauriMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn(),
+  isTauriMock: vi.fn(() => true),
+}));
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: invokeMock,
+  isTauri: isTauriMock,
+}));
 
 import { CompanionPanel } from "./CompanionPanel";
 import { COMPANION_SCREEN_PATH } from "../companion";
@@ -19,6 +25,8 @@ const html = '<button data-choice="a">方案 A</button>';
 afterEach(() => {
   cleanup();
   invokeMock.mockReset();
+  isTauriMock.mockReset();
+  isTauriMock.mockReturnValue(true);
 });
 
 function mockScreen() {
@@ -73,6 +81,17 @@ describe("CompanionPanel", () => {
       screen.getByRole("button", { name: "发送给智能体" }),
     );
     expect(send).toHaveBeenCalledWith("可视化选择：方案 A");
+  });
+
+  it("does not read the screen outside the desktop runtime", async () => {
+    isTauriMock.mockReturnValue(false);
+
+    const { container } = render(
+      <CompanionPanel workspace="G:\\work" revision={1} />,
+    );
+
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(invokeMock).not.toHaveBeenCalled();
   });
 
   it("renders nothing when the screen file is missing", async () => {

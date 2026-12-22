@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
 import {
   COMPANION_EVENTS_PATH,
@@ -24,6 +24,7 @@ function appendCompanionEvent(
   event: CompanionEvent,
 ): Promise<void> {
   const run = async () => {
+    if (!isTauri()) return;
     let existing = "";
     try {
       existing = await invoke<string>("read_workspace_file", {
@@ -57,7 +58,7 @@ export function CompanionPanel({
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   async function load() {
-    if (!workspace) {
+    if (!isTauri() || !workspace) {
       setScreen(null);
       return;
     }

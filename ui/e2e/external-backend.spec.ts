@@ -38,24 +38,33 @@ test("core chat works against a minimal stdio agent", async ({ page }) => {
   await expect(page.getByText("stdin-check完成")).toBeVisible();
 });
 
-test("goose-only surfaces stay hidden for a non-goose agent", async ({
-  page,
-}) => {
+test("goose-only surfaces hide after a -32601 probe", async ({ page }) => {
   await page.getByRole("button", { name: /^新建会话/ }).click();
 
   // Core conversation is usable ...
   await expect(page.getByPlaceholder(composerPlaceholder)).toBeVisible();
 
-  // ... while the MCP section is gated on the goose-only `tools` family
-  // (backendCapabilities: gooseExtension -> off unless agentInfo.name is
-  // "goose"). Its settings page swaps the editable list for UnsupportedNotice.
+  // Outside Tauri the workspace ledger and companion probes must not call IPC.
+  await expect(
+    page.getByText("Cannot read properties of undefined (reading 'invoke')"),
+  ).toHaveCount(0);
+
+  // A backend that omits `_meta.goose` is unknown, not hidden by name. Opening
+  // a goose-only settings page and issuing its action probes the capability;
+  // the fake answers -32601, so the action fails cleanly and the surface swaps
+  // to the unsupported notice on the same render.
   await page.keyboard.press("Control+k");
   const palette = page.getByRole("dialog", { name: "命令面板" });
-  await palette.getByLabel("搜索命令").fill("mcp");
+  await palette.getByLabel("搜索命令").fill("诊断");
   await palette.getByRole("option").first().click();
 
+  const generate = page.getByRole("button", { name: "生成摘要" });
+  await expect(generate).toBeEnabled();
+  await generate.click();
   await expect(page.getByText("当前后端不支持该功能")).toBeVisible();
-  await expect(page.getByText("还没有配置 MCP 服务器。")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "生成摘要" }),
+  ).toHaveCount(0);
 });
 
 test("surfaces a child death and retries", async ({ page }) => {

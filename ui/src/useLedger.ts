@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { parseLedger, type Ledger } from "./ledger";
 import { useT } from "./i18n";
 
@@ -16,7 +16,7 @@ export function useLedger(workspace: string | null, revision = 0) {
   useEffect(() => {
     let cancelled = false;
     setError(null);
-    if (!workspace) {
+    if (!isTauri() || !workspace) {
       setLedger(null);
       return;
     }

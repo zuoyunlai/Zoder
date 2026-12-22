@@ -6,7 +6,10 @@ import { setFeatureEnabled } from "../features";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: invokeMock,
+  isTauri: () => true,
+}));
 
 const progress: SubagentProgress = {
   state: "running",

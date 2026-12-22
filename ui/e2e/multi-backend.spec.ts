@@ -433,7 +433,11 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
     await composer.fill("shared prompt");
     await composer.press("Enter");
 
-    await expect(page.getByText(/并发修改风险/)).toBeVisible({ timeout: 10000 });
+    await expect(
+      page
+        .getByRole("status")
+        .filter({ hasText: "已选择共享同一工作区" }),
+    ).toBeVisible({ timeout: 10000 });
     const mock = await page.evaluate(() => {
       const state = (window as any).__mock;
       return {
@@ -468,7 +472,7 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
         },
         {
           threadId: "c1",
-          backendId: "codex",
+          backendId: "bundled",
           acpSessionId: "child-session",
           workspace: "C:\\",
           workspaceScope: "local",
@@ -486,7 +490,7 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
           {
             dispatchId: "d1",
             taskId: "t1",
-            backendId: "codex",
+            backendId: "bundled",
             threadId: "c1",
             attempt: 1,
           },

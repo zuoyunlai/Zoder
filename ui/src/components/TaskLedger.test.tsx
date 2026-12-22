@@ -1,9 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
+const { invokeMock, isTauriMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn(),
+  isTauriMock: vi.fn(() => true),
+}));
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: invokeMock,
+  isTauri: isTauriMock,
+}));
 
 import { TaskLedger } from "./TaskLedger";
 
@@ -36,6 +42,8 @@ const ledger = JSON.stringify({
 afterEach(() => {
   cleanup();
   invokeMock.mockReset();
+  isTauriMock.mockReset();
+  isTauriMock.mockReturnValue(true);
 });
 
 describe("TaskLedger", () => {
@@ -72,6 +80,17 @@ describe("TaskLedger", () => {
 
     await waitFor(() => expect(invokeMock).toHaveBeenCalled());
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("does not read the ledger outside the desktop runtime", async () => {
+    isTauriMock.mockReturnValue(false);
+
+    const { container } = render(
+      <TaskLedger workspace="G:\\work" revision={1} />,
+    );
+
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(invokeMock).not.toHaveBeenCalled();
   });
 
   it("shows a parse error for a malformed ledger", async () => {
