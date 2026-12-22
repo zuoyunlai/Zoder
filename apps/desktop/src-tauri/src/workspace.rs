@@ -20,6 +20,7 @@ const MAX_CONTENT_RESULTS: usize = 100;
 const MAX_CONTENT_FILES: usize = 2000;
 const MAX_CONTENT_VISITED: usize = 20_000;
 const MAX_CONTENT_FILE_BYTES: u64 = 512 * 1024;
+const MAX_GIT_META_BYTES: usize = 8 * 1024;
 const CONTENT_LINE_PREVIEW: usize = 240;
 const MAX_PREVIEW_CANCELS: usize = 128;
 const MAX_PREVIEW_REQUEST_ID: usize = 128;
@@ -1539,6 +1540,18 @@ mod tests {
     }
 
     #[test]
+    fn ignores_oversized_git_metadata() {
+        let root = temp_workspace();
+        fs::create_dir_all(root.join(".git")).unwrap();
+        let mut head = String::from("ref: refs/heads/");
+        head.push_str(&"x".repeat(MAX_GIT_META_BYTES));
+        fs::write(root.join(".git/HEAD"), head).unwrap();
+
+        assert!(read_git_branch(&root).is_none());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn reads_images_as_data_urls() {
         let root = temp_workspace();
         fs::write(root.join("pixel.png"), [0x89, 0x50, 0x4e, 0x47]).unwrap();
@@ -1806,8 +1819,15 @@ pub fn delete_workspace_entry(
     delete_entry(Path::new(&workspace), &relative).map_err(|error| error.to_string())
 }
 
+fn read_git_meta(path: &Path) -> Option<String> {
+    match crate::fsutil::read_capped(path, MAX_GIT_META_BYTES) {
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => String::from_utf8(bytes).ok(),
+        _ => None,
+    }
+}
+
 fn read_head_branch(head: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(head).ok()?;
+    let text = read_git_meta(head)?;
     text.trim()
         .strip_prefix("ref: refs/heads/")
         .map(str::to_string)
@@ -1822,7 +1842,7 @@ fn read_git_branch(workspace: &Path) -> Option<String> {
             return read_head_branch(&dot_git.join("HEAD"));
         }
         if dot_git.is_file() {
-            let text = std::fs::read_to_string(&dot_git).ok()?;
+            let text = read_git_meta(&dot_git)?;
             let path = text.trim().strip_prefix("gitdir:")?.trim();
             let git_dir = if Path::new(path).is_absolute() {
                 PathBuf::from(path)
