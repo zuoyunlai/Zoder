@@ -122,7 +122,7 @@ describe("FeatureSettings", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "外部 ACP 后端" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "无法切回内置后端：应用正在退出；外部后端开关保持开启。",
+      "无法切换到 goose（内置）：应用正在退出；外部后端开关保持开启。",
     );
     expect(isFeatureEnabled("ExternalBackend")).toBe(true);
     expect(

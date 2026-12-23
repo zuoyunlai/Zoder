@@ -764,8 +764,8 @@ const EN: Record<string, string> = {
   "已删除定时任务“{name}”": "Deleted scheduled task \"{name}\"",
   "“{name}”本次运行已取消": "\"{name}\" run cancelled",
   "“{name}”已运行完成": "\"{name}\" finished running",
-  "按 CRON 表达式定时执行提示词；任务在应用启动期间由内置后端调度。":
-    "Run prompts on a CRON schedule. Tasks are scheduled by the backend while the app is running.",
+  "按 CRON 表达式定时执行提示词；任务在应用启动期间由 goose（内置）调度。":
+    "Run prompts on a CRON schedule. Tasks are scheduled by goose (built-in) while the app is running.",
   "新建定时任务": "New scheduled task",
   "任务名称": "Task name",
   "例如 每日代码巡检": "e.g. Daily code check",
@@ -1673,7 +1673,7 @@ const EN: Record<string, string> = {
   "右栏：符号": "Dock: Symbols",
   "右栏：预览": "Dock: Preview",
   "当前后端不支持该功能": "This feature is not supported by the current backend",
-  "切换到内置后端后可用": "Switch to the built-in backend to use it",
+  "切换到支持该功能的后端后可用": "Switch to a backend that supports this feature to use it",
   "确认外部后端“{name}”": "Confirm external backend \"{name}\"",
   "保存前请核对这条命令就是你要运行的；确认后命令的任何改动都需要重新确认。":
     "Check that this is the command you mean to run; any later change to it needs a new confirmation.",
@@ -1706,8 +1706,8 @@ const EN: Record<string, string> = {
     "A remote workspace reads text content only, so this shows metadata alone.",
   "条目过多，此目录仅显示部分结果":
     "Too many entries; this directory is showing only part of the listing",
-  "内置后端不需要确认：它随 Zoder 一起提供，不会运行外部命令。":
-    "The built-in backend needs no confirmation: it ships with Zoder and runs no external command.",
+  "goose（内置）不需要确认：它随 Zoder 一起提供，不会运行外部命令。":
+    "goose (built-in) needs no confirmation: it ships with Zoder and runs no external command.",
   "外部 ACP 后端": "External ACP backends",
   "后端": "Backend",
   "后端不可用": "Backend unavailable",
@@ -1783,8 +1783,8 @@ const EN: Record<string, string> = {
     "Allow CLI agents without an ACP implementation to attach through a visible terminal and label degraded capabilities honestly.",
   "在设置中添加第三方 ACP 智能体（本机进程或 WebSocket 服务），并切换 Zoder 使用的后端。":
     "Add third-party ACP agents (a local process or a WebSocket service) in settings and switch which backend Zoder uses.",
-  "无法切回内置后端：{message}；外部后端开关保持开启。":
-    "Could not switch back to the built-in backend: {message}. The external backend flag stays on.",
+  "无法切换到 goose（内置）：{message}；外部后端开关保持开启。":
+    "Could not switch to goose (built-in): {message}. The external backend flag stays on.",
   "外部后端以你的身份运行；保存命令前需要确认，环境变量值与 token 只保存在系统凭据库。":
     "External backends run as you; a command is confirmed before it is saved, and environment values and tokens live only in the system credential store.",
   "goose（内置）": "goose (built-in)",

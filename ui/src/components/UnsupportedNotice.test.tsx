@@ -62,7 +62,7 @@ describe("UnsupportedNotice", () => {
     expect(screen.getByRole("status")).toHaveTextContent(
       "当前后端不支持该功能",
     );
-    expect(screen.getByText("切换到内置后端后可用")).toBeInTheDocument();
+    expect(screen.getByText("切换到支持该功能的后端后可用")).toBeInTheDocument();
   });
 
   // R4c: the notice is part of the remote surface, so its copy has to parse in
@@ -79,7 +79,7 @@ describe("UnsupportedNotice", () => {
         "This feature is not supported by the current backend",
       );
       expect(
-        screen.getByText("Switch to the built-in backend to use it"),
+        screen.getByText("Switch to a backend that supports this feature to use it"),
       ).toBeInTheDocument();
     } finally {
       setLanguage("zh");

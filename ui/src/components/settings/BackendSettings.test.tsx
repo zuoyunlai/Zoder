@@ -245,7 +245,7 @@ describe("BackendTrustDialog", () => {
 
     expect(
       await screen.findByText(
-        "内置后端不需要确认：它随 Zoder 一起提供，不会运行外部命令。",
+        "goose（内置）不需要确认：它随 Zoder 一起提供，不会运行外部命令。",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "确认并保存" })).toBeDisabled();

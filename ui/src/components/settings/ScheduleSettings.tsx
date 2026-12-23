@@ -218,7 +218,7 @@ export function ScheduleSettings({
             {t("定时计划")}
           </h3>
           <p className="mt-1 text-xs text-muted-foreground">
-            {t("按 CRON 表达式定时执行提示词；任务在应用启动期间由内置后端调度。")}
+            {t("按 CRON 表达式定时执行提示词；任务在应用启动期间由 goose（内置）调度。")}
           </p>
         </div>
         <UnsupportedNotice capability="schedules" />
@@ -234,7 +234,7 @@ export function ScheduleSettings({
           {t("定时计划")}
         </h3>
         <p className="mt-1 text-xs text-muted-foreground">
-          {t("按 CRON 表达式定时执行提示词；任务在应用启动期间由内置后端调度。")}
+          {t("按 CRON 表达式定时执行提示词；任务在应用启动期间由 goose（内置）调度。")}
         </p>
       </div>
 
