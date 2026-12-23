@@ -696,9 +696,16 @@ fn search_contents(
         if metadata.len() == 0 || metadata.len() > MAX_CONTENT_FILE_BYTES {
             continue;
         }
-        let Ok(crate::fsutil::CappedRead::Loaded(bytes)) =
-            crate::fsutil::read_capped(entry.path(), MAX_CONTENT_FILE_BYTES as usize)
-        else {
+        let Ok(mut file) = crate::platform::open_file_within(entry.path(), &root) else {
+            continue;
+        };
+        let Ok(opened_metadata) = file.metadata() else {
+            continue;
+        };
+        if opened_metadata.len() == 0 || opened_metadata.len() > MAX_CONTENT_FILE_BYTES {
+            continue;
+        }
+        let Ok(bytes) = read_file_bytes(&mut file, MAX_CONTENT_FILE_BYTES, None) else {
             continue;
         };
         if bytes.contains(&0) {
