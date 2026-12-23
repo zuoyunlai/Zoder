@@ -1369,6 +1369,8 @@ const EN: Record<string, string> = {
   "默认模式": "Default mode",
   "选择新会话使用的默认模式；已有会话保持当前模式。":
     "Choose the default mode for new sessions. Existing sessions keep their mode.",
+  "该默认模式仅作用于 goose（内置）；外部 CLI 使用其自身的权限模式。":
+    "This default mode applies only to goose (built-in); external CLIs use their own permission modes.",
   "自主": "Autonomous",
   "完整文件修改能力，可自由编辑、创建和删除文件。":
     "Full file editing, including creating and deleting files.",

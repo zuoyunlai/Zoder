@@ -264,6 +264,11 @@ export function ChatSettings({
         <p className="mt-1 text-xs text-muted-foreground">
           {t("选择新会话使用的默认模式；已有会话保持当前模式。")}
         </p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {t(
+            "该默认模式仅作用于 goose（内置）；外部 CLI 使用其自身的权限模式。",
+          )}
+        </p>
         <div className="mt-3 space-y-1">
           {MODES.map((option) => (
             <button

@@ -31,6 +31,20 @@ export const MODE_LABELS: Record<string, string> = {
   smart_approve: "智能审批",
 };
 
+/**
+ * How a backend's permission mode is shown in the composer. The built-in goose
+ * backend uses Zoder's translated labels; every other backend shows the name
+ * the CLI itself reported, so its mode semantics are never rewritten as goose's.
+ */
+export function modeOptionLabel(
+  mode: { id: string; name: string },
+  builtInBackend: boolean,
+  t: (source: string) => string,
+): string {
+  if (!builtInBackend) return mode.name;
+  return t(MODE_LABELS[mode.id] ?? mode.name);
+}
+
 export const LEFT_WIDTH_KEY = "zoder.layout.leftWidth";
 export const RIGHT_WIDTH_KEY = "zoder.layout.rightWidth";
 export const RIGHT_MODE_KEY = "zoder.layout.rightMode";

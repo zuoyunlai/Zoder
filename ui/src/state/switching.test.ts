@@ -3,6 +3,7 @@ import type { AcpConnection } from "../acp/connection";
 import type { SessionNotification } from "@agentclientprotocol/sdk";
 import type { Bootstrap } from "../bootstrap";
 import { saveLastSession, saveWorkspace } from "../workspace";
+import { setDefaultMode } from "../preferences";
 import { createAppStore } from "./store";
 
 class SwitchConnection implements AcpConnection {
@@ -96,6 +97,39 @@ describe("mode and model switching", () => {
       }>
     ).find((option) => option.id === "model");
     expect(model?.currentValue).toBe("b");
+  });
+
+  it("only applies Zoder's default mode to the built-in goose backend", async () => {
+    setDefaultMode("approve");
+    try {
+      const builtinConnection = new SwitchConnection();
+      const builtinStore = createAppStore(async () => builtinConnection, {
+        acpUrl: "ws://127.0.0.1:1/acp",
+        token: "token",
+        cwd: "C:\\",
+      });
+      await builtinStore.getState().init();
+      await builtinStore.getState().newSession();
+      expect(builtinConnection.lastMode).toBe("approve");
+
+      const externalConnection = new SwitchConnection();
+      const externalStore = createAppStore(async () => externalConnection, {
+        acpUrl: "ws://127.0.0.1:1/acp",
+        token: "token",
+        cwd: "C:\\",
+        backendId: "claude",
+        backendKind: "stdio",
+      });
+      await externalStore.getState().init();
+      await externalStore.getState().newSession();
+      expect(externalConnection.lastMode).toBe("");
+      expect(
+        (externalStore.getState().modes as { currentModeId?: string })
+          .currentModeId,
+      ).toBe("auto");
+    } finally {
+      setDefaultMode("smart_approve");
+    }
   });
 });
 

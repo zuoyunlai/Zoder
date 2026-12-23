@@ -163,11 +163,11 @@ import {
 import {
   EFFORT_LABELS,
   LEFT_WIDTH_KEY,
-  MODE_LABELS,
   RIGHT_MODE_KEY,
   RIGHT_WIDTH_KEY,
   loadRightMode,
   loadWidth,
+  modeOptionLabel,
   parseModes,
   parseModels,
   parseProviders,
@@ -1548,18 +1548,25 @@ export default function App() {
     </>
   );
 
+  const builtInBackend = backendStatus?.kind
+    ? backendStatus.kind === "bundled"
+    : activeBackendId === BUNDLED_BACKEND_ID;
+  const currentMode = modeState?.availableModes?.find(
+    (mode) => mode.id === modeState.currentModeId,
+  );
   const composerMode = modeState?.currentModeId
     ? {
-        label: t(
-          MODE_LABELS[modeState.currentModeId] ??
-            modeState.availableModes?.find(
-              (mode) => mode.id === modeState.currentModeId,
-            )?.name ??
-            modeState.currentModeId,
+        label: modeOptionLabel(
+          {
+            id: modeState.currentModeId,
+            name: currentMode?.name ?? modeState.currentModeId,
+          },
+          builtInBackend,
+          t,
         ),
         options: (modeState.availableModes ?? []).map((mode) => ({
           value: mode.id,
-          label: t(MODE_LABELS[mode.id] ?? mode.name),
+          label: modeOptionLabel(mode, builtInBackend, t),
         })),
         onSelect: (id: string) => void setMode(id),
       }

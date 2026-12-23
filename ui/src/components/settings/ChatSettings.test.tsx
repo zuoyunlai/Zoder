@@ -175,6 +175,16 @@ describe("ChatSettings", () => {
     confirm.mockRestore();
   });
 
+  it("notes that the default mode only applies to the built-in goose backend", () => {
+    render(<ChatSettings />);
+
+    expect(
+      screen.getByText(
+        "该默认模式仅作用于 goose（内置）；外部 CLI 使用其自身的权限模式。",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("keeps preferences when the confirmation is declined", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<ChatSettings />);

@@ -3166,7 +3166,11 @@ function createState(
 
         const preferredMode = getDefaultMode();
         const availableModes = created.modes?.availableModes ?? [];
+        const builtInBackend = bootstrap?.backendKind
+          ? bootstrap.backendKind === "bundled"
+          : backendScope() === BUNDLED_BACKEND_ID;
         if (
+          builtInBackend &&
           created.modes &&
           created.modes.currentModeId !== preferredMode &&
           availableModes.some((mode) => mode.id === preferredMode)
