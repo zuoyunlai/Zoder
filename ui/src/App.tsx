@@ -2020,7 +2020,7 @@ export default function App() {
             <BackendStatusBanner
               status={backendStatus}
               onRetry={() => void useAppStore.getState().retryBackend()}
-              onRestoreBundled={() =>
+              onSwitchToBundled={() =>
                 void useAppStore.getState().restoreBundledBackend()
               }
             />

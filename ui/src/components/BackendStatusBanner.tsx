@@ -6,7 +6,7 @@ import type { BackendStatus } from "../state/store";
 export interface BackendStatusBannerProps {
   status: BackendStatus | null;
   onRetry: () => void;
-  onRestoreBundled: () => void;
+  onSwitchToBundled: () => void;
 }
 
 /**
@@ -16,7 +16,7 @@ export interface BackendStatusBannerProps {
 export function BackendStatusBanner({
   status,
   onRetry,
-  onRestoreBundled,
+  onSwitchToBundled,
 }: BackendStatusBannerProps) {
   const t = useT();
 
@@ -47,10 +47,10 @@ export function BackendStatusBanner({
       </button>
       <button
         type="button"
-        onClick={onRestoreBundled}
+        onClick={onSwitchToBundled}
         className="shrink-0 rounded-md border border-destructive/40 px-2 py-1"
       >
-        {t("恢复内置后端")}
+        {t("切换到内置 goose")}
       </button>
     </div>
   );

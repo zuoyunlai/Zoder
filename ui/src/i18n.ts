@@ -1422,7 +1422,7 @@ const EN: Record<string, string> = {
   "停止钩子阻止上限": "Stop hook block cap",
   "外部后端不可用": "External backend unavailable",
   "重试后端": "Retry backend",
-  "恢复内置后端": "Restore bundled backend",
+  "切换到内置 goose": "Switch to built-in goose",
   "控制智能体的轮次、上下文压缩与命令识别。":
     "Control turns, context compaction, and command recognition.",
   "识别斜杠命令": "Recognize slash commands",

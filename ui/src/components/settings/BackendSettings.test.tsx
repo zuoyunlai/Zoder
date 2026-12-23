@@ -823,7 +823,7 @@ describe("BackendSettings", () => {
     expect(within(row as HTMLElement).getByText("活动中")).toBeInTheDocument();
     expect(screen.getAllByText("活动中")).toHaveLength(1);
     expect(
-      screen.getByRole("button", { name: "恢复内置后端" }),
+      screen.getByRole("button", { name: "切换到内置 goose" }),
     ).toBeInTheDocument();
   });
 
@@ -840,7 +840,7 @@ describe("BackendSettings", () => {
     await waitFor(() =>
       expect(callsTo("backend_list").length).toBeGreaterThan(1),
     );
-    expect(await screen.findByRole("button", { name: "恢复内置后端" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "切换到内置 goose" })).toBeInTheDocument();
   });
 
   it("asks before switching while a reply streams", async () => {
@@ -866,7 +866,7 @@ describe("BackendSettings", () => {
     render(<BackendSettings />);
 
     fireEvent.click(
-      await screen.findByRole("button", { name: "恢复内置后端" }),
+      await screen.findByRole("button", { name: "切换到内置 goose" }),
     );
 
     await waitFor(() => expect(callsTo("backend_select")).toHaveLength(1));
@@ -1980,7 +1980,7 @@ describe("BackendSettings", () => {
       render(<BackendSettings />);
 
       expect(
-        await screen.findByRole("button", { name: "Restore bundled backend" }),
+        await screen.findByRole("button", { name: "Switch to built-in goose" }),
       ).toBeInTheDocument();
     } finally {
       setLanguage("zh");

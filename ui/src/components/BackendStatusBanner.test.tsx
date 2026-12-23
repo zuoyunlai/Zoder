@@ -20,7 +20,7 @@ describe("BackendStatusBanner", () => {
       <BackendStatusBanner
         status={null}
         onRetry={() => {}}
-        onRestoreBundled={() => {}}
+        onSwitchToBundled={() => {}}
       />,
     );
 
@@ -32,7 +32,7 @@ describe("BackendStatusBanner", () => {
       <BackendStatusBanner
         status={{ ...externalError, state: "ready", reason: undefined }}
         onRetry={() => {}}
-        onRestoreBundled={() => {}}
+        onSwitchToBundled={() => {}}
       />,
     );
 
@@ -44,7 +44,7 @@ describe("BackendStatusBanner", () => {
       <BackendStatusBanner
         status={{ ...externalError, state: "starting", reason: undefined }}
         onRetry={() => {}}
-        onRestoreBundled={() => {}}
+        onSwitchToBundled={() => {}}
       />,
     );
 
@@ -56,7 +56,7 @@ describe("BackendStatusBanner", () => {
       <BackendStatusBanner
         status={{ ...externalError, activeId: "bundled", kind: "bundled" }}
         onRetry={() => {}}
-        onRestoreBundled={() => {}}
+        onSwitchToBundled={() => {}}
       />,
     );
 
@@ -68,7 +68,7 @@ describe("BackendStatusBanner", () => {
       <BackendStatusBanner
         status={externalError}
         onRetry={() => {}}
-        onRestoreBundled={() => {}}
+        onSwitchToBundled={() => {}}
       />,
     );
 
@@ -78,7 +78,7 @@ describe("BackendStatusBanner", () => {
       screen.getByRole("button", { name: "重试后端" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "恢复内置后端" }),
+      screen.getByRole("button", { name: "切换到内置 goose" }),
     ).toBeInTheDocument();
   });
 
@@ -87,7 +87,7 @@ describe("BackendStatusBanner", () => {
       <BackendStatusBanner
         status={{ ...externalError, reason: undefined }}
         onRetry={() => {}}
-        onRestoreBundled={() => {}}
+        onSwitchToBundled={() => {}}
       />,
     );
 
@@ -97,21 +97,21 @@ describe("BackendStatusBanner", () => {
 
   it("calls the retry and restore handlers", () => {
     const onRetry = vi.fn();
-    const onRestoreBundled = vi.fn();
+    const onSwitchToBundled = vi.fn();
     render(
       <BackendStatusBanner
         status={externalError}
         onRetry={onRetry}
-        onRestoreBundled={onRestoreBundled}
+        onSwitchToBundled={onSwitchToBundled}
       />,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "重试后端" }));
     expect(onRetry).toHaveBeenCalledTimes(1);
-    expect(onRestoreBundled).not.toHaveBeenCalled();
+    expect(onSwitchToBundled).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "恢复内置后端" }));
-    expect(onRestoreBundled).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "切换到内置 goose" }));
+    expect(onSwitchToBundled).toHaveBeenCalledTimes(1);
   });
 
   // R4c: the banner has to render English copy when the app runs in English.
@@ -124,7 +124,7 @@ describe("BackendStatusBanner", () => {
         <BackendStatusBanner
           status={externalError}
           onRetry={() => {}}
-          onRestoreBundled={() => {}}
+          onSwitchToBundled={() => {}}
         />,
       );
 

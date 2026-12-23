@@ -1456,7 +1456,7 @@ export function BackendSettings(): ReactElement {
                     onClick={() => void activate(builtinId)}
                     className="rounded-md border border-border px-2 py-0.5 text-xs disabled:opacity-50"
                   >
-                    {t("恢复内置后端")}
+                    {t("切换到内置 goose")}
                   </button>
                   <button
                     type="button"
