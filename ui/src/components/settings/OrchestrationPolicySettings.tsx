@@ -3,7 +3,11 @@ import { isTauri } from "@tauri-apps/api/core";
 import { translate, useLanguage, useT } from "../../i18n";
 import { useFeature } from "../../features";
 import { listBackends } from "../../backendAdmin";
-import type { BackendProfile } from "../../backendProfiles";
+import {
+  backendLabel,
+  isTrustedBackend,
+  type BackendProfile,
+} from "../../backendProfiles";
 import {
   DEFAULT_DELEGATE_LIMITS,
   getOrchestrationPolicy,
@@ -20,26 +24,16 @@ type RowState = {
   models: string;
 };
 
-const BUNDLED_ID = "bundled";
-
 function rowsFromPolicy(
   profiles: BackendProfile[],
   targets: DelegatePolicyTarget[],
 ): RowState[] {
   const byId = new Map(targets.map((target) => [target.backendId, target]));
-  const all = profiles.some((profile) => profile.id === BUNDLED_ID)
-    ? profiles
-    : [
-        {
-          id: BUNDLED_ID,
-          name: "内置后端",
-          transport: { kind: "bundled" as const },
-        },
-        ...profiles,
-      ];
-  return all.map((profile) => {
+  // The backend list already carries the bundled backend with `builtin`/
+  // `trusted`; trust comes from the entry's flag, never from its id.
+  return profiles.map((profile) => {
     const existing = byId.get(profile.id);
-    const trusted = profile.id === BUNDLED_ID || Boolean(profile.trustedHash);
+    const trusted = isTrustedBackend(profile);
     return {
       profile,
       trusted,
@@ -216,7 +210,9 @@ export function OrchestrationPolicySettings() {
               className="space-y-2 rounded border border-border/60 p-3"
             >
               <div className="flex flex-wrap items-center gap-3">
-                <span className="text-sm font-medium">{row.profile.name}</span>
+                <span className="text-sm font-medium">
+                  {backendLabel(row.profile, t)}
+                </span>
                 <label className="flex items-center gap-1.5 text-xs">
                   <input
                     type="checkbox"

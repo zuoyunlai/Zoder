@@ -113,6 +113,29 @@ describe("availability", () => {
     }
   });
 
+  it("recognizes system prompt support from goose or the standard capability", () => {
+    expect(
+      availability(
+        "systemPrompt",
+        GOOSE,
+        { _meta: { goose: {} } } as AgentCapabilities,
+      ),
+    ).toBe("on");
+    expect(
+      availability(
+        "systemPrompt",
+        CLAUDE_CODE,
+        {
+          sessionCapabilities: { systemPrompt: {} },
+        } as unknown as AgentCapabilities,
+      ),
+    ).toBe("on");
+    expect(availability("systemPrompt", CLAUDE_CODE, ALL_SESSION_CAPS)).toBe(
+      "off",
+    );
+    expect(availability("systemPrompt", null, null)).toBe("unknown");
+  });
+
   it("keeps sibling standard rows independent", () => {
     expect(availability("listSessions", GOOSE, LIST_ONLY_CAPS)).toBe("on");
     expect(availability("deleteSession", GOOSE, LIST_ONLY_CAPS)).toBe("off");

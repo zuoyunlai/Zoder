@@ -57,7 +57,7 @@ Zoder 侧对这些形态的约束（读代码得出，与上面的 1.61.1 实测
 
 事实来源：2026-12-10 本机 goose 1.61.1 的 `goose acp`（stdio）与 `goose serve`（WS）两次运行，两者应答逐字节相同。
 
-Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVersion: 1`；`clientCapabilities` 为 `fs.readTextFile = false`、`fs.writeTextFile = false`、`terminal = false`、`elicitation.form = {}`，并带 `_meta.goose.customNotifications = true` 与 `toolCallLabelEnrichment`；`clientInfo` 为 `{ name: "Zoder", version: <应用版本> }`。外部 agent 不能指望 Zoder 提供文件读写或终端能力。
+Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVersion: 1`；`clientCapabilities` 为 `fs.readTextFile = false`、`fs.writeTextFile = false`、`terminal = false`、`elicitation.form = {}`，并带 `_meta.goose.customNotifications = true`、`toolCallLabelEnrichment` 与 `toolCallLabelLanguage`（界面语言 `zh` / `en`，goose 据此选择生成标题的提示词）；`clientInfo` 为 `{ name: "Zoder", version: <应用版本> }`。外部 agent 不能指望 Zoder 提供文件读写或终端能力。
 
 ### 2.1 协议版本（FR-014 的最低版本）
 
@@ -284,7 +284,7 @@ node probe.mjs config-goose.json    # 每个预设一份 config：command + args
 本节记录 `docs/specs/multi-backend/` 落地时核对/依赖的事实；上游变化时与 §1–§9 一并更新。
 
 - **能力门禁（修订 §3.1）**：goose 扩展能力包按 `initialize` 应答的 `_meta.goose` 标记判定，不再按 `agentInfo.name === "goose"`；未握手保持 `unknown`，显式握手且无 marker 则 `off`。标准 ACP 能力仍由握手声明与 `-32601` 探针决定，探针键为 `${backendId}:${generation}:${id}`。
-- **技能投影目录（已核实启用）**：`library.rs` 的投影目标表只包含 `.agents/skills`（共享目录，无原生开关）与 `.claude/skills`（Claude Code 原生目录，原生开关优先）；其他后端目录未核实，不写入并在 Library 矩阵中如实标注“不支持（未核实目录）”。仓库目录投影受工作区信任门禁约束。
+- **技能投影目录（已核实启用）**：`library.rs` 的投影目标表只包含 `.agents/skills`（共享目录，无原生开关，对应 `goose` 预设）与 `.claude/skills`（Claude Code 原生目录，原生开关优先，对应 `claude-code` 预设）；目标由 profile 声明的 `preset` 解析（内置后端视为 `goose`），不按后端实例 id 匹配；其他后端目录未核实，不写入并在 Library 矩阵中如实标注“不支持（未核实目录）”。仓库目录投影受工作区信任门禁约束。
 - **MCP 接受情况**：`initialize` 的 `mcpCapabilities`：Claude Code `{http: true, sse: true, acp: true}`；Codex `{acp: true, http: true, sse: false}`；goose 见 §2。Zoder 自身通过回环 HTTP MCP（`zoder_mcp.rs`）向显式授予 `zoder` 条目的后端提供工具面，未授予时不注入任何条目；其他 MCP 条目经 host 注册表 + 逐后端 grant 由 Rust 桥在 `session/new`/`session/load` 中解析 `${secret:<name>}` 与 OAuth bearer，host 不匹配即拒绝。
 - **能力层级**：结构化 ACP 为最高层级；Phase 5 的终端托管适配器为降级层级，界面必须标注不带结构化审批卡/能力探测/工具卡；不支持原生续接时“继续”入口禁用。
 - **凭据与审计边界**：秘密/OAuth 令牌只存 Windows 凭据管理器并绑定 `hostId`；桥审计只记录 `backendId`、方法名与时间，不含 params/秘密。

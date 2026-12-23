@@ -441,7 +441,7 @@ describe("SettingsDialog", () => {
     render(<SettingsDialog open onClose={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "后端" }));
 
-    expect(await screen.findByText("内置 goose")).toBeInTheDocument();
+    expect(await screen.findByText("goose（内置）")).toBeInTheDocument();
     expect(screen.getAllByText("活动中")).toHaveLength(1);
     setFeatureEnabled("ExternalBackend", false);
   });

@@ -189,4 +189,51 @@ describe("legacy MCP migration (P2 T026)", () => {
     const external = await loadMcpServersForGrant(call, "codex", "local");
     expect(external).toEqual([]);
   });
+
+  it("grants bundled when the legacy server already exists under another id", async () => {
+    saveMcpServers([
+      {
+        name: "Files",
+        transport: "stdio",
+        command: "npx",
+        args: ["-y", "srv"],
+        url: "",
+        headers: {},
+        env: {},
+      },
+    ]);
+    const calls: Array<[string, unknown]> = [];
+    const call = vi.fn(async (command: string, args?: Record<string, unknown>) => {
+      calls.push([command, args]);
+      if (command === "mcp_registry_list") {
+        return {
+          version: 1,
+          entries: [
+            {
+              ...ENTRY,
+              serverId: "existing-files",
+              name: "Files",
+              source: "manual",
+            },
+          ],
+        };
+      }
+      return null;
+    });
+
+    const result = await migrateLegacyMcpServers(call);
+
+    expect(result).toEqual({ migrated: 0, skipped: 1 });
+    expect(calls.some(([command]) => command === "mcp_registry_save")).toBe(false);
+    expect(calls).toContainEqual([
+      "mcp_grant_set",
+      {
+        hostId: "local",
+        backendId: "bundled",
+        workspaceId: null,
+        serverId: "existing-files",
+        credentialDelivery: null,
+      },
+    ]);
+  });
 });

@@ -57,6 +57,7 @@
     "allow-delete-model-provider",
     "allow-set-model-provider-key",
     "allow-clear-model-provider-key",
+    "allow-fetch-provider-models",
     "allow-pairing-status",
     "allow-pairing-clients",
     "allow-local-control-status",

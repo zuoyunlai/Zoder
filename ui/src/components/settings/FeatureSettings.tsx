@@ -79,7 +79,7 @@ export function FeatureSettings() {
       } catch (switchError) {
         logError("disable-external-backend", switchError);
         setError(
-          t("无法切回内置后端：{message}；外部后端开关保持开启。", {
+          t("无法切换到 goose（内置）：{message}；外部后端开关保持开启。", {
             message: errorMessage(switchError),
           }),
         );

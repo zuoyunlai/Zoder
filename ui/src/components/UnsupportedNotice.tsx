@@ -24,7 +24,7 @@ export function UnsupportedNotice({
       <p className="font-medium text-foreground">
         {t("当前后端不支持该功能")}
       </p>
-      <p className="mt-0.5">{t("切换到内置后端后可用")}</p>
+      <p className="mt-0.5">{t("切换到支持该功能的后端后可用")}</p>
     </div>
   );
 }

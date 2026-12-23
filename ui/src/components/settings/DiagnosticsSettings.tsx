@@ -7,7 +7,7 @@ import { useT } from "../../i18n";
 import { redactText } from "../../redaction";
 import { useAppStore } from "../../state/store";
 import { listBackends } from "../../backendAdmin";
-import { BUNDLED_BACKEND_ID } from "../../workspace";
+import { backendLabel } from "../../backendProfiles";
 import { UnsupportedNotice } from "../UnsupportedNotice";
 import { AuditUsagePanel, type AuditUsageBackend } from "./AuditUsagePanel";
 
@@ -37,9 +37,7 @@ export function DiagnosticsSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [backends, setBackends] = useState<AuditUsageBackend[]>([
-    { id: BUNDLED_BACKEND_ID, name: t("内置 goose") },
-  ]);
+  const [backends, setBackends] = useState<AuditUsageBackend[]>([]);
   const tRef = useRef(t);
   tRef.current = t;
 
@@ -49,21 +47,16 @@ export function DiagnosticsSettings() {
     void listBackends()
       .then((list) => {
         if (cancelled) return;
-        const profiles = list.profiles ?? [];
-        setBackends([
-          {
-            id: BUNDLED_BACKEND_ID,
-            name:
-              profiles.find((profile) => profile.id === BUNDLED_BACKEND_ID)
-                ?.name ?? tRef.current("内置 goose"),
-          },
-          ...profiles
-            .filter((profile) => profile.id !== BUNDLED_BACKEND_ID)
-            .map((profile) => ({ id: profile.id, name: profile.name })),
-        ]);
+        // The list already carries the bundled backend flagged `builtin`.
+        setBackends(
+          (list.profiles ?? []).map((profile) => ({
+            id: profile.id,
+            name: backendLabel(profile, tRef.current),
+          })),
+        );
       })
       .catch(() => {
-        // Keep the bundled fallback row when the backend list is unavailable.
+        // Keep the empty list when the backend list is unavailable.
       });
     return () => {
       cancelled = true;

@@ -415,13 +415,13 @@ describe("backend-aware reconnect", () => {
     }
   });
 
-  it("switches back to the bundled backend only through backend_select", async () => {
+  it("switches to the bundled backend only through backend_select", async () => {
     vi.useFakeTimers();
     try {
       const store = await externalFailure();
 
       const beforeRestore = invokeMock.mock.calls.length;
-      await store.getState().restoreBundledBackend();
+      await store.getState().switchToBundledBackend();
 
       // FR-015: the explicit switch is one `backend_select` for the bundled
       // profile; the store never restarts the sidecar behind the user's back.
@@ -435,7 +435,7 @@ describe("backend-aware reconnect", () => {
     }
   });
 
-  it("swallows a failed switch back to the bundled backend", async () => {
+  it("swallows a failed switch to the bundled backend", async () => {
     vi.useFakeTimers();
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
@@ -446,7 +446,7 @@ describe("backend-aware reconnect", () => {
       invokeMock.mockRejectedValueOnce(new Error("select failed"));
       const beforeRestore = invokeMock.mock.calls.length;
       await expect(
-        store.getState().restoreBundledBackend(),
+        store.getState().switchToBundledBackend(),
       ).resolves.toBeUndefined();
 
       expect(invokedCommands(beforeRestore)).toEqual([
@@ -455,7 +455,7 @@ describe("backend-aware reconnect", () => {
       expect(store.getState().status).toBe(statusBefore);
       expect(store.getState().sessions).toBe(sessionsBefore);
       expect(errorSpy).toHaveBeenCalledWith(
-        expect.stringContaining("backend-restore-bundled"),
+        expect.stringContaining("backend-switch-bundled"),
       );
     } finally {
       errorSpy.mockRestore();

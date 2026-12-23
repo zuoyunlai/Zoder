@@ -41,6 +41,7 @@ import {
 import {
   interruptedMarker,
   transcriptText,
+  turnWithoutTextReply,
   type TranscriptItem,
 } from "../acp/transcript";
 import {
@@ -68,7 +69,9 @@ import {
   getDictationProvider,
   getModelStatusLineEnabled,
   getNextQuestionEnabled,
+  setPromptLanguage as savePromptLanguage,
 } from "../preferences";
+import type { PromptLanguage } from "../promptLanguage";
 import { harnessStatusLine } from "../harnessStatus";
 import { errorMessage } from "../errors";
 import {
@@ -121,6 +124,7 @@ import {
   saveLastModel,
   saveLastProvider,
 } from "../providers";
+import { saveBackendModels } from "../backendModels";
 import {
   BUNDLED_BACKEND_ID,
   forgetLastSession,
@@ -300,7 +304,7 @@ export interface AppState {
   closeDiscoveryWizard(markSeen?: boolean): void;
   markDiscoveryWizardSeen(): void;
   retryBackend(): Promise<void>;
-  restoreBundledBackend(): Promise<void>;
+  switchToBundledBackend(): Promise<void>;
   /** Stops one pooled (non-active) runtime without disturbing other backends. */
   stopBackendRuntime(backendId: string): Promise<void>;
   /** Mirrors one `remote://changed` payload (FR-002) and follows it with the scope. */
@@ -320,6 +324,8 @@ export interface AppState {
     handoff?: ThreadHandoff,
     targetBackendId?: string,
   ): Promise<void>;
+  /** Saves the language preference and applies it to the active session when supported. */
+  setPromptLanguage(preference: PromptLanguage): Promise<void>;
   openHandoffPreview(target: {
     backendId: string;
     backendName: string;
@@ -845,6 +851,16 @@ function createState(
     const reason = (response as { stopReason?: string } | undefined)?.stopReason;
     if (reason === "max_tokens") return "已达到输出上限，回复可能不完整";
     if (reason === "cancelled") return "已停止生成";
+    return null;
+  }
+
+  /** Notices for a finished turn; the stop reason takes precedence. */
+  function turnNotice(response: unknown, userId: string | null): string | null {
+    const stop = stopNotice(response);
+    if (stop) return stop;
+    if (userId && turnWithoutTextReply(get().items, userId)) {
+      return "本轮没有文字回复：模型只进行了思考或工具调用。可展开「思考过程」查看，或发消息让它总结结果。";
+    }
     return null;
   }
 
@@ -1630,9 +1646,11 @@ function createState(
       );
     } catch (error) {
       logError("mcp-resolve", error);
-      return backendId === BUNDLED_BACKEND_ID
-        ? toAcpMcpServersForBackend(backendId)
-        : [];
+      // SharedLibrary routes every backend — bundled included — through the
+      // host registry and per-backend grants. A failed lookup must fail closed
+      // instead of silently handing the legacy local set to the bundled
+      // backend, which would bypass its grant.
+      return [];
     }
   }
 
@@ -2163,7 +2181,7 @@ function createState(
           set({ status: "ready" });
         }
         void get().loadContextReport(sessionId);
-        const notice = stopNotice(response);
+        const notice = turnNotice(response, localUserId);
         if (notice) set({ notice });
         await drainQueue(sessionId);
         void maybeSuggestQuestion(sessionId);
@@ -2583,13 +2601,13 @@ function createState(
       }
     },
 
-    async restoreBundledBackend() {
+    async switchToBundledBackend() {
       const core = await import("@tauri-apps/api/core");
       if (!core.isTauri()) return;
       try {
         await core.invoke("backend_select", { id: BUNDLED_BACKEND_ID });
       } catch (error) {
-        logError("backend-restore-bundled", error);
+        logError("backend-switch-bundled", error);
       }
     },
 
@@ -2999,6 +3017,18 @@ function createState(
       syncSidePermissionState();
     },
 
+    async setPromptLanguage(preference) {
+      savePromptLanguage(preference);
+      const sessionId = get().currentId;
+      const conn = activeConnection();
+      if (!sessionId || !conn?.applyPromptLanguage) return;
+      try {
+        await conn.applyPromptLanguage(sessionId);
+      } catch {
+        // Best effort; the preference still applies to new or reloaded sessions.
+      }
+    },
+
     async newSession(recipeId, handoff, targetBackendId) {
       if (get().readOnly) {
         set({ error: "只读连接无法创建会话" });
@@ -3113,6 +3143,7 @@ function createState(
         }
         const usageBySession = { ...get().usageBySession };
         delete usageBySession[created.sessionId];
+        saveBackendModels(backendScope(), created.configOptions);
         set({
           currentId: created.sessionId,
           currentThreadId: threadId,
@@ -3135,7 +3166,11 @@ function createState(
 
         const preferredMode = getDefaultMode();
         const availableModes = created.modes?.availableModes ?? [];
+        const builtInBackend = bootstrap?.backendKind
+          ? bootstrap.backendKind === "bundled"
+          : backendScope() === BUNDLED_BACKEND_ID;
         if (
+          builtInBackend &&
           created.modes &&
           created.modes.currentModeId !== preferredMode &&
           availableModes.some((mode) => mode.id === preferredMode)
@@ -4350,6 +4385,7 @@ function createState(
         }
         if (get().currentId !== id) return;
         const resumed = resumedLoads.has(key);
+        saveBackendModels(backendScope(), configOptions);
         set({
           modes: loaded.modes ?? get().modes,
           configOptions,
@@ -4717,7 +4753,7 @@ function createState(
             set({ status: "ready" });
           }
           activeRunBySession.delete(scopedKey(sessionId));
-          const notice = stopNotice(response);
+          const notice = turnNotice(response, userItem.id);
           if (notice) set({ notice });
           await drainQueue(sessionId);
         void maybeSuggestQuestion(sessionId);

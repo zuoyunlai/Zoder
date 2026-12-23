@@ -270,7 +270,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     : [];
   const showMenu = matches.length > 0;
   const showCommandsDisabledHint = commandsDisabled && slash;
-  const menusOpen = plusOpen || modeOpen || modelOpen;
+  const menusOpen = plusOpen || modeOpen || fanoutOpen || modelOpen;
 
   useEffect(() => {
     setSelected(0);
@@ -282,6 +282,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       if (!menuRootRef.current?.contains(event.target as Node)) {
         setPlusOpen(false);
         setModeOpen(false);
+        setFanoutOpen(false);
         setModelOpen(false);
       }
     };
@@ -1054,6 +1055,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 onClick={() => {
                   setPlusOpen((open) => !open);
                   setModeOpen(false);
+                  setFanoutOpen(false);
                   setModelOpen(false);
                 }}
                 className="flex h-8 w-8 items-center justify-center rounded-full border border-border/70 bg-background/60 text-muted-foreground transition-colors hover:border-primary/40 hover:bg-accent hover:text-foreground"
@@ -1176,12 +1178,20 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 </select>
               ) : null}
               {fanout ? (
-                <div className="relative">
+                <div
+                  className="relative"
+                  onMouseLeave={() => setFanoutOpen(false)}
+                >
                   <button
                     type="button"
                     aria-label={t("并行扇出后端")}
                     aria-expanded={fanoutOpen}
-                    onClick={() => setFanoutOpen((open) => !open)}
+                    onClick={() => {
+                      setFanoutOpen((open) => !open);
+                      setPlusOpen(false);
+                      setModeOpen(false);
+                      setModelOpen(false);
+                    }}
                     className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
                     <span>
@@ -1192,44 +1202,46 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     <ChevronDown className="h-3 w-3" />
                   </button>
                   {fanoutOpen ? (
-                    <div className="app-popover absolute bottom-full right-0 z-30 mb-2 w-56 rounded-lg p-2 text-xs">
-                      <p className="mb-1 font-medium">{t("并行扇出后端")}</p>
-                      {fanout.backends.map((option) => {
-                        const checked = fanout.selected.includes(option.value);
-                        return (
-                          <label key={option.value} className="flex items-center gap-1.5 py-0.5">
-                            <input
-                              type="checkbox"
-                              aria-label={option.label}
-                              checked={checked}
-                              onChange={() =>
-                                fanout.onChange(
-                                  checked
-                                    ? fanout.selected.filter((id) => id !== option.value)
-                                    : [...fanout.selected, option.value],
-                                )
-                              }
-                            />
-                            <span>{option.label}</span>
-                          </label>
-                        );
-                      })}
-                      <label className="mt-1 flex items-center gap-1.5 border-t border-border pt-1">
-                        <input
-                          type="checkbox"
-                          aria-label={t("共享同一工作区")}
-                          checked={fanout.sharedWorkspace}
-                          onChange={(event) =>
-                            fanout.onSharedWorkspaceChange(event.target.checked)
-                          }
-                        />
-                        <span>{t("共享同一工作区")}</span>
-                      </label>
-                      <p className="mt-1 text-[11px] text-muted-foreground">
-                        {fanout.sharedWorkspace
-                          ? t("共享工作区会有并发修改风险。")
-                          : t("默认每个后端使用独立 worktree。")}
-                      </p>
+                    <div className="absolute bottom-full right-0 z-30 pb-2">
+                      <div className="app-popover w-56 rounded-lg p-2 text-xs">
+                        <p className="mb-1 font-medium">{t("并行扇出后端")}</p>
+                        {fanout.backends.map((option) => {
+                          const checked = fanout.selected.includes(option.value);
+                          return (
+                            <label key={option.value} className="flex items-center gap-1.5 py-0.5">
+                              <input
+                                type="checkbox"
+                                aria-label={option.label}
+                                checked={checked}
+                                onChange={() =>
+                                  fanout.onChange(
+                                    checked
+                                      ? fanout.selected.filter((id) => id !== option.value)
+                                      : [...fanout.selected, option.value],
+                                  )
+                                }
+                              />
+                              <span>{option.label}</span>
+                            </label>
+                          );
+                        })}
+                        <label className="mt-1 flex items-center gap-1.5 border-t border-border pt-1">
+                          <input
+                            type="checkbox"
+                            aria-label={t("共享同一工作区")}
+                            checked={fanout.sharedWorkspace}
+                            onChange={(event) =>
+                              fanout.onSharedWorkspaceChange(event.target.checked)
+                            }
+                          />
+                          <span>{t("共享同一工作区")}</span>
+                        </label>
+                        <p className="mt-1 text-[11px] text-muted-foreground">
+                          {fanout.sharedWorkspace
+                            ? t("共享工作区会有并发修改风险。")
+                            : t("默认每个后端使用独立 worktree。")}
+                        </p>
+                      </div>
                     </div>
                   ) : null}
                 </div>
@@ -1242,6 +1254,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     onClick={() => {
                       setModeOpen((open) => !open);
                       setPlusOpen(false);
+                      setFanoutOpen(false);
                       setModelOpen(false);
                     }}
                     className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -1278,17 +1291,24 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   <button
                     type="button"
                     aria-label={t("模型")}
-                    title={`${model.providerLabel}/${model.modelLabel}`}
+                    title={
+                      model.providerLabel
+                        ? `${model.providerLabel}/${model.modelLabel}`
+                        : model.modelLabel
+                    }
                     onClick={() => {
                       setModelOpen((open) => !open);
                       setPlusOpen(false);
                       setModeOpen(false);
+                      setFanoutOpen(false);
                     }}
                     className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
                     <Cpu className="h-3.5 w-3.5" />
                     <span className="hidden max-w-24 truncate @min-[480px]:inline @min-[560px]:max-w-36">
-                      {model.providerLabel}/{model.modelLabel}
+                      {model.providerLabel
+                        ? `${model.providerLabel}/${model.modelLabel}`
+                        : model.modelLabel}
                     </span>
                     <ChevronDown className="h-3 w-3" />
                   </button>
@@ -1326,20 +1346,22 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                               <ChevronDown className="h-3.5 w-3.5 -rotate-90 text-muted-foreground" />
                             </button>
                           ) : null}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setModelView("providers");
-                              setModelSearch("");
-                            }}
-                            className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-accent"
-                          >
-                            <span className="text-sm">{t("厂商")}</span>
-                            <span className="ml-auto max-w-44 truncate text-xs text-muted-foreground">
-                              {model.providerLabel}
-                            </span>
-                            <ChevronDown className="h-3.5 w-3.5 -rotate-90 text-muted-foreground" />
-                          </button>
+                          {model.providers.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setModelView("providers");
+                                setModelSearch("");
+                              }}
+                              className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-accent"
+                            >
+                              <span className="text-sm">{t("厂商")}</span>
+                              <span className="ml-auto max-w-44 truncate text-xs text-muted-foreground">
+                                {model.providerLabel}
+                              </span>
+                              <ChevronDown className="h-3.5 w-3.5 -rotate-90 text-muted-foreground" />
+                            </button>
+                          ) : null}
                         </div>
                       ) : (
                         <div>
@@ -1405,9 +1427,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                             ) : modelView === "models" ? (
                               filteredModels.length > 0 ? (
                                 <>
-                                  <p className="px-3 pb-1 pt-2 text-[11px] font-semibold text-muted-foreground">
-                                    {model.providerLabel}
-                                  </p>
+                                  {model.providerLabel ? (
+                                    <p className="px-3 pb-1 pt-2 text-[11px] font-semibold text-muted-foreground">
+                                      {model.providerLabel}
+                                    </p>
+                                  ) : null}
                                   {filteredModels.map((option) => (
                                   <button
                                     key={option.value}

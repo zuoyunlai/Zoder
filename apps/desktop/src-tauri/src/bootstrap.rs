@@ -518,12 +518,69 @@ pub const REMOTE_CHANGED_EVENT: &str = "remote://changed";
 mod remote;
 pub use remote::*;
 
+/// One entry in the backend list. The bundled goose backend is not stored in
+/// `backends.json`; it is synthesized into the list with `builtin`/`trusted`
+/// set so the UI never has to hand-write its entry or judge trust by id.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendListEntry {
+    pub id: String,
+    pub name: String,
+    pub transport: backend::BackendTransport,
+    pub trusted_hash: Option<String>,
+    /// True only for the goose backend that ships with Zoder.
+    pub builtin: bool,
+    /// True when no confirmation is needed: the bundled backend, or a profile
+    /// whose stored trusted hash vouches for its current target.
+    pub trusted: bool,
+    /// True when Zoder's model-provider page owns this backend's providers and
+    /// API keys. External backends keep their own provider configuration.
+    pub provider_config: bool,
+    /// Adapter preset declared by the profile (`goose` for the bundled backend).
+    pub preset: Option<String>,
+}
+
+impl BackendListEntry {
+    fn from_profile(profile: &backend::BackendProfile) -> Self {
+        let trusted_hash = profile
+            .trusted_hash
+            .as_deref()
+            .map(str::trim)
+            .filter(|hash| !hash.is_empty())
+            .map(str::to_string);
+        Self {
+            id: profile.id.clone(),
+            name: profile.name.clone(),
+            transport: profile.transport.clone(),
+            trusted: trusted_hash.is_some(),
+            trusted_hash,
+            builtin: false,
+            provider_config: false,
+            preset: backend::effective_preset(profile).map(str::to_string),
+        }
+    }
+
+    fn bundled() -> Self {
+        Self {
+            id: backend::BUNDLED_ID.to_string(),
+            // The UI localizes the display label; this stays a stable name.
+            name: "goose".to_string(),
+            transport: backend::BackendTransport::Bundled,
+            trusted_hash: None,
+            builtin: true,
+            trusted: true,
+            provider_config: true,
+            preset: Some("goose".to_string()),
+        }
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackendListView {
     pub version: u32,
     pub active_id: String,
-    pub profiles: Vec<backend::BackendProfile>,
+    pub profiles: Vec<BackendListEntry>,
 }
 
 #[derive(Clone, Serialize)]
@@ -580,10 +637,30 @@ fn load_backends() -> Result<backend::BackendsFile, String> {
 }
 
 fn list_view(file: backend::BackendsFile) -> BackendListView {
+    let active_id = file.active_id.clone();
+    // The bundled backend joins the list like any other; a stray stored profile
+    // with its reserved id is never listed twice. Ordering puts the default
+    // backend (`active_id`) first and then sorts by display name — never by the
+    // built-in identity.
+    let mut profiles = vec![BackendListEntry::bundled()];
+    profiles.extend(
+        file.profiles
+            .iter()
+            .filter(|profile| profile.id != backend::BUNDLED_ID)
+            .map(BackendListEntry::from_profile),
+    );
+    profiles.sort_by(|left, right| {
+        let left_default = left.id == active_id;
+        let right_default = right.id == active_id;
+        right_default
+            .cmp(&left_default)
+            .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+            .then_with(|| left.id.cmp(&right.id))
+    });
     BackendListView {
         version: file.version,
         active_id: file.active_id,
-        profiles: file.profiles,
+        profiles,
     }
 }
 
@@ -913,7 +990,8 @@ fn active_profile(file: &backend::BackendsFile) -> Option<&backend::BackendProfi
 /// FR-015).
 pub enum StartupPlan {
     Bundled,
-    External(backend::BackendProfile),
+    // Boxed: a profile is much larger than the other variants.
+    External(Box<backend::BackendProfile>),
     Blocked(Vec<String>),
 }
 
@@ -930,7 +1008,7 @@ pub fn startup_plan(file: &backend::BackendsFile) -> StartupPlan {
     };
     let problems = backend::validate_profile(profile);
     if problems.is_empty() {
-        StartupPlan::External(profile.clone())
+        StartupPlan::External(Box::new(profile.clone()))
     } else {
         StartupPlan::Blocked(problems)
     }
@@ -1231,7 +1309,7 @@ fn apply_external_locked(
         backend::BackendTransport::Bundled => Err(fail_start(
             state,
             expected_apply_epoch,
-            "内置后端不经过外部启动路径".to_string(),
+            "goose（内置）不经过外部启动路径".to_string(),
         )),
     }
 }
@@ -1656,7 +1734,7 @@ fn runtime_bootstrap_for(state: &BackendState, backend_id: &str) -> Result<Boots
     }
     if backend_id == backend::BUNDLED_ID {
         if state.runtimes.proxy_target(backend_id).is_none() {
-            return Err("内置后端当前未运行".to_string());
+            return Err("goose（内置）当前未运行".to_string());
         }
         return Ok(runtime_bootstrap_payload(
             state, backend_id, "bundled", &state.cwd, false,
@@ -2257,7 +2335,7 @@ pub fn backend_test(profile: backend::BackendProfile) -> BackendTestView {
             None,
         ),
         backend::BackendTransport::Bundled => {
-            (None, Some("内置后端无需测试连接".to_string()), None)
+            (None, Some("goose（内置）无需测试连接".to_string()), None)
         }
     };
 
@@ -2330,6 +2408,7 @@ mod tests {
             name: "测试后端".to_string(),
             transport,
             trusted_hash: None,
+            preset: None,
         }
     }
 
@@ -2441,6 +2520,7 @@ mod tests {
                 env_names: Vec::new(),
             },
             trusted_hash: None,
+            preset: None,
         }
     }
 
@@ -3577,6 +3657,80 @@ mod tests {
         }
     }
 
+    /// B3/C3: `backend_list` carries the bundled backend as a normal entry with
+    /// `builtin`/`trusted`/`providerConfig`, and orders by default backend then
+    /// display name — never by built-in identity.
+    #[test]
+    fn list_view_lists_bundled_with_flags_and_sorts_by_default_then_name() {
+        // Args deliberately match no preset so the inferred preset stays None.
+        let custom = || BackendTransport::Stdio {
+            command: "custom.exe".to_string(),
+            args: vec!["--serve".to_string()],
+            cwd: "C:\\work".to_string(),
+            env_names: Vec::new(),
+        };
+        let mut trusted = profile("local", custom());
+        trusted.name = "Zulu".to_string();
+        trusted.trusted_hash = Some("abc123".to_string());
+        let mut unconfirmed = profile("pending", custom());
+        unconfirmed.name = "Alpha".to_string();
+        unconfirmed.trusted_hash = Some("   ".to_string());
+        let file = backends_file(
+            "local",
+            vec![profile("bundled", stdio("stray.exe")), trusted, unconfirmed],
+        );
+
+        let view = list_view(file);
+        let ids: Vec<&str> = view
+            .profiles
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect();
+        // Default backend first even though its name sorts last; the rest by
+        // name (alpha < goose), so bundled is not pinned to the top.
+        assert_eq!(ids, ["local", "pending", "bundled"]);
+
+        let by_id = |id: &str| view.profiles.iter().find(|entry| entry.id == id).unwrap();
+        let local = by_id("local");
+        assert!(!local.builtin);
+        assert!(local.trusted);
+        assert!(!local.provider_config);
+        assert_eq!(local.preset, None);
+        assert_eq!(local.trusted_hash.as_deref(), Some("abc123"));
+
+        let pending = by_id("pending");
+        assert!(!pending.builtin);
+        assert!(!pending.trusted);
+        assert!(!pending.provider_config);
+        assert_eq!(pending.trusted_hash, None);
+
+        let bundled = by_id("bundled");
+        assert!(bundled.builtin);
+        assert!(bundled.trusted);
+        assert!(bundled.provider_config);
+        assert_eq!(bundled.name, "goose");
+        assert_eq!(bundled.preset.as_deref(), Some("goose"));
+        assert_eq!(bundled.trusted_hash, None);
+        assert!(matches!(bundled.transport, BackendTransport::Bundled));
+    }
+
+    #[test]
+    fn list_view_orders_non_default_backends_by_name_not_builtin_identity() {
+        let mut alpha = profile("alpha", stdio("alpha.exe"));
+        alpha.name = "Alpha".to_string();
+        let mut other = profile("other", stdio("other.exe"));
+        other.name = "Zulu".to_string();
+        let file = backends_file("other", vec![alpha, other]);
+        let view = list_view(file);
+        let ids: Vec<&str> = view
+            .profiles
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect();
+        // Default first, then alphabetical: "alpha" < "goose".
+        assert_eq!(ids, ["other", "alpha", "bundled"]);
+    }
+
     #[test]
     fn deleting_the_active_profile_changes_the_effective_backend() {
         let mut file = backends_file(
@@ -3673,7 +3827,7 @@ mod tests {
         match startup_plan(&file) {
             StartupPlan::External(planned) => {
                 assert_eq!(planned.id, "local");
-                assert_eq!(planned, file.profiles[0]);
+                assert_eq!(planned.as_ref(), &file.profiles[0]);
             }
             _ => panic!("a valid stdio profile must be started"),
         }
@@ -4081,6 +4235,7 @@ mod tests {
                 env_names: Vec::new(),
             },
             trusted_hash: None,
+            preset: None,
         }
     }
 

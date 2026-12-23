@@ -26,8 +26,8 @@ describe("localizeBackendMessage", () => {
         "A backend id may only contain lower-case letters, digits, dots, underscores and hyphens, start with a letter or digit, and use at most 64 characters",
       ],
       [
-        "「bundled」是内置后端的保留 id，不能用作自定义后端",
-        "“bundled” is reserved for the built-in backend and cannot be used for a custom backend",
+        "「bundled」是 goose（内置）的保留 id，不能用作自定义后端",
+        "“bundled” is reserved for goose (built-in) and cannot be used for a custom backend",
       ],
       [
         "后端名称不能超过 80 个字符",
@@ -65,7 +65,7 @@ describe("localizeBackendMessage", () => {
         "SSH 后端的远程工作目录必须是 POSIX 绝对路径",
         "The SSH remote workspace must be an absolute POSIX path",
       ],
-      ["「bundled」是内置后端，不能删除", "“bundled” is the built-in backend and cannot be deleted"],
+      ["「bundled」是 goose（内置），不能删除", "“bundled” is goose (built-in) and cannot be deleted"],
       ["不存在的后端配置 id：prod", "No backend profile with id “prod” exists"],
       ["后端配置超过 64 KiB 上限", "The backend configuration exceeds the 64 KiB limit"],
     ];

@@ -5,10 +5,12 @@ import type {
   SubagentProgress,
   ToolOutcome,
 } from "../acp/transcript";
-import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
+import { REMOTE_UNAVAILABLE_TEXT, useLanguage, useT } from "../i18n";
 import { useFeature } from "../features";
 import { useAppStore } from "../state/store";
 import { languageFromToolTitle } from "../highlight";
+import { useToolCallTitlesEnabled } from "../preferences";
+import { localizedToolTitle } from "../toolTitle";
 import { detectLocalPreviewUrl } from "../preview";
 import { HighlightedCode } from "./HighlightedCode";
 import {
@@ -46,6 +48,7 @@ export interface ToolCallCardProps {
   outcome?: ToolOutcome;
   toolName?: string;
   extensionName?: string;
+  toolKind?: string;
   meta?: Record<string, unknown>;
   subagent?: SubagentProgress;
   onSwitchToApprove?: () => void;
@@ -66,6 +69,7 @@ function ToolCallCardComponent({
   outcome,
   toolName,
   extensionName,
+  toolKind,
   meta,
   subagent,
   onSwitchToApprove,
@@ -73,6 +77,8 @@ function ToolCallCardComponent({
   onPreview,
 }: ToolCallCardProps) {
   const t = useT();
+  const language = useLanguage();
+  const toolCallTitles = useToolCallTitlesEnabled();
   const subagentEnabled = useFeature("SubagentTasks");
   const previewEnabled = useFeature("Preview");
   const isRemote = useAppStore((state) => state.workspaceScope) === "remote";
@@ -81,6 +87,12 @@ function ToolCallCardComponent({
   const [expanded, setExpanded] = useState(false);
   const autoDenied = output?.includes(AUTO_DENIED_MARKER) ?? false;
   const outputLanguage = output ? languageFromToolTitle(title) : null;
+  const shownTitle = toolCallTitles
+    ? localizedToolTitle(
+        { title, toolName, extensionName, rawInput, toolKind },
+        language,
+      )
+    : title;
   const previewTarget = output ? detectLocalPreviewUrl(output) : null;
   const longOutput = output
     ? output.split("\n").length > 16 || output.length > 1200
@@ -99,6 +111,7 @@ function ToolCallCardComponent({
     outcome,
     toolName,
     extensionName,
+    toolKind,
     meta,
     subagent,
     onSwitchToApprove,
@@ -109,6 +122,13 @@ function ToolCallCardComponent({
     outcome?.code === "tool_error" || outcome?.code === "parse_error"
       ? "border-destructive/40 text-destructive"
       : "border-amber-500/40 text-amber-600 dark:text-amber-400";
+  // Only a tool that has not finished yet can still be allowed up front; on a
+  // completed or failed card the button reads like a pending approval.
+  const alwaysAllow =
+    onAlwaysAllow &&
+    (status === "pending" || status === "in_progress" || status === "running")
+      ? onAlwaysAllow
+      : undefined;
 
   async function copyOutput() {
     if (!output) return;
@@ -128,7 +148,7 @@ function ToolCallCardComponent({
       open={autoDenied || defaultOpen ? true : undefined}
     >
       <summary className="flex cursor-pointer items-center gap-2 px-3 py-2">
-        <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
+        <span className="min-w-0 flex-1 truncate font-medium">{shownTitle}</span>
         <span className="shrink-0 text-xs text-muted-foreground">
           {t(STATUS_LABEL[status] ?? status)}
         </span>
@@ -169,7 +189,7 @@ function ToolCallCardComponent({
             {t("预览")}
           </button>
         ) : null}
-        {onAlwaysAllow ? (
+        {alwaysAllow ? (
           <button
             type="button"
             aria-label={t("始终允许此工具")}
@@ -177,7 +197,7 @@ function ToolCallCardComponent({
             onClick={(event) => {
               event.preventDefault();
               event.stopPropagation();
-              onAlwaysAllow();
+              alwaysAllow();
             }}
             className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
           >

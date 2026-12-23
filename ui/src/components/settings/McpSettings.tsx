@@ -29,7 +29,7 @@ export function McpSettings() {
   const sharedLibrary = useFeature("SharedLibrary");
   const currentId = useAppStore((state) => state.currentId);
   const listTools = useAppStore((state) => state.listTools);
-  const disabled = useCapability("tools") === "off";
+  const toolsOff = useCapability("tools") === "off";
   const [servers, setServers] = useState<McpServerConfig[]>(loadMcpServers);
   const [statuses, setStatuses] = useState<
     Record<string, "checking" | "connected" | "missing">
@@ -53,7 +53,7 @@ export function McpSettings() {
   }
 
   async function testConnection(server: McpServerConfig) {
-    if (!currentId) return;
+    if (!currentId || toolsOff) return;
     setStatuses((previous) => ({ ...previous, [server.name]: "checking" }));
     try {
       const tools = await listTools(currentId);
@@ -242,20 +242,13 @@ export function McpSettings() {
       .includes(needle);
   });
 
-  if (disabled) {
-    return (
-      <div className="space-y-4 text-sm">
-        <p className="text-xs text-muted-foreground">
-          {t("MCP 服务器按会话启动，配置保存在本机；新建会话或重新打开会话后生效。")}
-        </p>
-        <UnsupportedNotice capability="tools" />
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-4 text-sm">
       {sharedLibrary ? <McpRegistrySettings /> : null}
+      {/* `tools` is the goose extension used only by the local test-connection
+          action; the shared registry above is gated by SharedLibrary and the
+          local list stays editable for the bundled goose fallback. */}
+      {toolsOff ? <UnsupportedNotice capability="tools" /> : null}
       <div className="flex items-start justify-between gap-2">
         <p className="text-xs text-muted-foreground">
           {t("MCP 服务器按会话启动，配置保存在本机；新建会话或重新打开会话后生效。")}
@@ -280,6 +273,15 @@ export function McpSettings() {
           </span>
         ) : null}
       </div>
+
+      <p
+        role="note"
+        className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+      >
+        {sharedLibrary
+          ? t("共享库已启用：旧版本地配置仅用于迁移与回滚；各后端收到的条目由上方共享库授权决定。")
+          : t("共享库未启用：仅 goose（内置）自动继承这里的本地 MCP 配置，外部后端不会收到这些条目。")}
+      </p>
 
       {importOpen ? (
         <div className="space-y-2 rounded-md border border-border bg-background/60 p-3">
@@ -486,7 +488,11 @@ export function McpSettings() {
                   type="button"
                   aria-label={t("测试 {name} 的连接", { name: server.name })}
                   title={t("测试连接")}
-                  disabled={!currentId || statuses[server.name] === "checking"}
+                  disabled={
+                    !currentId ||
+                    toolsOff ||
+                    statuses[server.name] === "checking"
+                  }
                   onClick={() => void testConnection(server)}
                   className="rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
                 >

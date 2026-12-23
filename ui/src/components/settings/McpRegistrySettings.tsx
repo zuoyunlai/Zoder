@@ -24,7 +24,7 @@ import {
   setMcpGrant,
 } from "../../backendAdmin";
 import { useAppStore } from "../../state/store";
-import type { BackendProfile } from "../../backendProfiles";
+import { backendLabel, type BackendProfile } from "../../backendProfiles";
 import {
   loadMcpServers,
   migrateLegacyMcpServers,
@@ -497,10 +497,11 @@ export function McpRegistrySettings() {
     });
   }
 
-  const backends = [
-    { id: "bundled", name: t("内置 goose") },
-    ...profiles.map((profile) => ({ id: profile.id, name: profile.name })),
-  ];
+  // The backend list already includes the bundled backend flagged `builtin`.
+  const backends = profiles.map((profile) => ({
+    id: profile.id,
+    name: backendLabel(profile, t),
+  }));
   const hosts = Array.from(
     new Set([HOST, ...(registry?.entries.map((entry) => entry.hostId) ?? [])]),
   ).sort();
@@ -521,6 +522,9 @@ export function McpRegistrySettings() {
           <h3 className="text-sm font-medium">{t("MCP 注册与后端授权")}</h3>
           <p className="text-[11px] text-muted-foreground">
             {t("按 host 集中管理；秘密只保存名称并由系统凭据库持有，未授予的后端不会收到条目。")}
+          </p>
+          <p role="note" className="text-[11px] text-muted-foreground">
+            {t("旧版本地 MCP 配置迁移时会自动授予 goose（内置）；该授权与其他后端一样可在此查看并撤销。")}
           </p>
         </div>
         <div className="flex shrink-0 items-start gap-1">

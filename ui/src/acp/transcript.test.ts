@@ -6,6 +6,7 @@ import {
   interruptedMarker,
   subagentEventFromPayload,
   transcriptText,
+  turnWithoutTextReply,
 } from "./transcript";
 
 function notification(update: SessionUpdate): SessionNotification {
@@ -145,6 +146,35 @@ describe("applyUpdate", () => {
 
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ kind: "tool", status: "in_progress" });
+  });
+
+  it("keeps the ACP tool kind across tool updates", () => {
+    let items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "tool_call",
+        toolCallId: "tool-1",
+        title: "Read File",
+        kind: "read",
+        status: "pending",
+      }),
+    );
+    expect(items[0]).toMatchObject({ kind: "tool", toolKind: "read" });
+
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "tool-1",
+        status: "completed",
+        rawInput: { file_path: "src/index.ts" },
+      }),
+    );
+    expect(items[0]).toMatchObject({
+      kind: "tool",
+      toolKind: "read",
+      rawInput: { file_path: "src/index.ts" },
+    });
   });
 
   it("collects structured diffs from tool updates", () => {
@@ -321,6 +351,85 @@ describe("applyUpdate", () => {
 
     expect(interruptedMarker(items)).toBeNull();
     expect(interruptedMarker([])).toBeNull();
+  });
+
+  it("flags a turn that only thought and ran tools", () => {
+    let items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "继续" },
+      }),
+    );
+    const userId = items[0].id;
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "先改文件" },
+      }),
+    );
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "tool_call",
+        toolCallId: "tool-1",
+        title: "edit",
+        status: "completed",
+      }),
+    );
+
+    expect(turnWithoutTextReply(items, userId)).toBe(true);
+  });
+
+  it("does not flag a turn that produced assistant text", () => {
+    let items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "继续" },
+      }),
+    );
+    const userId = items[0].id;
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "tool_call",
+        toolCallId: "tool-1",
+        title: "edit",
+        status: "completed",
+      }),
+    );
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "已完成修改" },
+      }),
+    );
+
+    expect(turnWithoutTextReply(items, userId)).toBe(false);
+  });
+
+  it("ignores tools from another turn and empty turns", () => {
+    let items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "旧思考" },
+      }),
+    );
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "新问题" },
+      }),
+    );
+    const userId = items.at(-1)!.id;
+
+    expect(turnWithoutTextReply(items, userId)).toBe(false);
+    expect(turnWithoutTextReply(items, "missing")).toBe(false);
   });
 
   it("starts a new user message when the message id changes", () => {

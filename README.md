@@ -1,10 +1,10 @@
 # Zoder
 
-Zoder 是一个通过 ACP 连接智能体后端的桌面智能体：默认启动内置 goose 后端，也可在开启特性开关后接入外部 ACP 后端（本机进程、WebSocket 服务或 SSH 远程工作区）。当前提供（M0 + M1 + M2）：
+Zoder 是一个通过 ACP 连接智能体后端的桌面智能体：预装并默认启动 goose（内置）后端，也可在开启对应功能开关后接入外部 ACP 后端（本机进程、WebSocket 服务或 SSH 远程工作区），并在同一工作区并行使用多个后端。当前提供：
 
 目前仅支持 Windows（x64）；其他平台没有完整的密钥存储、单实例与文件监听实现。
 
-- Tauri 2 桌面壳，启动并托管内置智能体后端进程
+- Tauri 2 桌面壳，启动并托管 goose（内置）后端进程
 - 自研 React 界面，通过 ACP WebSocket 流式聊天
 - 会话列表与 `session/load` 恢复，支持重命名、置顶、删除与导出 Markdown，搜索可匹配标题与聊天内容
 - 会话行显示最新时间，悬停显示路径/消息数摘要与操作图标，`···` 菜单集中管理会话
@@ -27,37 +27,45 @@ Zoder 是一个通过 ACP 连接智能体后端的桌面智能体：默认启动
 - 工作区支持重命名、在文件夹显示、复制/打开目录、归档与删除（只影响列表，不删除磁盘文件）；会话可通过 `···` 菜单「移动到工作区」迁到其他工作区
 - 会话导出支持 Markdown 或 JSON（设置 → 通用），文件编辑支持 `Ctrl+S` 保存
 - 思考内容默认折叠，可在通用设置中选择默认展开；斜杠菜单显示参数提示
-- 工具产生的结构化 diff 渲染（打过补丁的内置智能体后端会为 write/edit 回传 diff）
-- Windows 中文编码修复（内置智能体后端的 PowerShell UTF-8 预置）
+- 工具产生的结构化 diff 渲染（打过补丁的 goose（内置）后端会为 write/edit 回传 diff）
+- Windows 中文编码修复（goose（内置）后端的 PowerShell UTF-8 预置）
 - 按模型能力画像注入工具可靠性约束，连续解析失败后降级为纯文本
 - 六家国产 provider 预置（DeepSeek / 通义 / GLM / Kimi / 豆包 / MiniMax 编程套餐）
 - Ztheme `cssVars` 主题导入
 - 浏览器端连接同一个 ACP 端点
+- 多后端并发（功能开关，默认关闭）：每个线程绑定一个后端，可在新建线程时选择后端、把任意已确认后端设为默认后端；多个后端各有独立运行时与 ACP 桥，并行流式生成、审批与用量互不干扰；切换默认后端不会清空其他后端线程
+- 后端发现向导：自动探测本机已有的 Goose、Claude Code、Codex、Gemini CLI 等候选，按「检测 → 选择 → 确认 → 完成」引导添加并设为默认；探测阶段不启动任何进程
+- 后端协作（Zoder MCP 协作开关）：通过本机 Zoder MCP 把任务委派给其他后端子线程（异步返回、权限审批冒泡到父线程、子线程只读、可配置并发/深度上限）；跨后端接力由用户显式确认有损种子；新建线程可多选后端并行扇出（默认各自独立 worktree）
+- 共享资产（共享资产库开关）：MCP 服务器按 host 集中注册，按后端与工作区稀疏授予；秘密只存 Windows 凭据管理器、由 Rust 桥在 `session/new`/`session/load` 前解析注入，支持 HTTP MCP 的 OAuth 登录/刷新；旧版本地 MCP 配置一次性迁移并显式授予 goose（内置），授权可查看可撤销。共享技能库把 `.zoder/library/skills` 规范技能投影到已核实目录（`.agents/skills`、`.claude/skills`），按 profile 声明的 preset 解析目标，计划先行、替换前备份、只删除 Zoder 写入且未改动的副本（链接投影为可选项）
+- 终端托管后端（终端托管后端开关）：没有 ACP 实现时可把 CLI agent 跑在受管终端中，提供原始终端视图与清洗后的转录，并如实标注降级能力（无结构化审批卡/能力探测/工具卡）
+- 后端保护范围矩阵：线程页按后端类型显示保障范围——goose（内置）列出 Zoder goose 补丁提供的保护，外部后端列出不继承的保护项与桥保障，终端托管列出结构化能力降级
+- 模型供应商页只配置由 Zoder 管理的后端（当前为 goose（内置））；外部后端的模型与凭据由各自 CLI 自行配置，页面会显示其上次会话通过 ACP 返回的模型列表
+- 全局后端文案、校验错误与按钮动作统一使用「goose（内置）」「切换/设置默认后端」等中性措辞；没有命令参数匹配的旧 profile 默认不声明预设
 
-默认后端能力（模型、工具、MCP、会话存储）由内置 goose 后端提供；启用外部后端时由对应 ACP 智能体自行提供。Zoder 负责界面、主题、密钥与后端进程生命周期。
+默认后端能力（模型、工具、MCP、会话存储、技能、配方、定时计划等）由预装的 goose（内置）后端提供；启用外部/远程或终端托管后端时由对应后端自行提供。Zoder 负责界面、主题、密钥、共享资产授权与后端进程生命周期。所有已确认后端在控制面权利对等：功能门禁按握手能力而不是后端名称；外部后端不继承 goose 补丁，界面会如实显示每个后端的保障范围。
 
 ## 依赖
 
 - Node.js ≥ 20.19
 - Rust stable（`cargo` 在 PATH 中）
-- 内置智能体后端（goose 1.62.0 CLI 或桌面端）
+- 构建内置 sidecar 需要 goose v1.62.0 源码（`scripts/build-goose.ps1` 会自动拉取到 `.build/goose`）
 - Playwright 端到端测试使用本机 Chrome（`channel: "chrome"`）
 
 ## 准备 sidecar
 
-Tauri 构建要求内置智能体后端二进制 `apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe` 存在（已 gitignore）。任选一种：
+Tauri 构建要求 goose（内置）后端二进制 `apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe` 存在（已 gitignore）。任选一种：
 
-- 用 `powershell -File scripts/build-goose.ps1` 构建打过补丁的内置智能体后端（推荐，M2 起）；
+- 用 `powershell -File scripts/build-goose.ps1` 构建打过补丁的 goose（内置）后端（推荐，M2 起）；
 - 把 goose 1.62.0 的 `goose.exe` 复制并重命名为该路径；
-- 或开发时设置环境变量 `ZODER_GOOSE_BIN` 指向内置智能体后端可执行文件。
+- 或开发时设置环境变量 `ZODER_GOOSE_BIN` 指向 goose（内置）后端可执行文件。
 
-### 构建打过补丁的内置智能体后端
+### 构建打过补丁的 goose（内置）后端
 
 ```powershell
 powershell -File scripts/build-goose.ps1
 ```
 
-脚本会把内置智能体后端源码（`.build/goose`）重置到 tag `v1.62.0`、应用 `patches/goose/*.patch`、用 features（`acp-http,rustls-tls,system-keyring,bundled-mcp,scheduler,tree-sitter,platform-apps,chat-recall,code-mode`）构建，并以唯一临时文件加锁的方式替换 sidecar 二进制；同一时间只允许一个构建实例运行。不要提交 `.build/`。
+脚本会把 goose（内置）后端源码（`.build/goose`）重置到 tag `v1.62.0`、应用 `patches/goose/*.patch`、用 features（`acp-http,rustls-tls,system-keyring,bundled-mcp,scheduler,tree-sitter,platform-apps,chat-recall,code-mode`）构建，并以唯一临时文件加锁的方式替换 sidecar 二进制；同一时间只允许一个构建实例运行。不要提交 `.build/`。
 
 ## 国产 provider 预置
 
@@ -81,9 +89,10 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 - 顶部“厂商”下拉在会话内切换 provider，模型下拉随服务端 `configOptions` 自动刷新，并按 provider 记住上次选择的模型；
 - “设置” → “模型” 展示模型供应商列表，点“编辑”可在同一表单里配置该供应商的 API 密钥、API 地址、环境变量名、超时、重试次数和模型目录；
 - 内置供应商的 Key 按厂商写入 Windows 凭据管理器（account 为 `deepseek`/`qwen`/`glm`/`kimi`/`doubao`/`minimax`）；自定义供应商使用其 ID 作为 account；
-- 可“添加模型供应商”创建任意 OpenAI 兼容服务（写入内置智能体后端配置目录的 `custom_providers/`），自定义供应商可删除并同时清除其 Key；内置供应商不可删除；
+- 可“添加模型供应商”创建任意 OpenAI 兼容服务（写入 goose（内置）后端配置目录的 `custom_providers/`），自定义供应商可删除并同时清除其 Key；内置供应商不可删除；
 - 供应商编辑支持“保留思考内容”与每模型思考回放格式（`reasoning_content` / `content_prepend` / `content_xml`）；保存时按模型名合并，保留手工添加的隐藏字段；损坏的供应商 JSON 可在新建同名供应商时覆盖修复；
-- Key 与供应商配置保存后需重启应用，sidecar 才会注入对应环境变量。
+- Key 与供应商配置保存后需重启应用，sidecar 才会注入对应环境变量；
+- 这些模型供应商配置只作用于 goose（内置）后端；外部后端的模型与凭据由各自 CLI 管理，模型页会显示外部后端上次会话返回的模型列表，切换模型请用聊天输入框的模型选择器。
 
 ### 定时计划
 
@@ -141,7 +150,7 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 
 “设置” → “通用” 可在中文和 English 之间切换，默认中文，选择保存在本机。界面外壳、聊天、对话框和设置页均已接入翻译；用户内容、工具输出和模型回复保持原文。
 
-同一页还可以设置聊天内容宽度（自适应 / 窄 / 标准 / 宽 / 超宽，居中显示）和界面字号（小 / 默认 / 大 / 特大），设置保存在本机。
+同一页还可以设置聊天内容宽度（自适应 / 窄 / 标准 / 宽 / 超宽，居中显示）和界面字号（小 / 默认 / 大 / 特大），设置保存在本机；「思考与回复语言」可把界面语言、中文、英文或关闭（由模型决定）作为偏好提示发送给模型（不会翻译已有思考内容，是否生效由模型决定）。工具调用标题等生成文案也会随界面语言本地化（内置后端由 goose 补丁提供）。
 
 ### 能力画像与降级
 
@@ -155,7 +164,7 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 
 ### 项目上下文
 
-启动时读取工作区及其父目录（直到 git 根）的 `.goosehints`、`AGENTS.md`、`CLAUDE.md`，拼接到系统提示；全局提示可放在内置智能体后端配置目录。文件名列表由 `config.yaml` 的 `CONTEXT_FILE_NAMES` 控制，已有配置在缺失时会自动补上这一行。
+启动时读取工作区及其父目录（直到 git 根）的 `.goosehints`、`AGENTS.md`、`CLAUDE.md`，拼接到系统提示；全局提示可放在 goose（内置）后端配置目录。文件名列表由 `config.yaml` 的 `CONTEXT_FILE_NAMES` 控制，已有配置在缺失时会自动补上这一行。
 
 ## 工作区信任
 
@@ -163,7 +172,7 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 
 ## 命令规则
 
-工具调用前会按命令前缀检查规则。用户级规则放在内置智能体后端配置目录的 `command_rules.yaml`，项目级规则放在 `<workspace>\.zoder\command_rules.yaml`。项目级规则只能收紧（`prompt`/`forbidden`），不能放行；`allow` 请写在用户级规则。
+工具调用前会按命令前缀检查规则。用户级规则放在 goose（内置）后端配置目录的 `command_rules.yaml`，项目级规则放在 `<workspace>\.zoder\command_rules.yaml`。项目级规则只能收紧（`prompt`/`forbidden`），不能放行；`allow` 请写在用户级规则。
 
 ```yaml
 version: 1
@@ -216,11 +225,10 @@ cargo run --release --features custom-protocol --manifest-path apps/desktop/src-
 应用启动行为：
 
 1. 单实例：重复启动会激活已打开的 Zoder 窗口并退出；
-2. 在 `%LOCALAPPDATA%\Zoder\goose-home` 写入隔离的内置智能体后端配置与 DeepSeek provider；
-3. 分配一个空闲端口并生成一次性令牌，启动 `goose serve`；
-4. sidecar 加入 Windows Job Object，应用被强制结束（包括正常关闭以外的退出）时 sidecar 也会结束；
-5. sidecar 启动失败会弹出错误对话框并显示原因；
-6. 打开 1280×800 窗口加载 `ui/dist`。
+2. 读取 `%LOCALAPPDATA%\Zoder\backends.json` 中记录的默认后端（未配置或为 `bundled` 时为 goose（内置））；
+3. 内置后端：在 `%LOCALAPPDATA%\Zoder\goose-home` 写入隔离配置与 provider 预置，分配空闲回环端口与一次性令牌并启动 `goose serve`（sidecar 加入 Windows Job Object，应用退出时一并结束）；外部后端：按确认过的配置启动进程、连接 WebSocket 或建立 SSH 通道，启动失败只影响该后端并显示原因；
+4. 内置 sidecar 启动失败会弹出错误对话框并显示原因；
+5. 打开 1280×800 窗口加载 `ui/dist`。
 
 首次使用：打开“设置”，保存 DeepSeek API Key（写入 Windows 凭据管理器），重启应用后生效。
 
@@ -230,7 +238,7 @@ cargo run --release --features custom-protocol --manifest-path apps/desktop/src-
 powershell -File scripts/build-installer.ps1
 ```
 
-脚本会构建前端，并用锁定版本的 Tauri CLI 生成 NSIS 安装包；内置智能体后端 sidecar 需先由 `scripts/build-goose.ps1` 准备好。构建前先退出 Zoder；运行中的 sidecar 会锁住 `target\release` 下的可执行文件，Tauri 无法替换。输出：
+脚本会构建前端，并用锁定版本的 Tauri CLI 生成 NSIS 安装包；goose（内置）后端 sidecar 需先由 `scripts/build-goose.ps1` 准备好。构建前先退出 Zoder；运行中的 sidecar 会锁住 `target\release` 下的可执行文件，Tauri 无法替换。输出：
 
 `apps/desktop/src-tauri/target/release/bundle/nsis/Zoder_<version>_x64-setup.exe`
 
@@ -252,6 +260,7 @@ powershell -File scripts/build-installer.ps1
 - 桌面 WebView 不直接持有 sidecar 密钥：应用启动时生成独立票据，通过 WebSocket 子协议交给本机回环代理，票据不进入 URL；代理只接受 `/acp` 升级请求并注入真实密钥；
 - 应用退出后配对服务随之结束。
 - 配对页启动后请求 `/config.json` 获取版本、只读状态、品牌与 feature；请求失败或格式非法时回退到链接与本地设置。可在 `%LOCALAPPDATA%\Zoder\config.json` 写 `branding.name` 与 `features` 覆盖（最大 16 KB），`workspace` 只在携带有效客户端 token 时返回，响应不包含任何 token 或密钥。
+- 可生成只读配对链接（`readonly=1`）：只读端可初始化、列出/加载会话与查看内容，输入框隐藏、所有写方法被网关拒绝并返回 `-32000`；只读标记由网关与令牌决定，客户端无法改回可写。
 
 开发调试仍可用 Vite（见“开发”）。
 
@@ -267,15 +276,23 @@ powershell -File scripts/build-installer.ps1
 
 ## 外部后端与远程工作区
 
-外部 ACP 后端与远程工作区默认由特性开关隐藏：先在「设置 → 功能开关」打开「外部 ACP 后端」和/或「远程工作区」，对应设置页才会出现。
+多后端、外部 ACP 后端与远程工作区默认由特性开关隐藏：「设置 → 功能开关」中提供「外部 ACP 后端」「远程工作区」「多后端并发」「共享资产库」「Zoder MCP 协作」「终端托管后端」，打开后对应设置页与入口才会出现。
 
-- 「设置 → 后端」管理外部 ACP 后端配置，支持 stdio 本机进程、WebSocket 服务与内置预设（Claude Code、Codex、Gemini CLI、`goose acp`）。内置 goose 仍是默认后端；同一时间只有一个活动后端，切换会停止旧连接与旧后端子进程，会话和工作区按后端隔离。
+- 「设置 → 后端」管理外部 ACP 后端配置，支持 stdio 本机进程、WebSocket 服务、SSH 远程工作区与内置预设（Claude Code、Codex、Gemini CLI、`goose acp`）。预装的 goose（内置）与外部后端在控制面地位对等：后端列表返回完整条目（`builtin` / `trusted` / `providerConfig` / `preset`），显示名统一为 goose（内置）并带预装徽标，列表按默认后端优先、其余按名称排序。任意已确认后端都可以设为默认后端（新线程默认使用），也可以按线程选择后端；开启多后端并发后同一时间可并行运行多个后端运行时，切换默认后端不会清空其他后端线程，会话、草稿、归档与工作区按后端隔离。
+- 后端列表与投影目标按声明解析：从预设创建的 profile 会记录 `preset`；旧 profile 没有预设时按命令参数保守推断（参数与预设一致或使用同一 npm 包任意版本），编辑命令改为其他 agent 后会清除过期预设。
+- 「后端发现向导」自动探测本机已有 agent（不启动进程、不读认证内容、不访问网络），走「检测 → 选择 → 确认 → 完成」四步；确认卡片展示可执行路径、参数、工作目录、认证提示与风险提示，确认后才写入配置并通过命令指纹记录信任；完成后可选择一个默认后端并显式「测试连接」。
 - 首次保存或连接 stdio / SSH 配置前必须确认命令与参数，修改命令后需要重新确认；测试连接遵循同一套确认，尚未确认的配置只做静态检查。stdio 工作目录可留空，留空时继承 Zoder 当前工作目录。
-- 外部后端不会继承 Zoder 对内置 goose 的补丁行为（工作区信任、命令策略、工具输出脱敏、hooks 等）；连接确认与设置页会显示风险提示。goose 专属入口（配方、定时计划、技能等）在外部后端按能力隐藏或禁用；MCP 配置按后端隔离，外部后端不会自动继承本机 MCP 条目。
+- 外部后端不会继承 Zoder 对内置 goose 的补丁行为（工作区信任、命令策略、工具输出脱敏、hooks、密钥代理等）；连接确认与设置页会显示风险提示，线程页的「后端保障范围」对所有后端类型显示各自保护与桥保障。goose 专属入口（配方、定时计划、技能等）在外部后端按握手 `_meta.goose` 与调用探测决定是否可用，不按 agent 名称判断；MCP 与技能不再按后端 id 硬编码映射。
+- Zoder MCP 协作开启后，应用提供本机 Zoder MCP server：`delegate_task` 在目标后端创建独立委派子线程并持久化 Task/Dispatch 状态，`worker_done` 完成回报、`task_ask`/决策门与权限审批冒泡、父线程空闲时自动唤醒；也可从命令菜单对当前线程做显式有损接力，或在新建线程时多选后端并行扇出（默认各自独立 worktree）。委派目标必须是已信任、启用并显式开启「允许被委派」的后端。
+- 共享资产库开启后，「设置 → MCP 服务器」提供 host 级 MCP 注册表与逐后端授权（可编辑命令/参数/URL、扫描 Claude/Codex/仓库原生配置并按确认导入、OAuth 登录、凭据仅由桥在转发前解析）；旧 localStorage MCP 配置一次性迁移并自动授予 goose（内置），该授权与其他后端一样可见可撤销。未启用共享库时仅 goose（内置）自动继承本地 MCP 列表，页面会明确标注；外部后端不会自动收到任何本地 MCP 条目。
+- 共享资产库同时提供「设置 → 技能库」投影：规范技能位于工作区 `.zoder/library/skills`，按后端声明的 preset 映射到已核实目录（`.agents/skills` 对应 `goose`，`.claude/skills` 对应 `claude-code`），生成可审阅计划与摘要、写前复核、替换前备份，只更新/删除 Zoder 写入且未被改动的副本；投影到仓库目录受工作区信任门禁约束。
+- 后端协作/编排的权限与用量：所有待审批请求、结构化提问、错误、用量与注意力项都携带后端与线程归属；审批只能回到发起请求的连接；多个后端同时运行时互不阻塞、互不串号。
 - WebSocket 后端只接受 `wss://`，或回环上的 `ws://127.0.0.1`。非回环的明文 `ws://` 会被**直接拒绝且没有绕过开关**；token 不能放在 URL 查询串里，只保存在凭据管理中。
 - 「设置 → 远程工作区」管理 SSH 配置（密钥文件路径或 agent 认证，没有密码输入框），可测试、连接与断开。连接后远程文件浏览为只读，可在终端面板新建 `SSH: <名称>` 标签；终端输出不会发送给模型。
 - 远程工作区**不是沙箱**：远端命令以该 SSH 用户的权限执行，Zoder 不加第二层隔离。客户端只把 SFTP 路径收敛在工作区根内，挡的是软链与 `..` 造成的意外越界，**不挡恶意远端主机**。
 - 主机密钥校验由 `ssh.exe` 承担（`StrictHostKeyChecking=yes`）：首次连接必须自行经带外渠道确认指纹，known_hosts 里只有 `ssh.exe` 登记的条目才生效；Zoder 自己不保存也不比对主机指纹。
+- 终端托管后端为降级形态：不提供结构化审批卡、能力探测与工具卡，权限与交互提示需在原始终端视图直接回答；可在终端与对话之间做显式有损续接（原会话保留）。
+- 局域网配对的代理只面向 goose（内置）sidecar：当前活动/默认后端为外部后端时，“开始配对”会被拒绝并给出原因。
 
 ## 测试
 
@@ -293,24 +310,26 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 
 - 多轮中文聊天，流式渲染正常；
 - 选择工作区后，左侧“文件”标签能展开项目树并预览文本文件；
-- 让内置智能体后端列目录或读文件，出现工具卡片；
+- 让 goose（内置）后端列目录或读文件，出现工具卡片；
 - 切到 `approve` 模式，工具调用弹出审批并显示参数；
 - 关闭应用后端口释放，后端子进程（`zoder-engine.exe`）退出；
 - 浏览器打开配对链接，能看到同一会话。
 
 ## 已知限制（M2 Phase A）
 
-- diff 由打过补丁的内置智能体后端的 write/edit 工具回传；shell 内改文件不会产生 diff 卡片；
+- diff 由打过补丁的 goose（内置）后端的 write/edit 工具回传；shell 内改文件不会产生 diff 卡片；
 - 项目树仅桌面端可浏览；文件预览可编辑并保存；浏览器模式只能聊天与看会话；
 - PDF 预览依赖 WebView2 内置查看器；音视频通过 `127.0.0.1` 回环媒体服务流式播放，只放行当前文件，切换或关闭预览后失效；
 - HTML 预览通过 `{ticket}.localhost` 子域的回环静态服务加载同目录资源，绝对路径也可用；iframe 使用 `sandbox="allow-scripts"`（无 same-origin），CSP 只允许该子域源，外部 CDN、图片与网络请求会被阻止；
 - 生成中不能切换工作区；
 - 精简 sidecar 不含本地推理、语音与 AWS/云厂商；需要时恢复默认 features 并安装 libclang；
-- 工具参数修复、能力画像、Windows UTF-8、ACP diff、审批重放与 hooks 由打过补丁的内置智能体后端提供，需先运行 `scripts/build-goose.ps1`；
+- 工具参数修复、能力画像、Windows UTF-8、ACP diff、审批重放与 hooks 由打过补丁的 goose（内置）后端提供，需先运行 `scripts/build-goose.ps1`；
 - 能力画像属于提示级约束，模型仍可能不遵守；真实模型对比评测待更多 Key/余额可用后进行；
 - 项目提示读取 `.goosehints`、`AGENTS.md`、`CLAUDE.md`；支持 Claude `settings.json` 的 command/http/mcp_tool/prompt/agent hooks（args、async、`if`、`shell`、`statusMessage`、`hookSpecificOutput`、`additionalContext`、`asyncRewake` 等），并加载已启用 Claude 插件的 `hooks/hooks.json`（项目级 `enabledPlugins`/`disabledPlugins` 按会话生效，`enabledPlugins: false` 按用户 < 项目 < 项目本地设置覆盖；插件启用/停用与 hooks 变更自动失效缓存；越出插件缓存目录的插件键会被忽略）；`SKILL.md` 与子代理 frontmatter 的 `hooks` 在加载后按会话生效；
 - 这些 hooks（包括项目 `settings.json`、技能与子代理 frontmatter）以本机权限执行命令且不弹审批，只应在可信工作区使用；
-- MCP 服务器在设置中按会话配置（stdio/http）并保存在本机，新建或重新打开会话后生效；
+- 未启用共享资产库时，本地 MCP 服务器列表仍由 goose（内置）继承（旧版回退），仅“测试连接”依赖当前会话的 goose `tools` 扩展；启用共享资产库后统一由 MCP 注册表 + 逐后端授权决定，未授予的后端不会收到条目；
+- 外部后端不继承 goose 补丁：工作区信任、命令策略、工具输出脱敏与密钥代理只对内置后端生效；界面会按后端类型显示保障范围；
+- 多后端并发、共享资产库、Zoder MCP 协作、终端托管后端、外部 ACP 后端、远程工作区均为默认关闭的功能开关；关闭时保持既有行为；
 - 浏览器用配对链接换取每客户端独立令牌，可在设置中查看连接并逐个断开；校验 Origin，goose 令牌不会暴露给浏览器；停止配对后全部失效；局域网内无 TLS；
 - API Key 变更后需要重启应用；
 - 安装包可生成（NSIS），支持通过环境变量注入 Windows 代码签名；已接入 Tauri updater（公钥在配置中，端点指向 GitHub Releases 的 `latest.json`），发布需要签名私钥 Secrets；品牌化未完成。

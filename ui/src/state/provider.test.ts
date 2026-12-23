@@ -5,6 +5,7 @@ import type {
 } from "@agentclientprotocol/sdk";
 import type { AcpConnection } from "../acp/connection";
 import { saveLastModel, saveLastProvider } from "../providers";
+import { loadBackendModels } from "../backendModels";
 import { createAppStore } from "./store";
 
 const PROVIDER_OPTIONS = [
@@ -155,6 +156,28 @@ describe("provider switching", () => {
     expect(options.find((option) => option.id === "model")?.currentValue).toBe(
       "glm-4.5",
     );
+  });
+
+  it("records the model list each backend advertises", async () => {
+    const connection = new ProviderConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().newSession();
+
+    expect(loadBackendModels("bundled")?.models.map((model) => model.value)).toEqual([
+      "deepseek-chat",
+      "deepseek-reasoner",
+    ]);
+
+    connection.emit({
+      sessionUpdate: "config_option_update",
+      configOptions: optionsFor("zoder-glm"),
+    });
+
+    expect(loadBackendModels("bundled")?.models.map((model) => model.value)).toEqual([
+      "glm-4.5",
+      "glm-4-plus",
+    ]);
   });
 
   it("reapplies the last provider when creating a new session", async () => {

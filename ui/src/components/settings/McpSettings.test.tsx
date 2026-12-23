@@ -8,6 +8,11 @@ import {
 } from "@testing-library/react";
 import { loadMcpServers, saveMcpServers, type McpServerConfig } from "../../mcp";
 import { useAppStore } from "../../state/store";
+import { setFeatureEnabled } from "../../features";
+import {
+  recordCapabilityProbe,
+  resetCapabilityProbes,
+} from "../../backendCapabilities";
 import { McpSettings } from "./McpSettings";
 
 const servers: McpServerConfig[] = [
@@ -37,7 +42,16 @@ describe("McpSettings", () => {
     saveMcpServers(servers);
   });
 
-  afterEach(cleanup);
+  afterEach(() => {
+    setFeatureEnabled("SharedLibrary", false);
+    resetCapabilityProbes();
+    useAppStore.setState({
+      backendInfo: null,
+      backendStatus: null,
+      currentId: null,
+    } as never);
+    cleanup();
+  });
 
   it("filters servers by name or address", () => {
     render(<McpSettings />);
@@ -52,6 +66,72 @@ describe("McpSettings", () => {
     expect(screen.getAllByText(/remote/).length).toBeGreaterThan(0);
     expect(screen.queryAllByText(/filesystem/)).toHaveLength(0);
     expect(screen.getByText("1 个服务器")).toBeInTheDocument();
+  });
+
+  it("states that only built-in goose inherits local MCP while the shared library is off", () => {
+    render(<McpSettings />);
+    expect(
+      screen.getByText(
+        "共享库未启用：仅 goose（内置）自动继承这里的本地 MCP 配置，外部后端不会收到这些条目。",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("points to shared-library grants once the shared library is enabled", () => {
+    setFeatureEnabled("SharedLibrary", true);
+    render(<McpSettings />);
+    expect(
+      screen.getByText(
+        "共享库已启用：旧版本地配置仅用于迁移与回滚；各后端收到的条目由上方共享库授权决定。",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps local MCP configuration editable when the goose tools extension is unavailable", () => {
+    useAppStore.setState({
+      currentId: "s1",
+      backendInfo: {
+        protocolVersion: 1,
+        agentInfo: { name: "claude", version: "1.0.0" },
+        agentCapabilities: {},
+      } as never,
+      backendStatus: {
+        generation: 1,
+        activeId: "claude",
+        kind: "stdio",
+        state: "ready",
+      },
+    });
+    recordCapabilityProbe("tools", false);
+    render(<McpSettings />);
+
+    expect(screen.getByText("2 个服务器")).toBeInTheDocument();
+    expect(screen.getByText("当前后端不支持该功能")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "测试 filesystem 的连接" }),
+    ).toBeDisabled();
+  });
+
+  it("keeps the shared MCP registry available regardless of the active backend capability", () => {
+    setFeatureEnabled("SharedLibrary", true);
+    useAppStore.setState({
+      backendInfo: {
+        protocolVersion: 1,
+        agentInfo: { name: "claude", version: "1.0.0" },
+        agentCapabilities: {},
+      } as never,
+      backendStatus: {
+        generation: 1,
+        activeId: "claude",
+        kind: "stdio",
+        state: "ready",
+      },
+    });
+    recordCapabilityProbe("tools", false);
+    render(<McpSettings />);
+
+    expect(screen.getByText("MCP 注册与后端授权")).toBeInTheDocument();
+    expect(screen.getByText("当前后端不支持该功能")).toBeInTheDocument();
   });
 
   it("shows an empty state when nothing matches", () => {

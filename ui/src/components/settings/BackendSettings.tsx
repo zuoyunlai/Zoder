@@ -36,15 +36,18 @@ import {
 } from "../../backendAdmin";
 import {
   BACKEND_PRESETS,
+  declaredPresetForTransport,
   findBackendPreset,
   missingPresetDependencies,
   PRESET_DEPENDENCY_LABELS,
   USER_INSTALLED_VERSION,
-  type PresetAuthHint,
 } from "../../backendPresets";
+import { backendAuthHintText } from "../../backendAuthHint";
 import {
+  backendLabel,
   backendProfileKey,
   describeBackendTarget,
+  isBuiltinBackend,
   shortFingerprint,
   type BackendListView,
   type BackendProfile,
@@ -235,7 +238,7 @@ export function BackendTrustDialog({
         {isBundled ? (
           <p className="mt-3 text-sm text-muted-foreground">
             {t(
-              "内置后端不需要确认：它随 Zoder 一起提供，不会运行外部命令。",
+              "goose（内置）不需要确认：它随 Zoder 一起提供，不会运行外部命令。",
             )}
           </p>
         ) : (
@@ -367,25 +370,6 @@ function targetSummary(transport: BackendTransport): string {
 }
 
 type EnvRow = { key: number; name: string; value: string };
-
-type Translate = (text: string, params?: Record<string, string | number>) => string;
-
-/**
- * The authentication sentence for a preset (FR-016). The preset table carries
- * the stable key, so the copy lives here and is translated once.
- */
-function authHintText(t: Translate, hint: PresetAuthHint): string {
-  switch (hint) {
-    case "goose-provider-config":
-      return t("需要先在 goose 中配置 provider（模型与密钥）；Zoder 不代管这些凭据。");
-    case "claude-login":
-      return t("需要先登录 Claude CLI；订阅额度与 Agent SDK 计费不同，请按需选择。");
-    case "codex-app-server":
-      return t("需要 Codex 登录；适配器会启动并固定自己的 codex app-server 版本。");
-    case "gemini-login":
-      return t("需要先登录 Gemini CLI。");
-  }
-}
 
 /**
  * The dependency probe (FR-016): one answer per create dialog, not one per
@@ -683,12 +667,17 @@ function BackendFormDialog({
       };
     }
 
+    const declaredPreset = declaredPresetForTransport(transport, {
+      declared: editing?.preset,
+      original: editing?.transport,
+    });
     onSubmit({
       profile: {
         id: trimmedId,
         name: trimmedName,
         transport,
         trustedHash: editing?.trustedHash ?? null,
+        ...(declaredPreset ? { preset: declaredPreset } : {}),
       },
       credentials,
     });
@@ -810,7 +799,7 @@ function BackendFormDialog({
                       ) : null}
                     </>
                   ) : null}
-                  <p>{authHintText(t, selectedPreset.authHint)}</p>
+                  <p>{backendAuthHintText(t, selectedPreset.authHint)}</p>
                   {/* FR-016 来源说明: where the preset's version pins come from. */}
                   <a
                     href={selectedPreset.sourceUrl}
@@ -1132,6 +1121,14 @@ export function BackendSettings(): ReactElement {
 
   const activeId = list?.activeId ?? BUNDLED_BACKEND_ID;
   const profiles = list?.profiles ?? [];
+  // The bundled goose backend comes back in the same list flagged `builtin:`;
+  // its own card is rendered apart from the editable user profiles.
+  const builtinProfile = profiles.find(isBuiltinBackend);
+  const builtinId = builtinProfile?.id ?? BUNDLED_BACKEND_ID;
+  const builtinLabel = builtinProfile
+    ? backendLabel(builtinProfile, t)
+    : t("goose（内置）");
+  const userProfiles = profiles.filter((profile) => !isBuiltinBackend(profile));
 
   /** A result belongs to the target it was probed against; a save or a delete
    *  makes it stale, and a stale 连接正常 is exactly what a transport change
@@ -1305,7 +1302,7 @@ export function BackendSettings(): ReactElement {
       // and let the user call it off. An edit keeps its own id, so it never asks.
       if (
         !form?.editing &&
-        profiles.some((profile) => profile.id === draft.profile.id) &&
+        userProfiles.some((profile) => profile.id === draft.profile.id) &&
         !window.confirm(
           t("后端 id“{id}”已存在，保存会覆盖该后端；确定继续吗？", {
             id: draft.profile.id,
@@ -1426,8 +1423,11 @@ export function BackendSettings(): ReactElement {
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <p className="flex flex-wrap items-center gap-2 font-medium">
-                {t("内置 goose")}
-                {activeId === BUNDLED_BACKEND_ID ? (
+                {builtinLabel}
+                <span className="rounded border border-border px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                  {t("预装")}
+                </span>
+                {activeId === builtinId ? (
                   <span className="rounded border border-emerald-500/40 px-1.5 py-0.5 text-[11px] text-emerald-600 dark:text-emerald-400">
                     {t("活动中")}
                   </span>
@@ -1438,20 +1438,20 @@ export function BackendSettings(): ReactElement {
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
-              {activeId !== BUNDLED_BACKEND_ID ? (
+              {activeId !== builtinId ? (
                 <>
                   <button
                     type="button"
                     disabled={busy !== null}
-                    onClick={() => void activate(BUNDLED_BACKEND_ID)}
+                    onClick={() => void activate(builtinId)}
                     className="rounded-md border border-border px-2 py-0.5 text-xs disabled:opacity-50"
                   >
-                    {t("恢复内置后端")}
+                    {t("切换到内置 goose")}
                   </button>
                   <button
                     type="button"
                     disabled={busy !== null}
-                    onClick={() => void makeDefault(BUNDLED_BACKEND_ID)}
+                    onClick={() => void makeDefault(builtinId)}
                     className="rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground disabled:opacity-50"
                   >
                     {t("设为默认后端")}
@@ -1471,7 +1471,7 @@ export function BackendSettings(): ReactElement {
           </div>
         </li>
 
-        {profiles.map((profile) => {
+        {userProfiles.map((profile) => {
           const active = profile.id === activeId;
           const test = tests[profile.id];
           const isSsh = profile.transport.kind === "ssh";
@@ -1615,7 +1615,7 @@ export function BackendSettings(): ReactElement {
         })}
       </ul>
 
-      {profiles.length === 0 ? (
+      {userProfiles.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           {t("还没有添加外部后端。")}
         </p>

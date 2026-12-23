@@ -72,7 +72,20 @@ describe("DiagnosticsSettings", () => {
     storeState.getDiagnostics.mockReset();
     storeState.getDiagnostics.mockResolvedValue(report);
     listBackendsMock.mockReset();
-    listBackendsMock.mockResolvedValue({ version: 1, activeId: "bundled", profiles: [] });
+    listBackendsMock.mockResolvedValue({
+      version: 1,
+      activeId: "bundled",
+      profiles: [
+        {
+          id: "bundled",
+          name: "goose",
+          transport: { kind: "bundled" },
+          trustedHash: null,
+          builtin: true,
+          trusted: true,
+        },
+      ],
+    });
     getAuditStatsMock.mockReset();
     getAuditStatsMock.mockResolvedValue([]);
   });
@@ -125,6 +138,14 @@ describe("DiagnosticsSettings", () => {
       activeId: "bundled",
       profiles: [
         {
+          id: "bundled",
+          name: "goose",
+          transport: { kind: "bundled" },
+          trustedHash: null,
+          builtin: true,
+          trusted: true,
+        },
+        {
           id: "claude",
           name: "Claude Code",
           transport: {
@@ -141,7 +162,7 @@ describe("DiagnosticsSettings", () => {
     render(<DiagnosticsSettings />);
 
     expect(await screen.findByText("Claude Code")).toBeInTheDocument();
-    expect(screen.getByText("内置 goose")).toBeInTheDocument();
+    expect(screen.getByText("goose（内置）")).toBeInTheDocument();
     expect(listBackendsMock).toHaveBeenCalledTimes(1);
   });
 

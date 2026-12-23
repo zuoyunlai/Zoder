@@ -18,12 +18,53 @@ pub const LIBRARY_SKILLS_DIR: &str = ".zoder/library/skills";
 pub const MANIFEST_NAME: &str = ".zoder-manifest.json";
 /// Projection targets verified against `docs/compatibility/acp-backends.md`.
 /// Only these directories are ever written; adding a backend requires a
-/// verified directory entry first.
-pub const VERIFIED_TARGETS: [(&str, &str, bool); 2] = [
-    (".agents/skills", "shared", false),
-    (".claude/skills", "claude-code", true),
+/// verified directory entry first. A backend claims a directory by the preset
+/// declared on its profile — never by matching a runtime instance id.
+#[derive(Clone, Copy, Debug)]
+pub struct ProjectionTarget {
+    /// Verified directory, relative to the workspace root.
+    pub dir: &'static str,
+    /// Stable binding scope used by `.zoder/library/bindings.json`.
+    pub binding_id: &'static str,
+    /// Backend preset that discovers this directory natively.
+    pub preset: Option<&'static str>,
+    /// True when the backend exposes its own native on/off switch.
+    #[allow(dead_code)]
+    pub native_switch: bool,
+}
+
+pub const VERIFIED_TARGETS: [ProjectionTarget; 2] = [
+    ProjectionTarget {
+        dir: ".agents/skills",
+        binding_id: "shared",
+        preset: Some("goose"),
+        native_switch: false,
+    },
+    ProjectionTarget {
+        dir: ".claude/skills",
+        binding_id: "claude-code",
+        preset: Some("claude-code"),
+        native_switch: true,
+    },
 ];
-pub const TARGET_DIRS: [&str; 2] = [VERIFIED_TARGETS[0].0, VERIFIED_TARGETS[1].0];
+pub const TARGET_DIRS: [&str; 2] = [VERIFIED_TARGETS[0].dir, VERIFIED_TARGETS[1].dir];
+
+/// The verified directory for a declared backend preset, if one exists.
+fn target_for_preset(preset: &str) -> Option<&'static str> {
+    VERIFIED_TARGETS
+        .iter()
+        .find(|spec| spec.preset == Some(preset))
+        .map(|spec| spec.dir)
+}
+
+/// Binding scopes are stable ids (`shared`, or a preset id), never runtime
+/// backend instance ids.
+fn target_for_binding_scope(scope: &str) -> Option<&'static str> {
+    VERIFIED_TARGETS
+        .iter()
+        .find(|spec| spec.binding_id == scope)
+        .map(|spec| spec.dir)
+}
 
 /// Serializes projection writes per process so two concurrent apply/remove
 /// operations cannot interleave manifest read-modify-write cycles. Binding
@@ -394,14 +435,6 @@ fn is_link_path(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn target_backends(target: &str) -> &'static [&'static str] {
-    match target {
-        ".agents/skills" => &["shared", "bundled", "goose"],
-        ".claude/skills" => &["claude-code", "claude"],
-        _ => &[],
-    }
-}
-
 fn workspace_id_matches(binding: &ProjectionBinding, workspace: &Path) -> bool {
     let Some(id) = binding.workspace_id.as_deref() else {
         return true;
@@ -421,12 +454,11 @@ fn effective_binding<'a>(
     workspace: &Path,
     target: &str,
 ) -> Option<&'a ProjectionBinding> {
-    let backends = target_backends(target);
     bindings
         .iter()
         .filter(|binding| {
             binding.host_id == "local"
-                && backends.contains(&binding.backend_id.as_str())
+                && target_for_binding_scope(&binding.backend_id) == Some(target)
                 && workspace_id_matches(binding, workspace)
         })
         .max_by_key(|binding| binding.workspace_id.is_some())
@@ -887,13 +919,19 @@ pub fn zoder_stub_markdown() -> String {
     )
 }
 
-#[allow(dead_code)]
-fn stub_target_for_backend(backend: &str) -> Option<&'static str> {
-    match backend {
-        "claude" | "claude-code" => Some(".claude/skills"),
-        "bundled" | "goose" => Some(".agents/skills"),
-        _ => None,
+/// Resolves a granted backend's preset: the bundled backend is goose; external
+/// profiles use their declared preset, or the transport-based inference in
+/// `backend::effective_preset` for legacy profiles saved before `preset` was
+/// recorded. Arbitrary instance ids never map to a directory.
+fn projection_preset(
+    backend_id: &str,
+    profiles: &[crate::backend::BackendProfile],
+) -> Option<&'static str> {
+    if backend_id == crate::backend::BUNDLED_ID {
+        return Some("goose");
     }
+    let profile = profiles.iter().find(|profile| profile.id == backend_id)?;
+    crate::backend::effective_preset(profile)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -906,22 +944,24 @@ pub struct StubOutcome {
 }
 
 /// Projects the Zoder capability stub only into targets of backends granted
-/// the Zoder MCP server (claude -> `.claude/skills`, bundled/goose ->
-/// `.agents/skills`), and removes it when the grant is revoked. Like normal
-/// projections, only untouched Zoder-owned copies are ever replaced/removed.
+/// the Zoder MCP server, resolved from each backend's declared preset, and
+/// removes it when the grant is revoked. Like normal projections, only
+/// untouched Zoder-owned copies are ever replaced/removed.
 #[allow(dead_code)]
 pub fn sync_zoder_stub(
     workspace: &Path,
     granted_backends: &[String],
+    profiles: &[crate::backend::BackendProfile],
     trusted: bool,
 ) -> Result<StubOutcome, String> {
     let _guard = lock_library_writes();
     if !trusted {
         return Err("工作区未受信任，不能投影技能".to_string());
     }
-    let granted: std::collections::BTreeSet<&str> = granted_backends
+    let granted: std::collections::BTreeSet<&'static str> = granted_backends
         .iter()
-        .filter_map(|backend| stub_target_for_backend(backend))
+        .filter_map(|backend| projection_preset(backend, profiles))
+        .filter_map(target_for_preset)
         .collect();
     let content = zoder_stub_markdown();
     let content_hash = sha256_hex(content.as_bytes());
@@ -1023,9 +1063,11 @@ pub fn zoder_stub_sync(
     crate::features::require(crate::features::SHARED_LIBRARY)?;
     let trusted = workspace_trusted(&state, &workspace);
     let root = crate::data_root()?;
+    let backends = crate::backend::load(&root).unwrap_or_default();
     sync_zoder_stub(
         Path::new(&workspace),
         &granted_zoder_backends(&root),
+        &backends.profiles,
         trusted,
     )
 }
@@ -1216,27 +1258,86 @@ mod tests {
         assert!(markdown.contains(crate::zoder_mcp::GUIDE_VERSION));
         assert!(markdown.contains("zoder_guide"));
 
-        let outcome = sync_zoder_stub(&root, &["claude".to_string()], true).unwrap();
+        let claude_profile = crate::backend::BackendProfile {
+            id: "my-claude".to_string(),
+            name: "Claude Code".to_string(),
+            transport: crate::backend::BackendTransport::Stdio {
+                command: "claude".to_string(),
+                args: Vec::new(),
+                cwd: String::new(),
+                env_names: Vec::new(),
+            },
+            trusted_hash: None,
+            preset: Some("claude-code".to_string()),
+        };
+        let unknown_profile = crate::backend::BackendProfile {
+            id: "custom".to_string(),
+            name: "Custom".to_string(),
+            transport: crate::backend::BackendTransport::Stdio {
+                command: "custom".to_string(),
+                args: Vec::new(),
+                cwd: String::new(),
+                env_names: Vec::new(),
+            },
+            trusted_hash: None,
+            preset: None,
+        };
+        let profiles = vec![claude_profile, unknown_profile];
+
+        // A profile id that is not the preset id still projects via its
+        // declared preset (claude-code -> .claude/skills).
+        let outcome = sync_zoder_stub(&root, &["my-claude".to_string()], &profiles, true).unwrap();
         assert_eq!(outcome.projected, 1);
         let claude_stub = root.join(".claude/skills/zoder-guide/SKILL.md");
         assert!(claude_stub.exists());
         assert!(!root.join(".agents/skills/zoder-guide/SKILL.md").exists());
 
-        // Granting bundled adds the agents copy; revoking claude removes its copy.
-        let outcome = sync_zoder_stub(&root, &["bundled".to_string()], true).unwrap();
-        assert_eq!(outcome.projected, 1);
+        // An undeclared preset maps to no verified directory, even if granted.
+        let outcome = sync_zoder_stub(&root, &["custom".to_string()], &profiles, true).unwrap();
+        assert_eq!(outcome.projected, 0);
         assert_eq!(outcome.removed, 1);
         assert!(!claude_stub.exists());
+
+        // The bundled backend declares the goose preset -> .agents/skills.
+        let outcome = sync_zoder_stub(&root, &["bundled".to_string()], &profiles, true).unwrap();
+        assert_eq!(outcome.projected, 1);
         assert!(root.join(".agents/skills/zoder-guide/SKILL.md").exists());
 
         // A user-modified stub is kept after revocation.
         let agents_stub = root.join(".agents/skills/zoder-guide/SKILL.md");
         fs::write(&agents_stub, "edited by user").unwrap();
-        let outcome = sync_zoder_stub(&root, &[], true).unwrap();
+        let outcome = sync_zoder_stub(&root, &[], &profiles, true).unwrap();
         assert_eq!(outcome.removed, 0);
         assert_eq!(outcome.retained_modified, 1);
         assert_eq!(fs::read_to_string(&agents_stub).unwrap(), "edited by user");
-        assert!(sync_zoder_stub(&root, &["claude".to_string()], false).is_err());
+        assert!(sync_zoder_stub(&root, &["my-claude".to_string()], &profiles, false).is_err());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn legacy_profile_without_preset_projects_through_transport_inference() {
+        let root = temp_workspace("stub-legacy");
+        let claude_args = crate::backend_presets::BACKEND_PRESETS
+            .iter()
+            .find(|preset| preset.id == "claude-code")
+            .unwrap()
+            .args;
+        let legacy = crate::backend::BackendProfile {
+            id: "my-claude".to_string(),
+            name: "Claude Code".to_string(),
+            transport: crate::backend::BackendTransport::Stdio {
+                command: "C:\\node.exe".to_string(),
+                args: claude_args.iter().map(|arg| arg.to_string()).collect(),
+                cwd: String::new(),
+                env_names: Vec::new(),
+            },
+            trusted_hash: None,
+            preset: None,
+        };
+        let outcome = sync_zoder_stub(&root, &["my-claude".to_string()], &[legacy], true).unwrap();
+        assert_eq!(outcome.projected, 1);
+        assert!(root.join(".claude/skills/zoder-guide/SKILL.md").exists());
+        assert!(!root.join(".agents/skills/zoder-guide/SKILL.md").exists());
         fs::remove_dir_all(root).ok();
     }
 

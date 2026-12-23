@@ -66,6 +66,7 @@
 | 0064 | 可视化 companion 技能：`.zoder/companion/*` 约定 |
 | 0065 | 全局技能隔离：`GOOSE_DISABLE_GLOBAL_SKILLS=1` |
 | 0068 | 超时测试改用 `ping`，避免 Windows `timeout.exe` 在 stdin 重定向下立即退出 |
+| 0075 | 工具调用生成标题跟随客户端界面语言（`toolCallLabelLanguage`） |
 
 ## 使用
 

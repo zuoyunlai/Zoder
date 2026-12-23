@@ -4,7 +4,11 @@ import { TerminalBackendView } from "./TerminalBackendView";
 import { useAppStore } from "../state/store";
 import { useT } from "../i18n";
 import { listBackends } from "../backendAdmin";
-import type { BackendProfile } from "../backendProfiles";
+import {
+  backendLabel,
+  isTrustedBackend,
+  type BackendProfile,
+} from "../backendProfiles";
 import { BUNDLED_BACKEND_ID } from "../workspace";
 import { errorText as errorMessage } from "../errors";
 import { logError } from "../log";
@@ -53,15 +57,14 @@ export function TerminalBackendPanel() {
       const trustedChatTargets = (backendList?.profiles ?? [])
         .filter(
           (profile) =>
-            profile.id !== BUNDLED_BACKEND_ID &&
             profile.transport.kind !== "terminal" &&
-            Boolean(profile.trustedHash),
+            isTrustedBackend(profile),
         )
-        .map((profile) => ({ backendId: profile.id, name: profile.name }));
-      setChatTargets([
-        { backendId: BUNDLED_BACKEND_ID, name: t("内置 goose") },
-        ...trustedChatTargets,
-      ]);
+        .map((profile) => ({
+          backendId: profile.id,
+          name: backendLabel(profile, t),
+        }));
+      setChatTargets(trustedChatTargets);
       const terminals = (list ?? []).filter(
         (item) => item.kind === "terminal-backend",
       );
@@ -206,14 +209,14 @@ export function TerminalBackendPanel() {
                   terminalRaw: rawOutput,
                   target: {
                     backendId: BUNDLED_BACKEND_ID,
-                    name: t("内置 goose"),
+                    name: t("goose（内置）"),
                     kind: "chat",
                     nativeResume: false,
                     importable: true,
                   },
                   targets: (chatTargets.length > 0
                     ? chatTargets
-                    : [{ backendId: BUNDLED_BACKEND_ID, name: t("内置 goose") }]
+                    : [{ backendId: BUNDLED_BACKEND_ID, name: t("goose（内置）") }]
                   ).map((target) => ({
                     backendId: target.backendId,
                     name: target.name,

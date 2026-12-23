@@ -61,6 +61,59 @@ pub struct BackendProfile {
     pub name: String,
     pub transport: BackendTransport,
     pub trusted_hash: Option<String>,
+    /// Adapter preset this profile was created from (`backend_presets::id`).
+    /// Capabilities and directories such as skill projection targets resolve
+    /// from this declaration instead of matching the instance id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+}
+
+/// Npm package name of a scoped `name@version` specifier, if the argument is
+/// one (e.g. `@agentclientprotocol/claude-agent-acp@0.116.0`).
+fn preset_package(arg: &str) -> Option<&str> {
+    let rest = arg.strip_prefix('@')?;
+    match rest.rfind('@') {
+        Some(index) => Some(&arg[..index + 1]),
+        None => Some(arg),
+    }
+}
+
+/// The preset a profile declares, or — for legacy profiles saved before
+/// `preset` was recorded — a conservative inference from its argv: an exact
+/// match against a preset's args, or a preset's scoped npm package at any
+/// version. Arbitrary commands never map to a preset.
+pub fn effective_preset(profile: &BackendProfile) -> Option<&'static str> {
+    if let Some(declared) = profile.preset.as_deref() {
+        return crate::backend_presets::BACKEND_PRESETS
+            .iter()
+            .find(|preset| preset.id == declared)
+            .map(|preset| preset.id);
+    }
+    match &profile.transport {
+        BackendTransport::Bundled => Some("goose"),
+        BackendTransport::Stdio { args, .. } => {
+            let presets = &crate::backend_presets::BACKEND_PRESETS;
+            if let Some(preset) = presets.iter().find(|preset| {
+                preset.args.len() == args.len()
+                    && preset.args.iter().zip(args).all(|(a, b)| *a == b.as_str())
+            }) {
+                return Some(preset.id);
+            }
+            presets
+                .iter()
+                .find(|preset| {
+                    preset.args.iter().any(|preset_arg| {
+                        let package = match preset_package(preset_arg) {
+                            Some(package) => package,
+                            None => return false,
+                        };
+                        args.iter().any(|arg| preset_package(arg) == Some(package))
+                    })
+                })
+                .map(|preset| preset.id)
+        }
+        _ => None,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -313,7 +366,7 @@ pub fn validate_profile(profile: &BackendProfile) -> Vec<String> {
         ));
     } else if profile.id == BUNDLED_ID {
         problems.push(format!(
-            "「{BUNDLED_ID}」是内置后端的保留 id，不能用作自定义后端"
+            "「{BUNDLED_ID}」是 goose（内置）的保留 id，不能用作自定义后端"
         ));
     }
 
@@ -570,7 +623,7 @@ pub fn upsert_profile(file: &mut BackendsFile, profile: BackendProfile) -> Resul
 /// never happened would make the UI drop a row that is still on disk.
 pub fn delete_profile(file: &mut BackendsFile, id: &str) -> Result<(), String> {
     if id == BUNDLED_ID {
-        return Err(format!("「{BUNDLED_ID}」是内置后端，不能删除"));
+        return Err(format!("「{BUNDLED_ID}」是 goose（内置），不能删除"));
     }
     let Some(index) = file.profiles.iter().position(|profile| profile.id == id) else {
         return Err(format!("不存在的后端配置 id：{id}"));

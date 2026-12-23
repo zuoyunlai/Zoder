@@ -558,6 +558,8 @@ const EN: Record<string, string> = {
   "重试退避上限（毫秒）": "Max retry interval (ms)",
   "已达到输出上限，回复可能不完整": "Output limit reached; the reply may be incomplete",
   "已停止生成": "Generation stopped",
+  "本轮没有文字回复：模型只进行了思考或工具调用。可展开「思考过程」查看，或发消息让它总结结果。":
+    "No text reply in this turn: the model only produced thinking or tool calls. Expand Thinking to inspect them, or send a message asking it to summarize the result.",
   "上一轮回复因连接中断而停止":
     "The previous reply stopped when the connection dropped",
   "模型目录": "Model catalog",
@@ -571,11 +573,38 @@ const EN: Record<string, string> = {
   "模型供应商": "Model providers",
   "填入各提供商的 API 密钥即可使用其模型；保存后重启应用生效。":
     "Enter each provider's API key to use its models. Restart the app after saving.",
+  "这里的模型供应商与 API 密钥只作用于 {targets}。":
+    "The model providers and API keys here apply only to {targets}.",
+  "当前活动后端的模型与凭据由该后端自行配置，不受下方设置影响。":
+    "The active backend configures its own models and credentials; the settings below do not affect it.",
   "自定义": "Custom",
   "可用": "Available",
   "编辑 {name}": "Edit {name}",
   "删除 {name}": "Delete {name}",
   "添加模型供应商": "Add provider",
+  "拉取模型": "Fetch models",
+  "拉取中…": "Fetching…",
+  "将按 API 地址请求 /models；密钥优先使用上方输入，否则使用已保存的密钥。":
+    "Requests /models from the API address; uses the key typed above, or the saved key if left blank.",
+  "可拉取的模型": "Fetched models",
+  "共 {count} 个模型，勾选后添加；上下文上限优先取接口返回值，否则使用本地建议。":
+    "Fetched {count} models. Select the ones to add; context limits come from the response when present, otherwise from local estimates.",
+  "添加所选": "Add selected",
+  "选择模型 {name}": "Select model {name}",
+  "上下文 {limit}": "Context {limit}",
+  "已添加": "Added",
+  "供应商没有返回可用模型": "The provider returned no models",
+  "其他后端": "Other backends",
+  "其他后端（由各自 CLI 自行配置）": "Other backends (configured by each CLI)",
+  "这些后端使用自身 CLI 的模型与凭据配置；模型列表来自上次会话中后端通过 ACP 返回的选项，在聊天输入框的模型选择器中切换。":
+    "These backends use their own CLI's model and credential configuration. The model list comes from the options the backend returned over ACP in the last session; switch models from the chat model picker.",
+  "当前活动后端": "Active backend",
+  "由该后端自行配置模型与密钥。":
+    "This backend configures its own models and keys.",
+  "上次会话中该后端返回的模型：":
+    "Models this backend returned in the last session:",
+  "尚未记录到模型列表；连接并在该后端建立会话后会自动显示。":
+    "No model list recorded yet; connect and start a session on this backend to record it automatically.",
   "HTTP 地址不能为空": "HTTP address is required",
   "命令不能为空": "Command is required",
   "名称不能为空": "Name is required",
@@ -589,6 +618,12 @@ const EN: Record<string, string> = {
     "Removed. Create or reopen a chat to apply.",
   "MCP 服务器按会话启动，配置保存在本机；新建会话或重新打开会话后生效。":
     "MCP servers start per chat and are stored locally. Create or reopen a chat to apply.",
+  "共享库已启用：旧版本地配置仅用于迁移与回滚；各后端收到的条目由上方共享库授权决定。":
+    "Shared library is enabled: the legacy local list is kept only for migration and rollback; each backend receives what the shared-library grants above allow.",
+  "共享库未启用：仅 goose（内置）自动继承这里的本地 MCP 配置，外部后端不会收到这些条目。":
+    "Shared library is disabled: only goose (built-in) inherits this local MCP configuration automatically; external backends receive none of these entries.",
+  "旧版本地 MCP 配置迁移时会自动授予 goose（内置）；该授权与其他后端一样可在此查看并撤销。":
+    "Migrating legacy local MCP configuration grants goose (built-in) automatically; like other backends, that grant can be reviewed and revoked here.",
   "搜索 MCP 服务器": "Search MCP servers",
   "搜索名称、命令或地址": "Search name, command, or URL",
   "已启用": "Enabled",
@@ -752,8 +787,8 @@ const EN: Record<string, string> = {
   "已删除定时任务“{name}”": "Deleted scheduled task \"{name}\"",
   "“{name}”本次运行已取消": "\"{name}\" run cancelled",
   "“{name}”已运行完成": "\"{name}\" finished running",
-  "按 CRON 表达式定时执行提示词；任务在应用启动期间由内置后端调度。":
-    "Run prompts on a CRON schedule. Tasks are scheduled by the backend while the app is running.",
+  "按 CRON 表达式定时执行提示词；任务在应用启动期间由 goose（内置）调度。":
+    "Run prompts on a CRON schedule. Tasks are scheduled by goose (built-in) while the app is running.",
   "新建定时任务": "New scheduled task",
   "任务名称": "Task name",
   "例如 每日代码巡检": "e.g. Daily code check",
@@ -1334,6 +1369,8 @@ const EN: Record<string, string> = {
   "默认模式": "Default mode",
   "选择新会话使用的默认模式；已有会话保持当前模式。":
     "Choose the default mode for new sessions. Existing sessions keep their mode.",
+  "该默认模式仅作用于 goose（内置）；外部 CLI 使用其自身的权限模式。":
+    "This default mode applies only to goose (built-in); external CLIs use their own permission modes.",
   "自主": "Autonomous",
   "完整文件修改能力，可自由编辑、创建和删除文件。":
     "Full file editing, including creating and deleting files.",
@@ -1418,7 +1455,7 @@ const EN: Record<string, string> = {
   "停止钩子阻止上限": "Stop hook block cap",
   "外部后端不可用": "External backend unavailable",
   "重试后端": "Retry backend",
-  "恢复内置后端": "Restore bundled backend",
+  "切换到内置 goose": "Switch to built-in goose",
   "控制智能体的轮次、上下文压缩与命令识别。":
     "Control turns, context compaction, and command recognition.",
   "识别斜杠命令": "Recognize slash commands",
@@ -1430,8 +1467,6 @@ const EN: Record<string, string> = {
   "上下文窗口上限（Token）": "Context window limit (tokens)",
   "上下文压缩阈值 %": "Context compaction threshold %",
   "压缩词元上限": "Compaction token limit",
-  "语音、提示注入检测与外部后端等选项当前内置后端暂不支持。":
-    "Voice, prompt-injection detection, and external backends are not supported by the bundled backend yet.",
   "自定义提示词用于覆盖内置模板（Jinja2 语法）。修改模板变量时请小心，错误的更改可能导致功能失效。":
     "Custom prompts override built-in templates (Jinja2). Be careful when editing template variables; a wrong change can break features.",
   "已自定义": "Customized",
@@ -1661,7 +1696,7 @@ const EN: Record<string, string> = {
   "右栏：符号": "Dock: Symbols",
   "右栏：预览": "Dock: Preview",
   "当前后端不支持该功能": "This feature is not supported by the current backend",
-  "切换到内置后端后可用": "Switch to the built-in backend to use it",
+  "切换到支持该功能的后端后可用": "Switch to a backend that supports this feature to use it",
   "确认外部后端“{name}”": "Confirm external backend \"{name}\"",
   "保存前请核对这条命令就是你要运行的；确认后命令的任何改动都需要重新确认。":
     "Check that this is the command you mean to run; any later change to it needs a new confirmation.",
@@ -1694,8 +1729,8 @@ const EN: Record<string, string> = {
     "A remote workspace reads text content only, so this shows metadata alone.",
   "条目过多，此目录仅显示部分结果":
     "Too many entries; this directory is showing only part of the listing",
-  "内置后端不需要确认：它随 Zoder 一起提供，不会运行外部命令。":
-    "The built-in backend needs no confirmation: it ships with Zoder and runs no external command.",
+  "goose（内置）不需要确认：它随 Zoder 一起提供，不会运行外部命令。":
+    "goose (built-in) needs no confirmation: it ships with Zoder and runs no external command.",
   "外部 ACP 后端": "External ACP backends",
   "后端": "Backend",
   "后端不可用": "Backend unavailable",
@@ -1771,11 +1806,12 @@ const EN: Record<string, string> = {
     "Allow CLI agents without an ACP implementation to attach through a visible terminal and label degraded capabilities honestly.",
   "在设置中添加第三方 ACP 智能体（本机进程或 WebSocket 服务），并切换 Zoder 使用的后端。":
     "Add third-party ACP agents (a local process or a WebSocket service) in settings and switch which backend Zoder uses.",
-  "无法切回内置后端：{message}；外部后端开关保持开启。":
-    "Could not switch back to the built-in backend: {message}. The external backend flag stays on.",
+  "无法切换到 goose（内置）：{message}；外部后端开关保持开启。":
+    "Could not switch to goose (built-in): {message}. The external backend flag stays on.",
   "外部后端以你的身份运行；保存命令前需要确认，环境变量值与 token 只保存在系统凭据库。":
     "External backends run as you; a command is confirmed before it is saved, and environment values and tokens live only in the system credential store.",
-  "内置 goose": "Built-in goose",
+  "goose（内置）": "goose (built-in)",
+  "预装": "Preinstalled",
   "随 Zoder 一起提供的本地后端，无需确认。":
     "The local backend that ships with Zoder; no confirmation needed.",
   "活动中": "Active",
@@ -1941,8 +1977,8 @@ const EN: Record<string, string> = {
   "主机名": "Host name",
   "后端 id 只能使用小写字母、数字、点、下划线和连字符，以字母或数字开头，不超过 {count} 个字符":
     "A backend id may only contain lower-case letters, digits, dots, underscores and hyphens, start with a letter or digit, and use at most {count} characters",
-  "「{id}」是内置后端的保留 id，不能用作自定义后端":
-    "“{id}” is reserved for the built-in backend and cannot be used for a custom backend",
+  "「{id}」是 goose（内置）的保留 id，不能用作自定义后端":
+    "“{id}” is reserved for goose (built-in) and cannot be used for a custom backend",
   "后端名称不能为空": "Backend name is required",
   "后端名称不能超过 {count} 个字符":
     "Backend name must be at most {count} characters",
@@ -1991,8 +2027,8 @@ const EN: Record<string, string> = {
     "The SSH host must be a DNS name or an IPv4/IPv6 literal",
   "SSH 后端的远程工作目录必须是 POSIX 绝对路径":
     "The SSH remote workspace must be an absolute POSIX path",
-  "「{id}」是内置后端，不能删除":
-    "“{id}” is the built-in backend and cannot be deleted",
+  "「{id}」是 goose（内置），不能删除":
+    "“{id}” is goose (built-in) and cannot be deleted",
   "不存在的后端配置 id：{id}": "No backend profile with id “{id}” exists",
   "无法读取后端配置：{error}": "Could not read the backend configuration: {error}",
   "无法序列化后端配置：{error}":
@@ -2159,11 +2195,17 @@ const EN: Record<string, string> = {
   "最大子线程数": "Maximum child threads",
   "最大委派深度": "Maximum delegation depth",
   "最大并发委派数": "Maximum concurrent delegations",
-  "外部后端保护范围": "External backend protection scope",
+  "后端保障范围": "Backend protection scope",
+  "后端内保护：工作区信任、命令策略、工具输出脱敏与密钥代理（来自 Zoder 的 goose 补丁）。":
+    "In-backend protection: workspace trust, command policy, tool-output redaction and the secret broker (from Zoder's goose patches).",
   "外部后端以当前用户权限运行，不继承 Zoder 的 goose 补丁：工作区信任、命令策略和工具输出脱敏需由你自行把关。":
     "External backends run with your user privileges and do not inherit Zoder's goose patches: review workspace trust, command policy and tool-output redaction yourself.",
-  "Zoder 桥仍提供：MCP 凭据在桥内解析且不写入日志、方法级审计、按后端隔离的审批路由与 Zoder MCP 授权。":
-    "The Zoder bridge still provides: MCP credential resolution without logging, method-level audit, backend-isolated approval routing and Zoder MCP grants.",
+  "Zoder 桥：MCP 凭据在桥内解析且不写入日志、方法级审计、按后端隔离的审批路由与 Zoder MCP 授权。":
+    "Zoder bridge: MCP credentials are resolved in the bridge without logging, method-level audit, backend-isolated approval routing and Zoder MCP grants.",
+  "终端托管降级：不提供结构化审批卡、能力探测与工具卡，能力层级低于结构化 ACP 后端。":
+    "Terminal-hosted degradation: no structured approval cards, capability probing or tool cards; a lower capability tier than structured ACP backends.",
+  "权限与交互提示需在终端视图直接回答，不经过结构化审批。":
+    "Permission and interactive prompts are answered directly in the terminal view, not through structured approvals.",
   "有损接力": "Lossy handoff",
   "有损接力：{source}": "Lossy handoff: {source}",
   "请选择接力目标后端": "Select a handoff target backend",
@@ -2268,6 +2310,34 @@ const EN: Record<string, string> = {
     "The native config is backed up before moving; only checked entries are removed.",
   "无法同步功能开关到后端：{message}":
     "Failed to sync feature switches to the backend: {message}",
+  "读取 {detail}": "Read {detail}",
+  "读取文件": "Read file",
+  "编辑 {detail}": "Edit {detail}",
+  "编辑文件": "Edit file",
+  "写入 {detail}": "Write {detail}",
+  "写入文件": "Write file",
+  "删除 {detail}": "Delete {detail}",
+  "删除文件": "Delete file",
+  "移动 {detail}": "Move {detail}",
+  "移动路径": "Move path",
+  "列出 {detail}": "List {detail}",
+  "列出目录": "List directory",
+  "搜索 {detail}": "Search {detail}",
+  "执行 {detail}": "Run {detail}",
+  "执行命令": "Run command",
+  "访问 {detail}": "Fetch {detail}",
+  "访问网络": "Fetch",
+  "思考与回复语言": "Thinking and reply language",
+  "关闭（由模型决定）": "Off (model decides)",
+  "跟随界面": "Follow UI language",
+  "中文": "Chinese",
+  "英文": "English",
+  "作为偏好提示发送给模型，是否生效由模型决定。不会翻译已有思考内容。":
+    "Sent to the model as a preference hint; whether it takes effect depends on the model. Existing thinking is not translated.",
+  "当前后端不支持设置回复与思考语言，由模型自行决定。":
+    "This backend does not support setting the reply and thinking language; the model decides.",
+  "当前后端未声明该语言设置能力，是否生效由模型决定。":
+    "This backend has not declared a language setting capability; the model decides whether it takes effect.",
 };
 
 /**

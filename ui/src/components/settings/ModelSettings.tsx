@@ -5,8 +5,21 @@ import {
   suggestContextLimit,
 } from "../../modelMetadata";
 import { getPlatformCapabilities } from "../../platform/policy";
-import { Cpu, Pencil, Plus, Trash2 } from "lucide-react";
+import { Cpu, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
+import { listBackends } from "../../backendAdmin";
+import {
+  backendLabel,
+  hasManagedProviderConfig,
+  type BackendProfile,
+} from "../../backendProfiles";
+import {
+  findBackendPreset,
+  inferBackendPreset,
+} from "../../backendPresets";
+import { backendAuthHintText } from "../../backendAuthHint";
+import { loadBackendModels } from "../../backendModels";
+import { useAppStore } from "../../state/store";
 
 interface ModelEntry {
   name: string;
@@ -52,6 +65,11 @@ interface Draft {
   preservesThinking: boolean;
 }
 
+interface FetchedProviderModel {
+  id: string;
+  contextLimit?: number | null;
+}
+
 function emptyDraft(): Draft {
   return {
     id: "",
@@ -95,7 +113,9 @@ function draftFrom(provider: ProviderSummary): Draft {
 
 export function ModelSettings() {
   const t = useT();
+  const activeBackend = useAppStore((state) => state.backendStatus);
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
+  const [backendProfiles, setBackendProfiles] = useState<BackendProfile[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -106,14 +126,23 @@ export function ModelSettings() {
     hasKey: boolean;
   } | null>(null);
   const [keyInput, setKeyInput] = useState("");
+  const [fetching, setFetching] = useState(false);
+  const [fetchedModels, setFetchedModels] =
+    useState<FetchedProviderModel[] | null>(null);
+  const [selectedFetched, setSelectedFetched] = useState<Set<string>>(
+    () => new Set(),
+  );
 
   async function load() {
     setLoading(true);
     setError(null);
     try {
-      setProviders(
-        await invoke<ProviderSummary[]>("list_model_providers"),
-      );
+      const [nextProviders, list] = await Promise.all([
+        invoke<ProviderSummary[]>("list_model_providers"),
+        listBackends().catch(() => null),
+      ]);
+      setProviders(nextProviders);
+      setBackendProfiles(list?.profiles ?? []);
     } catch (loadError) {
       setError(
         loadError instanceof Error ? loadError.message : String(loadError),
@@ -135,6 +164,46 @@ export function ModelSettings() {
     );
   }
 
+  // Provider config is a capability of the backends that declare it in
+  // `backend_list` (`providerConfig`), not of a hardcoded backend id.
+  const managedProfiles = backendProfiles.filter(hasManagedProviderConfig);
+  const externalProfiles = backendProfiles.filter(
+    (profile) => !hasManagedProviderConfig(profile),
+  );
+  const managedTargets =
+    managedProfiles.length > 0
+      ? managedProfiles.map((profile) => backendLabel(profile, t)).join(" / ")
+      : t("goose（内置）");
+  const activeManagesProviders =
+    activeBackend === null ||
+    managedProfiles.some((profile) => profile.id === activeBackend.activeId);
+  const scopeNotices = (
+    <>
+      <p
+        role="note"
+        className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+      >
+        {t("这里的模型供应商与 API 密钥只作用于 {targets}。", {
+          targets: managedTargets,
+        })}
+      </p>
+      {!activeManagesProviders ? (
+        <p
+          role="note"
+          className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+        >
+          {t("当前活动后端的模型与凭据由该后端自行配置，不受下方设置影响。")}
+        </p>
+      ) : null}
+    </>
+  );
+
+  function resetFetch() {
+    setFetching(false);
+    setFetchedModels(null);
+    setSelectedFetched(new Set());
+  }
+
   function startEdit(provider: ProviderSummary) {
     setEditing({
       originalId: provider.id,
@@ -143,6 +212,7 @@ export function ModelSettings() {
       hasKey: provider.hasKey,
     });
     setKeyInput("");
+    resetFetch();
     setError(null);
     setMessage(null);
   }
@@ -150,8 +220,77 @@ export function ModelSettings() {
   function startNew() {
     setEditing({ originalId: null, file: null, draft: emptyDraft(), hasKey: false });
     setKeyInput("");
+    resetFetch();
     setError(null);
     setMessage(null);
+  }
+
+  async function fetchModels() {
+    if (!editing || fetching) return;
+    const baseUrl = editing.draft.baseUrl.trim();
+    if (!baseUrl) {
+      setError(t("API 地址不能为空"));
+      return;
+    }
+    setFetching(true);
+    setFetchedModels(null);
+    setSelectedFetched(new Set());
+    setError(null);
+    try {
+      const models = await invoke<FetchedProviderModel[]>(
+        "fetch_provider_models",
+        {
+          baseUrl,
+          key: keyInput.trim() || null,
+          providerId: editing.originalId,
+          file: editing.file,
+        },
+      );
+      setFetchedModels(models);
+      if (models.length === 0) {
+        setError(t("供应商没有返回可用模型"));
+      }
+    } catch (fetchError) {
+      setError(
+        fetchError instanceof Error ? fetchError.message : String(fetchError),
+      );
+    } finally {
+      setFetching(false);
+    }
+  }
+
+  function toggleFetchedModel(id: string, checked: boolean) {
+    setSelectedFetched((previous) => {
+      const next = new Set(previous);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  function addSelectedFetchedModels() {
+    if (!editing || !fetchedModels) return;
+    const existing = new Set(
+      editing.draft.models.map((model) => model.name.trim()),
+    );
+    const additions: DraftModel[] = [];
+    for (const model of fetchedModels) {
+      if (!selectedFetched.has(model.id) || existing.has(model.id)) continue;
+      existing.add(model.id);
+      const contextLimit =
+        model.contextLimit && model.contextLimit > 0
+          ? String(model.contextLimit)
+          : suggestContextLimit("", "", model.id);
+      additions.push({
+        name: model.id,
+        contextLimit,
+        originalName: "",
+        thinkingFormat: "",
+      });
+    }
+    if (additions.length === 0) return;
+    updateDraft({ models: [...editing.draft.models, ...additions] });
+    setSelectedFetched(new Set());
   }
 
   function updateDraft(patch: Partial<Draft>) {
@@ -335,6 +474,8 @@ export function ModelSettings() {
           </h3>
         </div>
 
+        {scopeNotices}
+
         <div className="grid gap-3 md:grid-cols-2">
           <label className="text-sm">
             <span className="font-medium">{t("供应商 ID")}</span>
@@ -482,7 +623,86 @@ export function ModelSettings() {
         </label>
 
         <div>
-          <p className="text-sm font-medium">{t("模型目录")}</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm font-medium">{t("模型目录")}</p>
+            <button
+              type="button"
+              onClick={() => void fetchModels()}
+              disabled={fetching}
+              className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${fetching ? "animate-spin" : ""}`}
+              />
+              {fetching ? t("拉取中…") : t("拉取模型")}
+            </button>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t("将按 API 地址请求 /models；密钥优先使用上方输入，否则使用已保存的密钥。")}
+          </p>
+          {fetchedModels && fetchedModels.length > 0 ? (
+            <div
+              role="group"
+              aria-label={t("可拉取的模型")}
+              className="mt-2 rounded-md border border-border bg-background/60 p-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs text-muted-foreground">
+                  {t(
+                    "共 {count} 个模型，勾选后添加；上下文上限优先取接口返回值，否则使用本地建议。",
+                    { count: fetchedModels.length },
+                  )}
+                </p>
+                <button
+                  type="button"
+                  onClick={addSelectedFetchedModels}
+                  disabled={selectedFetched.size === 0}
+                  className="shrink-0 rounded-md border border-border px-3 py-1 text-xs disabled:opacity-60"
+                >
+                  {t("添加所选")}
+                </button>
+              </div>
+              <div className="mt-2 max-h-56 space-y-1 overflow-y-auto">
+                {fetchedModels.map((model) => {
+                  const added = editing.draft.models.some(
+                    (entry) => entry.name.trim() === model.id,
+                  );
+                  return (
+                    <label
+                      key={model.id}
+                      className="flex items-center gap-2 rounded px-1 py-0.5 text-sm"
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label={t("选择模型 {name}", { name: model.id })}
+                        disabled={added}
+                        checked={added || selectedFetched.has(model.id)}
+                        onChange={(event) =>
+                          toggleFetchedModel(model.id, event.target.checked)
+                        }
+                      />
+                      <span
+                        className="min-w-0 flex-1 truncate font-mono text-xs"
+                        title={model.id}
+                      >
+                        {model.id}
+                      </span>
+                      {model.contextLimit ? (
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {t("上下文 {limit}", { limit: model.contextLimit })}
+                        </span>
+                      ) : null}
+                      {added ? (
+                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                          {t("已添加")}
+                        </span>
+                      ) : null}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
           <div className="mt-2 space-y-2">
             {draft.models.map((model, index) => {
               const metadata = lookupModelMetadata(model.name);
@@ -597,6 +817,7 @@ export function ModelSettings() {
             onClick={() => {
               setEditing(null);
               setKeyInput("");
+              resetFetch();
               setError(null);
             }}
             className="rounded-md border border-border px-4 py-1.5 text-sm"
@@ -626,6 +847,77 @@ export function ModelSettings() {
           {t("填入各提供商的 API 密钥即可使用其模型；保存后重启应用生效。")}
         </p>
       </div>
+
+      {scopeNotices}
+
+      {externalProfiles.length > 0 ? (
+        <section
+          aria-label={t("其他后端")}
+          className="space-y-2 rounded-md border border-border bg-muted/20 p-3"
+        >
+          <h4 className="text-sm font-medium">
+            {t("其他后端（由各自 CLI 自行配置）")}
+          </h4>
+          <p className="text-xs text-muted-foreground">
+            {t(
+              "这些后端使用自身 CLI 的模型与凭据配置；模型列表来自上次会话中后端通过 ACP 返回的选项，在聊天输入框的模型选择器中切换。",
+            )}
+          </p>
+          {externalProfiles.map((profile) => {
+            const preset = findBackendPreset(
+              profile.preset ?? inferBackendPreset(profile.transport) ?? "",
+            );
+            const cached = loadBackendModels(profile.id);
+            const active = activeBackend?.activeId === profile.id;
+            return (
+              <div
+                key={profile.id}
+                className="rounded-lg border border-border bg-background/60 px-3 py-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-sm font-medium">
+                    {backendLabel(profile, t)}
+                  </span>
+                  {active ? (
+                    <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      {t("当前活动后端")}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {preset
+                    ? backendAuthHintText(t, preset.authHint)
+                    : t("由该后端自行配置模型与密钥。")}
+                </p>
+                {cached ? (
+                  <div className="mt-2">
+                    <p className="text-xs text-muted-foreground">
+                      {t("上次会话中该后端返回的模型：")}
+                    </p>
+                    <div className="mt-1 flex flex-wrap gap-1.5">
+                      {cached.models.map((model) => (
+                        <span
+                          key={model.value}
+                          title={model.name}
+                          className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]"
+                        >
+                          {model.name}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    {t(
+                      "尚未记录到模型列表；连接并在该后端建立会话后会自动显示。",
+                    )}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </section>
+      ) : null}
 
       {loading ? (
         <p className="text-xs text-muted-foreground">{t("加载中…")}</p>

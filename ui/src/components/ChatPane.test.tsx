@@ -438,7 +438,7 @@ describe("ChatPane", () => {
     expect(onBranch.mock.calls).toEqual([["1"], ["2"]]);
   });
 
-  it("offers always-allow only for tools with a tool name", () => {
+  it("offers always-allow only for unfinished tools with a tool name", () => {
     const onAlwaysAllowTool = vi.fn();
     const toolItems: TranscriptItem[] = [
       {
@@ -455,6 +455,14 @@ describe("ChatPane", () => {
         toolCallId: "t2",
         title: "mystery",
         status: "pending",
+      },
+      {
+        kind: "tool",
+        id: "3",
+        toolCallId: "t3",
+        title: "edit",
+        status: "completed",
+        toolName: "developer__edit",
       },
     ];
     renderPane(

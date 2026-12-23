@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connectAcp } from "./connection";
-import { setToolCallTitlesEnabled } from "../preferences";
+import {
+  setPromptLanguage,
+  setToolCallTitlesEnabled,
+} from "../preferences";
+import { setLanguage } from "../i18n";
+import { promptLanguageInstruction } from "../promptLanguage";
 
 type Frame = {
   jsonrpc: "2.0";
@@ -79,6 +84,27 @@ async function connect() {
   const socket = FakeWebSocket.instances[0];
   return { connection, socket };
 }
+
+async function connectWithHandshake(agentCapabilities: unknown) {
+  const { connection, socket } = await connect();
+  const pending = connection.initialize();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const frame = socket.lastFrame();
+  socket.respond(frame, {
+    protocolVersion: 1,
+    agentCapabilities,
+    agentInfo: { name: "test", version: "1.0.0" },
+    authMethods: [],
+  });
+  await pending;
+  return { connection, socket };
+}
+
+const nextFrame = (socket: FakeWebSocket, method?: string) => {
+  const frame = socket.lastFrame();
+  if (method) expect(frame.method).toBe(method);
+  return frame;
+};
 
 describe("connectAcp", () => {
   beforeEach(() => {
@@ -178,6 +204,7 @@ describe("connectAcp", () => {
         goose: {
           customNotifications: true,
           toolCallLabelEnrichment: true,
+          toolCallLabelLanguage: "zh",
         },
       },
     });
@@ -195,6 +222,31 @@ describe("connectAcp", () => {
       agentCapabilities: {},
       authMethods: [],
     });
+  });
+
+  it("sends the UI language for generated tool labels", async () => {
+    setLanguage("en");
+    try {
+      const { connection, socket } = await connect();
+
+      const pending = connection.initialize();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const frame = socket.lastFrame();
+
+      expect(
+        frame.params.clientCapabilities._meta.goose.toolCallLabelLanguage,
+      ).toBe("en");
+
+      socket.respond(frame, {
+        protocolVersion: 1,
+        agentCapabilities: {},
+        agentInfo: { name: "goose", version: "1.61.1" },
+        authMethods: [],
+      });
+      await expect(pending).resolves.toMatchObject({ protocolVersion: 1 });
+    } finally {
+      setLanguage("zh");
+    }
   });
 
   it("can disable model-generated tool titles", async () => {
@@ -661,6 +713,102 @@ describe("connectAcp", () => {
 
     socket.respond(frame, { sessionId: "s1" });
     await expect(pending).resolves.toMatchObject({ sessionId: "s1" });
+  });
+
+  it("appends the prompt language instruction for goose sessions", async () => {
+    setPromptLanguage("zh");
+    try {
+      const { connection, socket } = await connectWithHandshake({
+        _meta: { goose: {} },
+      });
+
+      const pending = connection.newSession("C:\\work");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const sessionFrame = nextFrame(socket, "session/new");
+      expect(sessionFrame.params.systemPrompt).toBeUndefined();
+
+      socket.respond(sessionFrame, { sessionId: "s-lang" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const promptFrame = nextFrame(
+        socket,
+        "_goose/unstable/session/system-prompt/set",
+      );
+      expect(promptFrame.params).toEqual({
+        sessionId: "s-lang",
+        mode: "append",
+        key: "zoder-language",
+        text: promptLanguageInstruction("zh", "zh"),
+      });
+
+      socket.respond(promptFrame, {});
+      await expect(pending).resolves.toMatchObject({ sessionId: "s-lang" });
+    } finally {
+      setPromptLanguage("off");
+    }
+  });
+
+  it("passes the standard systemPrompt on session/new when advertised", async () => {
+    setPromptLanguage("ui");
+    try {
+      const { connection, socket } = await connectWithHandshake({
+        sessionCapabilities: { systemPrompt: {} },
+      });
+
+      const pending = connection.newSession("C:\\work");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const frame = nextFrame(socket, "session/new");
+      expect(frame.params.systemPrompt).toEqual({
+        mode: "append",
+        content: [
+          { type: "text", text: promptLanguageInstruction("ui", "zh") },
+        ],
+      });
+
+      socket.respond(frame, { sessionId: "s-std" });
+      await expect(pending).resolves.toMatchObject({ sessionId: "s-std" });
+    } finally {
+      setPromptLanguage("off");
+    }
+  });
+
+  it("does not send a language instruction when the preference is off", async () => {
+    setPromptLanguage("off");
+    const { connection, socket } = await connectWithHandshake({
+      _meta: { goose: {} },
+    });
+
+    const pending = connection.newSession("C:\\work");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = nextFrame(socket, "session/new");
+    expect(frame.params.systemPrompt).toBeUndefined();
+    socket.respond(frame, { sessionId: "s-off" });
+    await expect(pending).resolves.toMatchObject({ sessionId: "s-off" });
+    expect(socket.sent).toHaveLength(2);
+  });
+
+  it("clears the goose language instruction on load when the preference is off", async () => {
+    setPromptLanguage("off");
+    const { connection, socket } = await connectWithHandshake({
+      _meta: { goose: {} },
+    });
+
+    const pending = connection.loadSession("s1", "C:\\work");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const loadFrame = nextFrame(socket, "session/load");
+    socket.respond(loadFrame, {});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const promptFrame = nextFrame(
+      socket,
+      "_goose/unstable/session/system-prompt/set",
+    );
+    expect(promptFrame.params).toEqual({
+      sessionId: "s1",
+      mode: "append",
+      key: "zoder-language",
+      text: "",
+    });
+    socket.respond(promptFrame, {});
+    await pending;
   });
 
   it("redacts secrets from exported sessions", async () => {

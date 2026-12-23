@@ -3,9 +3,13 @@ import { errorText as errorMessage } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { useT } from "../../i18n";
+import { useCapability } from "../../backendCapabilities";
+import { useAppStore } from "../../state/store";
 import {
   getDictationProvider,
   setDefaultMode,
+  usePromptLanguage,
+  type PromptLanguage,
   setDictationProvider,
   setGuardrailsEnabled,
   setModelStatusLineEnabled,
@@ -50,6 +54,13 @@ const MODES: Array<{ value: DefaultMode; label: string; detail: string }> = [
   },
 ];
 
+const PROMPT_LANGUAGES: Array<{ value: PromptLanguage; label: string }> = [
+  { value: "off", label: "关闭（由模型决定）" },
+  { value: "ui", label: "跟随界面" },
+  { value: "zh", label: "中文" },
+  { value: "en", label: "英文" },
+];
+
 const STYLES: Array<{ value: ReplyStyle; label: string; detail: string }> = [
   {
     value: "detailed",
@@ -91,6 +102,11 @@ export function ChatSettings({
   const defaultMode = useDefaultMode();
   const replyStyle = useReplyStyle();
   const showThinking = useShowThinking();
+  const promptLanguage = usePromptLanguage();
+  const promptCapability = useCapability("systemPrompt");
+  const setPromptLanguage = useAppStore(
+    (state) => state.setPromptLanguage,
+  );
   const modelStatusLine = useModelStatusLineEnabled();
   const toolCallTitles = useToolCallTitlesEnabled();
   const nextQuestion = useNextQuestionEnabled();
@@ -248,6 +264,11 @@ export function ChatSettings({
         <p className="mt-1 text-xs text-muted-foreground">
           {t("选择新会话使用的默认模式；已有会话保持当前模式。")}
         </p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {t(
+            "该默认模式仅作用于 goose（内置）；外部 CLI 使用其自身的权限模式。",
+          )}
+        </p>
         <div className="mt-3 space-y-1">
           {MODES.map((option) => (
             <button
@@ -348,6 +369,34 @@ export function ChatSettings({
             </select>
           </label>
         </div>
+      </section>
+
+      <section className="rounded-lg border border-border bg-background/60 p-4">
+        <h3 className="text-sm font-medium">{t("思考与回复语言")}</h3>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {t(
+            promptCapability === "off"
+              ? "当前后端不支持设置回复与思考语言，由模型自行决定。"
+              : promptCapability === "unknown"
+                ? "当前后端未声明该语言设置能力，是否生效由模型决定。"
+                : "作为偏好提示发送给模型，是否生效由模型决定。不会翻译已有思考内容。",
+          )}
+        </p>
+        <select
+          aria-label={t("思考与回复语言")}
+          value={promptLanguage}
+          disabled={promptCapability !== "on"}
+          onChange={(event) =>
+            void setPromptLanguage(event.target.value as PromptLanguage)
+          }
+          className="mt-3 w-full max-w-xs rounded-md border border-input bg-background p-2 text-sm disabled:opacity-50"
+        >
+          {PROMPT_LANGUAGES.map((option) => (
+            <option key={option.value} value={option.value}>
+              {t(option.label)}
+            </option>
+          ))}
+        </select>
       </section>
 
       <section className="rounded-lg border border-border bg-background/60 p-4">

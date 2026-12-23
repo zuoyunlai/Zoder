@@ -237,6 +237,7 @@ mod tests {
                     env_names: Vec::new(),
                 },
                 trusted_hash: None,
+                preset: None,
             }],
         };
         let rows = build_discovery(&probes, &file);

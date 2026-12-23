@@ -90,6 +90,7 @@ const GATED_COMMANDS: &[&str] = &[
     "delete_model_provider",
     "set_model_provider_key",
     "clear_model_provider_key",
+    "fetch_provider_models",
     "pairing_status",
     "pairing_clients",
     "local_control_status",

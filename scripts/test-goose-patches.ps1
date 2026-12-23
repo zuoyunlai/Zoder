@@ -44,6 +44,12 @@ try {
     & $Cargo test -p goose --lib -- acp::server::tool_calls::conversion::tests
     if ($LASTEXITCODE -ne 0) { throw "conversion patch tests failed" }
 
+    & $Cargo test -p goose --lib -- tool_call_labels
+    if ($LASTEXITCODE -ne 0) { throw "tool call label language tests failed" }
+
+    & $Cargo test -p goose --lib -- test_tool_call_label_language_capability
+    if ($LASTEXITCODE -ne 0) { throw "tool call label language capability tests failed" }
+
     & $Cargo test -p goose --lib -- tool_capabilities::tests
     if ($LASTEXITCODE -ne 0) { throw "tool capabilities tests failed" }
 

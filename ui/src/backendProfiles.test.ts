@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { hasEnglishTranslation } from "./i18n";
 import {
+  backendLabel,
   backendProfileKey,
   describeBackendTarget,
+  hasManagedProviderConfig,
   isAcpBackendProfile,
+  isBuiltinBackend,
+  isTrustedBackend,
   shortFingerprint,
   type BackendProfile,
   type BackendTransport,
@@ -211,5 +215,91 @@ describe("backendProfileKey", () => {
         id: "remote",
       }),
     );
+  });
+
+  it("recognizes the bundled backend from its flag, not its id", () => {
+    const bundled: BackendProfile = {
+      id: "bundled",
+      name: "goose",
+      transport: { kind: "bundled" },
+      builtin: true,
+      trusted: true,
+    };
+    expect(isBuiltinBackend(bundled)).toBe(true);
+    expect(isBuiltinBackend({ id: "claude", name: "Claude", transport: stdio })).toBe(false);
+    // A user profile that happens to be named like the bundled id is not builtin.
+    expect(isBuiltinBackend({ id: "bundled", name: "Mine", transport: stdio })).toBe(false);
+  });
+
+  it("trusts the built-in backend and profiles whose list entry says trusted", () => {
+    expect(
+      isTrustedBackend({
+        id: "bundled",
+        name: "goose",
+        transport: { kind: "bundled" },
+        builtin: true,
+        trusted: true,
+      }),
+    ).toBe(true);
+    expect(
+      isTrustedBackend({
+        id: "codex",
+        name: "Codex",
+        transport: stdio,
+        trustedHash: "abc",
+        trusted: true,
+      }),
+    ).toBe(true);
+    expect(
+      isTrustedBackend({
+        id: "pending",
+        name: "Pending",
+        transport: stdio,
+        trustedHash: null,
+        trusted: false,
+      }),
+    ).toBe(false);
+    // Profiles held locally (no list flags) fall back to the stored hash.
+    expect(
+      isTrustedBackend({ id: "local", name: "Local", transport: stdio, trustedHash: "h" }),
+    ).toBe(true);
+    expect(isTrustedBackend({ id: "local", name: "Local", transport: stdio })).toBe(false);
+  });
+
+  it("localizes the built-in label and keeps user-provided names verbatim", () => {
+    const t = (source: string) => `[${source}]`;
+    expect(
+      backendLabel(
+        { id: "bundled", name: "goose", transport: { kind: "bundled" }, builtin: true },
+        t,
+      ),
+    ).toBe("[goose（内置）]");
+    expect(
+      backendLabel({ id: "claude", name: "Claude", transport: stdio }, t),
+    ).toBe("Claude");
+  });
+
+  it("treats provider config as a backend flag rather than a bundled identity", () => {
+    expect(
+      hasManagedProviderConfig({
+        id: "bundled",
+        name: "goose",
+        transport: { kind: "bundled" },
+        builtin: true,
+        providerConfig: true,
+      }),
+    ).toBe(true);
+    expect(
+      hasManagedProviderConfig({
+        id: "claude",
+        name: "Claude",
+        transport: stdio,
+        providerConfig: false,
+      }),
+    ).toBe(false);
+    // A user profile without the flag does not inherit provider config by id.
+    expect(
+      hasManagedProviderConfig({ id: "bundled", name: "Mine", transport: stdio }),
+    ).toBe(false);
   });
 });

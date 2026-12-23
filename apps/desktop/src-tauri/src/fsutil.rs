@@ -72,6 +72,60 @@ pub(crate) fn backup_corrupt(path: &Path, backup: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Replaces `destination` with `source` (both in the same directory).
+///
+/// `fs::rename` calls `MoveFileExW` without `MOVEFILE_COPY_ALLOWED`. When the
+/// directory sits under an EFS-encrypted profile, Windows rejects even a
+/// same-directory move with `ERROR_NOT_SAME_DEVICE` (os error 17). Retry only
+/// that error with `MOVEFILE_COPY_ALLOWED` so Windows copies then deletes the
+/// temp file; any other refusal (e.g. a sharing violation from an open handle)
+/// is returned as-is and leaves the destination untouched.
+fn replace_file(source: &Path, destination: &Path) -> io::Result<()> {
+    const ERROR_NOT_SAME_DEVICE: i32 = 17;
+    match fs::rename(source, destination) {
+        Err(error) if error.raw_os_error() == Some(ERROR_NOT_SAME_DEVICE) => {
+            move_file_copy_allowed(source, destination)
+        }
+        other => other,
+    }
+}
+
+#[cfg(windows)]
+fn move_file_copy_allowed(source: &Path, destination: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MoveFileExW, MOVEFILE_COPY_ALLOWED, MOVEFILE_REPLACE_EXISTING,
+    };
+
+    fn wide(path: &Path) -> Vec<u16> {
+        path.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+
+    let source = wide(source);
+    let destination = wide(destination);
+    // SAFETY: both buffers are NUL-terminated and live for the whole call.
+    let moved = unsafe {
+        MoveFileExW(
+            source.as_ptr(),
+            destination.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED,
+        )
+    };
+    if moved != 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(windows))]
+fn move_file_copy_allowed(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::rename(source, destination)
+}
+
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let name = path
@@ -88,7 +142,7 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         // An atomic replace either succeeds or reports failure. Copying over the
         // target would expose a half-written file and let existing readers see
         // partial bytes, so the target stays untouched when rename is refused.
-        fs::rename(&temp, path)
+        replace_file(&temp, path)
     })();
     let _ = fs::remove_file(&temp);
     result
@@ -109,7 +163,7 @@ pub fn atomic_copy(source: &Path, destination: &Path) -> io::Result<()> {
         let mut output = File::create(&temp)?;
         io::copy(&mut input, &mut output)?;
         output.sync_all()?;
-        fs::rename(&temp, destination)
+        replace_file(&temp, destination)
     })();
     let _ = fs::remove_file(&temp);
     result
@@ -271,6 +325,77 @@ mod tests {
             .unwrap()
             .flatten()
             .any(|entry| entry.file_name().to_string_lossy().ends_with(".tmp")));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// On an EFS-encrypted directory Windows rejects even a same-directory
+    /// `MoveFileExW` without COPY_ALLOWED with ERROR_NOT_SAME_DEVICE (17), which
+    /// used to abort startup while `prepare_goose_home` rewrote `AGENTS.md`.
+    #[cfg(windows)]
+    #[test]
+    fn atomic_write_replaces_files_inside_an_efs_encrypted_directory() {
+        use std::os::windows::ffi::OsStrExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "zoder-fsutil-efs-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let wide: Vec<u16> = dir
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // EFS requires a user certificate; a machine without one skips the case.
+        // SAFETY: `wide` is NUL-terminated and lives for the call.
+        let encrypted =
+            unsafe { windows_sys::Win32::Storage::FileSystem::EncryptFileW(wide.as_ptr()) };
+        if encrypted == 0 {
+            eprintln!("skipping: EFS is not available on this machine");
+            fs::remove_dir_all(&dir).ok();
+            return;
+        }
+
+        let path = dir.join("AGENTS.md");
+        atomic_write(&path, b"first\n").unwrap();
+        atomic_write(&path, b"second\n")
+            .expect("atomic_write must replace files inside an encrypted directory");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "second\n");
+        assert!(!fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().ends_with(".tmp")));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// The EFS fallback path: `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING |
+    /// MOVEFILE_COPY_ALLOWED` replaces an existing destination and removes the
+    /// temp source.
+    #[cfg(windows)]
+    #[test]
+    fn copy_allowed_replace_overwrites_the_destination() {
+        let dir = std::env::temp_dir().join(format!(
+            "zoder-fsutil-copy-allowed-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("source.tmp");
+        let destination = dir.join("destination.json");
+        fs::write(&source, b"new contents").unwrap();
+        fs::write(&destination, b"old contents").unwrap();
+
+        move_file_copy_allowed(&source, &destination).unwrap();
+
+        assert!(!source.exists());
+        assert_eq!(fs::read(&destination).unwrap(), b"new contents");
         fs::remove_dir_all(dir).ok();
     }
 }

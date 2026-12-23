@@ -245,7 +245,7 @@ describe("BackendTrustDialog", () => {
 
     expect(
       await screen.findByText(
-        "内置后端不需要确认：它随 Zoder 一起提供，不会运行外部命令。",
+        "goose（内置）不需要确认：它随 Zoder 一起提供，不会运行外部命令。",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "确认并保存" })).toBeDisabled();
@@ -673,7 +673,19 @@ function snapshot(state: FakeBackend): BackendListView {
   return {
     version: 1,
     activeId: state.activeId,
-    profiles: state.profiles.map((profile) => ({ ...profile })),
+    profiles: [
+      // Mirrors `backend_list`: the bundled backend is listed first with its
+      // flags; it is never part of the editable user profiles.
+      {
+        id: "bundled",
+        name: "goose",
+        transport: { kind: "bundled" },
+        trustedHash: null,
+        builtin: true,
+        trusted: true,
+      },
+      ...state.profiles.map((profile) => ({ ...profile })),
+    ],
   };
 }
 
@@ -800,7 +812,8 @@ describe("BackendSettings", () => {
     render(<BackendSettings />);
 
     const name = await screen.findByText("Claude Code");
-    expect(screen.getByText("内置 goose")).toBeInTheDocument();
+    expect(screen.getByText("goose（内置）")).toBeInTheDocument();
+    expect(screen.getByText("预装")).toBeInTheDocument();
     expect(
       screen.getByText("C:\\bin\\claude.exe --acp D:\\work"),
     ).toBeInTheDocument();
@@ -811,7 +824,7 @@ describe("BackendSettings", () => {
     expect(within(row as HTMLElement).getByText("活动中")).toBeInTheDocument();
     expect(screen.getAllByText("活动中")).toHaveLength(1);
     expect(
-      screen.getByRole("button", { name: "恢复内置后端" }),
+      screen.getByRole("button", { name: "切换到内置 goose" }),
     ).toBeInTheDocument();
   });
 
@@ -828,7 +841,7 @@ describe("BackendSettings", () => {
     await waitFor(() =>
       expect(callsTo("backend_list").length).toBeGreaterThan(1),
     );
-    expect(await screen.findByRole("button", { name: "恢复内置后端" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "切换到内置 goose" })).toBeInTheDocument();
   });
 
   it("asks before switching while a reply streams", async () => {
@@ -854,7 +867,7 @@ describe("BackendSettings", () => {
     render(<BackendSettings />);
 
     fireEvent.click(
-      await screen.findByRole("button", { name: "恢复内置后端" }),
+      await screen.findByRole("button", { name: "切换到内置 goose" }),
     );
 
     await waitFor(() => expect(callsTo("backend_select")).toHaveLength(1));
@@ -1968,7 +1981,7 @@ describe("BackendSettings", () => {
       render(<BackendSettings />);
 
       expect(
-        await screen.findByRole("button", { name: "Restore bundled backend" }),
+        await screen.findByRole("button", { name: "Switch to built-in goose" }),
       ).toBeInTheDocument();
     } finally {
       setLanguage("zh");

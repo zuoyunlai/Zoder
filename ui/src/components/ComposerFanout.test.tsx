@@ -49,4 +49,19 @@ describe("Composer fan-out selector (P3 T045)", () => {
     fireEvent.click(screen.getByLabelText("共享同一工作区"));
     expect(fanout.onSharedWorkspaceChange).toHaveBeenCalledWith(false);
   });
+
+  it("closes the popover when the pointer leaves or when clicking outside", () => {
+    renderFanout();
+    const trigger = screen.getByRole("button", { name: "并行扇出后端" });
+    fireEvent.click(trigger);
+    expect(screen.getByLabelText("Claude")).toBeTruthy();
+
+    fireEvent.mouseLeave(trigger.parentElement!);
+    expect(screen.queryByLabelText("Claude")).toBeNull();
+
+    fireEvent.click(trigger);
+    expect(screen.getByLabelText("Claude")).toBeTruthy();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByLabelText("Claude")).toBeNull();
+  });
 });

@@ -1,6 +1,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_MODELS_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_FETCHED_MODELS: usize = 500;
+const MAX_MODEL_ID_CHARS: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelEntry {
@@ -652,6 +658,226 @@ pub fn all_env_names() -> Vec<String> {
     names
 }
 
+/// One model returned by the provider's OpenAI-compatible `GET /models`.
+/// Context limit is present only when the provider reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchedModel {
+    pub id: String,
+    pub context_limit: Option<u64>,
+}
+
+/// Derives the model-list endpoint from the provider's chat-completions URL.
+///
+/// `https://host/v1/chat/completions` → `https://host/v1/models`;
+/// a bare origin gets `/v1/models`; any other path gets `/models` appended.
+/// Query and fragment are dropped, and embedded credentials are rejected so a
+/// provider URL can never smuggle them into the request.
+pub fn models_endpoint(base_url: &str) -> Result<String, String> {
+    let trimmed = base_url.trim();
+    if trimmed.is_empty() {
+        return Err("API 地址不能为空".into());
+    }
+    let mut url = url::Url::parse(trimmed).map_err(|_| "API 地址无效".to_string())?;
+    match url.scheme() {
+        "http" | "https" => {}
+        _ => return Err("API 地址必须使用 http 或 https".into()),
+    }
+    if url.host_str().is_none() {
+        return Err("API 地址缺少主机名".into());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("API 地址不能包含用户名或密码".into());
+    }
+    let path = url.path().trim_end_matches('/').to_string();
+    let models_path = if let Some(prefix) = path.strip_suffix("/chat/completions") {
+        format!("{prefix}/models")
+    } else if path.ends_with("/models") {
+        path.clone()
+    } else if path.ends_with("/v1") {
+        format!("{path}/models")
+    } else if path.is_empty() {
+        "/v1/models".to_string()
+    } else {
+        format!("{path}/models")
+    };
+    url.set_path(&models_path);
+    url.set_query(None);
+    url.set_fragment(None);
+    Ok(url.to_string())
+}
+
+fn positive_u64(value: &Value) -> Option<u64> {
+    if let Some(number) = value.as_u64() {
+        return (number > 0).then_some(number);
+    }
+    value
+        .as_str()
+        .and_then(|text| text.trim().parse::<u64>().ok())
+        .filter(|number| *number > 0)
+}
+
+/// Reads a context limit a provider may attach to a model entry. Official
+/// OpenAI-style responses omit it; gateways sometimes include one of the
+/// common spellings, and some nest it under `top_provider`.
+fn context_limit_of(entry: &Value) -> Option<u64> {
+    const FIELDS: [&str; 5] = [
+        "context_length",
+        "context_window",
+        "context_limit",
+        "max_context_length",
+        "max_model_len",
+    ];
+    for field in FIELDS {
+        if let Some(limit) = entry.get(field).and_then(positive_u64) {
+            return Some(limit);
+        }
+    }
+    entry
+        .get("top_provider")
+        .and_then(|provider| provider.get("context_length"))
+        .and_then(positive_u64)
+}
+
+/// Extracts model entries from an OpenAI-compatible `/models` response. Accepts
+/// `{ "data": [...] }`, `{ "models": [...] }` or a top-level array.
+pub fn parse_fetched_models(value: &Value) -> Vec<FetchedModel> {
+    let list = value
+        .as_array()
+        .or_else(|| value.get("data").and_then(Value::as_array))
+        .or_else(|| value.get("models").and_then(Value::as_array));
+    let Some(list) = list else {
+        return Vec::new();
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut models = Vec::new();
+    for entry in list {
+        let Some(id) = entry
+            .get("id")
+            .or_else(|| entry.get("name"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && id.chars().count() <= MAX_MODEL_ID_CHARS)
+        else {
+            continue;
+        };
+        if !seen.insert(id.to_string()) {
+            continue;
+        }
+        models.push(FetchedModel {
+            id: id.to_string(),
+            context_limit: context_limit_of(entry),
+        });
+        if models.len() >= MAX_FETCHED_MODELS {
+            break;
+        }
+    }
+    models
+}
+
+async fn read_capped_response(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<Vec<u8>, String> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > limit as u64)
+    {
+        return Err("模型列表响应过大".into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| format!("读取模型列表响应失败：{error}"))?
+    {
+        if chunk.len() > limit.saturating_sub(bytes.len()) {
+            return Err("模型列表响应过大".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+async fn fetch_models_with_client(
+    client: &reqwest::Client,
+    base_url: &str,
+    key: Option<&str>,
+) -> Result<Vec<FetchedModel>, String> {
+    let endpoint = models_endpoint(base_url)?;
+    let mut request = client
+        .get(&endpoint)
+        .header(reqwest::header::ACCEPT, "application/json");
+    if let Some(key) = key.map(str::trim).filter(|key| !key.is_empty()) {
+        request = request.bearer_auth(key);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|error| format!("拉取模型失败：{error}"))?;
+    let status = response.status();
+    let bytes = read_capped_response(response, MAX_MODELS_RESPONSE_BYTES).await?;
+    if !status.is_success() {
+        let detail = String::from_utf8_lossy(&bytes);
+        let detail: String = crate::redaction::redact(detail.trim())
+            .chars()
+            .take(200)
+            .collect();
+        return Err(if detail.is_empty() {
+            format!("拉取模型失败：HTTP {status}")
+        } else {
+            format!("拉取模型失败：HTTP {status}：{detail}")
+        });
+    }
+    let value: Value =
+        serde_json::from_slice(&bytes).map_err(|_| "模型列表响应不是有效的 JSON".to_string())?;
+    Ok(parse_fetched_models(&value))
+}
+
+async fn fetch_provider_models_from(
+    base_url: &str,
+    key: Option<&str>,
+) -> Result<Vec<FetchedModel>, String> {
+    let client = reqwest::Client::builder()
+        .timeout(FETCH_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|error| format!("初始化网络客户端失败：{error}"))?;
+    fetch_models_with_client(&client, base_url, key).await
+}
+
+/// Resolves which key to use for a model-list request: a newly typed key wins,
+/// otherwise the provider's stored key is read from the credential broker.
+fn resolve_fetch_key(
+    key: Option<String>,
+    provider_id: Option<&str>,
+    file: Option<&str>,
+) -> Option<String> {
+    if let Some(key) = key
+        .map(|key| key.trim().to_string())
+        .filter(|key| !key.is_empty())
+    {
+        return Some(key);
+    }
+    let id = provider_id?.trim();
+    if id.is_empty() {
+        return None;
+    }
+    let provider = find_provider(id, file).ok()?;
+    key_for(&provider.key_account)
+}
+
+#[tauri::command]
+pub async fn fetch_provider_models(
+    base_url: String,
+    key: Option<String>,
+    provider_id: Option<String>,
+    file: Option<String>,
+) -> Result<Vec<FetchedModel>, String> {
+    let resolved = resolve_fetch_key(key, provider_id.as_deref(), file.as_deref());
+    fetch_provider_models_from(&base_url, resolved.as_deref()).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1088,5 +1314,225 @@ mod tests {
         std::fs::write(&path, vec![b'x'; MAX_PROVIDER_FILE_BYTES + 1]).unwrap();
         assert!(read_provider_text(&path).is_err());
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn derives_the_models_endpoint_from_chat_completions_urls() {
+        assert_eq!(
+            models_endpoint("https://api.deepseek.com/v1/chat/completions").unwrap(),
+            "https://api.deepseek.com/v1/models"
+        );
+        assert_eq!(
+            models_endpoint("https://openrouter.ai/api/v1/chat/completions/").unwrap(),
+            "https://openrouter.ai/api/v1/models"
+        );
+        assert_eq!(
+            models_endpoint("https://example.com/v1").unwrap(),
+            "https://example.com/v1/models"
+        );
+        assert_eq!(
+            models_endpoint("https://example.com").unwrap(),
+            "https://example.com/v1/models"
+        );
+        assert_eq!(
+            models_endpoint("https://example.com/custom").unwrap(),
+            "https://example.com/custom/models"
+        );
+        assert_eq!(
+            models_endpoint("https://example.com/v1/models").unwrap(),
+            "https://example.com/v1/models"
+        );
+        assert_eq!(
+            models_endpoint("https://example.com/v1/chat/completions?x=1#frag").unwrap(),
+            "https://example.com/v1/models"
+        );
+        assert!(models_endpoint("").is_err());
+        assert!(models_endpoint("ftp://example.com/v1").is_err());
+        assert!(models_endpoint("https://user:pass@example.com/v1").is_err());
+    }
+
+    #[test]
+    fn parses_models_and_context_limits_from_provider_responses() {
+        let value = json!({
+            "data": [
+                {"id": "deepseek-chat", "context_length": 131072},
+                {"id": "glm-4.5", "context_window": "128000"},
+                {"id": "gpt-4o", "top_provider": {"context_length": 128000}},
+                {"id": "minimal"},
+                {"id": "minimal"},
+                {"id": ""},
+                {"name": "named-only", "max_model_len": 4096},
+                {"id": "bad-limit", "context_limit": 0}
+            ]
+        });
+        let models = parse_fetched_models(&value);
+        assert_eq!(
+            models,
+            vec![
+                FetchedModel {
+                    id: "deepseek-chat".into(),
+                    context_limit: Some(131072)
+                },
+                FetchedModel {
+                    id: "glm-4.5".into(),
+                    context_limit: Some(128000)
+                },
+                FetchedModel {
+                    id: "gpt-4o".into(),
+                    context_limit: Some(128000)
+                },
+                FetchedModel {
+                    id: "minimal".into(),
+                    context_limit: None
+                },
+                FetchedModel {
+                    id: "named-only".into(),
+                    context_limit: Some(4096)
+                },
+                FetchedModel {
+                    id: "bad-limit".into(),
+                    context_limit: None
+                },
+            ]
+        );
+
+        let array = parse_fetched_models(&json!([{"id": "a"}, {"id": "b"}]));
+        assert_eq!(array.len(), 2);
+        let wrapped = parse_fetched_models(&json!({"models": [{"name": "c"}]}));
+        assert_eq!(
+            wrapped,
+            vec![FetchedModel {
+                id: "c".into(),
+                context_limit: None
+            }]
+        );
+        assert!(parse_fetched_models(&json!({"unexpected": true})).is_empty());
+    }
+
+    #[test]
+    fn caps_the_number_of_parsed_models() {
+        let entries: Vec<Value> = (0..MAX_FETCHED_MODELS + 10)
+            .map(|index| json!({"id": format!("model-{index}")}))
+            .collect();
+        let models = parse_fetched_models(&json!({"data": entries}));
+        assert_eq!(models.len(), MAX_FETCHED_MODELS);
+    }
+
+    fn serve_once(
+        status: &str,
+        body: String,
+        request_out: std::sync::Arc<std::sync::Mutex<String>>,
+    ) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let status = status.to_string();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 4096];
+                let mut request = String::new();
+                loop {
+                    let read = stream.read(&mut buffer).unwrap_or(0);
+                    if read == 0 {
+                        break;
+                    }
+                    request.push_str(&String::from_utf8_lossy(&buffer[..read]));
+                    if request.contains("\r\n\r\n") {
+                        break;
+                    }
+                }
+                *request_out.lock().unwrap() = request;
+                let header = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.write_all(body.as_bytes());
+            }
+        });
+        format!("http://{addr}/v1/chat/completions")
+    }
+
+    fn test_client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn fetches_models_with_bearer_auth_and_parses_the_list() {
+        let request = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let url = serve_once(
+            "200 OK",
+            json!({
+                "data": [
+                    {"id": "deepseek-chat", "context_length": 131072},
+                    {"id": "deepseek-reasoner"}
+                ]
+            })
+            .to_string(),
+            request.clone(),
+        );
+        let models = tauri::async_runtime::block_on(fetch_models_with_client(
+            &test_client(),
+            &url,
+            Some("sk-test"),
+        ))
+        .unwrap();
+        assert_eq!(
+            models,
+            vec![
+                FetchedModel {
+                    id: "deepseek-chat".into(),
+                    context_limit: Some(131072)
+                },
+                FetchedModel {
+                    id: "deepseek-reasoner".into(),
+                    context_limit: None
+                }
+            ]
+        );
+        let captured = request.lock().unwrap().clone();
+        assert!(
+            captured.starts_with("GET /v1/models HTTP/1.1"),
+            "{captured}"
+        );
+        assert!(
+            captured
+                .to_ascii_lowercase()
+                .contains("authorization: bearer sk-test"),
+            "{captured}"
+        );
+    }
+
+    #[test]
+    fn reports_http_errors_without_echoing_the_key() {
+        let request = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let url = serve_once(
+            "401 Unauthorized",
+            "invalid credentials".to_string(),
+            request,
+        );
+        let error = tauri::async_runtime::block_on(fetch_models_with_client(
+            &test_client(),
+            &url,
+            Some("sk-secret-value"),
+        ))
+        .unwrap_err();
+        assert!(error.contains("HTTP 401"), "{error}");
+        assert!(!error.contains("sk-secret-value"), "{error}");
+    }
+
+    #[test]
+    fn rejects_an_oversized_models_response() {
+        let request = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let body = "x".repeat(MAX_MODELS_RESPONSE_BYTES + 1);
+        let url = serve_once("200 OK", body, request);
+        let error =
+            tauri::async_runtime::block_on(fetch_models_with_client(&test_client(), &url, None))
+                .unwrap_err();
+        assert!(error.contains("过大"), "{error}");
     }
 }

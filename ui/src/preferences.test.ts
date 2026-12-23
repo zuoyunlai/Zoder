@@ -6,6 +6,7 @@ import {
   getFontSize,
   getGuardrailsEnabled,
   getModelStatusLineEnabled,
+  getPromptLanguage,
   getSessionBudgetUsd,
   getShowThinking,
   getToolCallTitlesEnabled,
@@ -17,6 +18,7 @@ import {
   setFontSize,
   setGuardrailsEnabled,
   setModelStatusLineEnabled,
+  setPromptLanguage,
   setSessionBudgetUsd,
   setShowThinking,
   setToolCallTitlesEnabled,
@@ -30,6 +32,7 @@ describe("preferences", () => {
     setFontSize("default");
     setExportFormat("markdown");
     setShowThinking(false);
+    setPromptLanguage("off");
     setGuardrailsEnabled(true);
     setSessionBudgetUsd(null);
     setTurnBudgetUsd(null);
@@ -120,6 +123,17 @@ describe("preferences", () => {
     setShowThinking(true);
     expect(getShowThinking()).toBe(true);
     expect(window.localStorage.getItem("zoder.showThinking")).toBe("true");
+  });
+
+  it("defaults the prompt language off and persists the choice", () => {
+    expect(getPromptLanguage()).toBe("off");
+    setPromptLanguage("zh");
+    expect(getPromptLanguage()).toBe("zh");
+    expect(window.localStorage.getItem("zoder.promptLanguage")).toBe("zh");
+    const stored = JSON.parse(
+      window.localStorage.getItem("zoder.settings") ?? "{}",
+    );
+    expect(stored.values.promptLanguage).toBe("zh");
   });
 
   it("persists the export format", () => {

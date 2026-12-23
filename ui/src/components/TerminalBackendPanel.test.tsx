@@ -62,6 +62,14 @@ describe("TerminalBackendPanel (Phase 5 T053)", () => {
           activeId: "bundled",
           profiles: [
             {
+              id: "bundled",
+              name: "goose",
+              transport: { kind: "bundled" },
+              trustedHash: null,
+              builtin: true,
+              trusted: true,
+            },
+            {
               id: "cli-agent",
               name: "CLI Agent",
               transport: {

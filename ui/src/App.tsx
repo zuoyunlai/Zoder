@@ -22,7 +22,9 @@ import type {
 } from "./components/Composer";
 import { listBackends, setDefaultBackend } from "./backendAdmin";
 import {
+  backendLabel,
   isAcpBackendProfile,
+  isTrustedBackend,
   type BackendListView,
 } from "./backendProfiles";
 import { BranchChip } from "./components/BranchChip";
@@ -161,11 +163,11 @@ import {
 import {
   EFFORT_LABELS,
   LEFT_WIDTH_KEY,
-  MODE_LABELS,
   RIGHT_MODE_KEY,
   RIGHT_WIDTH_KEY,
   loadRightMode,
   loadWidth,
+  modeOptionLabel,
   parseModes,
   parseModels,
   parseProviders,
@@ -263,15 +265,12 @@ export default function App() {
 
   const composerBackend: ComposerBackend | undefined = useMemo(() => {
     if (!multiBackendEnabled || !backendList) return undefined;
-    const options = [
-      { value: BUNDLED_BACKEND_ID, label: t("内置 goose") },
-      ...backendList.profiles
-        .filter(isAcpBackendProfile)
-        .map((profile) => ({
-          value: profile.id,
-          label: profile.name,
-        })),
-    ];
+    const options = backendList.profiles
+      .filter(isAcpBackendProfile)
+      .map((profile) => ({
+        value: profile.id,
+        label: backendLabel(profile, t),
+      }));
     const value = options.some((option) => option.value === backendList.activeId)
       ? backendList.activeId
       : BUNDLED_BACKEND_ID;
@@ -288,33 +287,26 @@ export default function App() {
   }, [multiBackendEnabled, backendList, t]);
 
   const handoffTargets = useMemo(() => {
-    const options = [
-      { backendId: BUNDLED_BACKEND_ID, backendName: t("内置 goose") },
-      ...(backendList?.profiles ?? [])
-        .filter(
-          (profile) =>
-            isAcpBackendProfile(profile) && Boolean(profile.trustedHash),
-        )
-        .map((profile) => ({
-          backendId: profile.id,
-          backendName: profile.name,
-        })),
-    ];
+    const options = (backendList?.profiles ?? [])
+      .filter(
+        (profile) => isAcpBackendProfile(profile) && isTrustedBackend(profile),
+      )
+      .map((profile) => ({
+        backendId: profile.id,
+        backendName: backendLabel(profile, t),
+      }));
     return options;
   }, [backendList, t]);
 
   const composerFanout = useMemo(() => {
     if (!multiBackendEnabled || !backendList) return undefined;
     return {
-      backends: [
-        { value: BUNDLED_BACKEND_ID, label: t("内置 goose") },
-        ...backendList.profiles
-          .filter(isAcpBackendProfile)
-          .map((profile) => ({
-            value: profile.id,
-            label: profile.name,
-          })),
-      ],
+      backends: backendList.profiles
+        .filter(isAcpBackendProfile)
+        .map((profile) => ({
+          value: profile.id,
+          label: backendLabel(profile, t),
+        })),
       selected: fanoutBackends,
       onChange: setFanoutBackends,
       sharedWorkspace: fanoutSharedWorkspace,
@@ -1556,62 +1548,72 @@ export default function App() {
     </>
   );
 
+  const builtInBackend = backendStatus?.kind
+    ? backendStatus.kind === "bundled"
+    : activeBackendId === BUNDLED_BACKEND_ID;
+  const currentMode = modeState?.availableModes?.find(
+    (mode) => mode.id === modeState.currentModeId,
+  );
   const composerMode = modeState?.currentModeId
     ? {
-        label: t(
-          MODE_LABELS[modeState.currentModeId] ??
-            modeState.availableModes?.find(
-              (mode) => mode.id === modeState.currentModeId,
-            )?.name ??
-            modeState.currentModeId,
+        label: modeOptionLabel(
+          {
+            id: modeState.currentModeId,
+            name: currentMode?.name ?? modeState.currentModeId,
+          },
+          builtInBackend,
+          t,
         ),
         options: (modeState.availableModes ?? []).map((mode) => ({
           value: mode.id,
-          label: t(MODE_LABELS[mode.id] ?? mode.name),
+          label: modeOptionLabel(mode, builtInBackend, t),
         })),
         onSelect: (id: string) => void setMode(id),
       }
     : undefined;
 
-  const composerModel =
-    providerState && modelState
-      ? {
-          providerLabel: currentProviderName ?? "",
-          modelLabel:
-            modelState.options.find(
-              (item) => item.value === modelState.current,
-            )?.name ??
-            modelState.current ??
-            "",
-          providers: composerProviderOptions.map((provider) => ({
-            value: provider.value,
-            label: provider.name,
-          })),
-          models: modelState.options.map((item) => ({
-            value: item.value,
-            label: item.name,
-          })),
-          onSelectProvider: (value: string) => void setProvider(value),
-          onSelectModel: (value: string) => void setModel(value),
-          effort: thinkingState
-            ? {
-                label: t(
-                  EFFORT_LABELS[thinkingState.current ?? ""] ??
-                    thinkingState.options.find(
-                      (item) => item.value === thinkingState.current,
-                    )?.label ??
-                    thinkingState.current ??
-                    "",
-                ),
-                options: thinkingState.options.map((item) => ({
-                  value: item.value,
-                  label: t(EFFORT_LABELS[item.value] ?? item.label),
-                })),
-                onSelect: (value: string) => void setThinkingEffort(value),
-              }
-            : undefined,
-        }
-      : undefined;
+  const composerModel = modelState
+    ? {
+        providerLabel: providerState ? (currentProviderName ?? "") : "",
+        modelLabel:
+          modelState.options.find(
+            (item) => item.value === modelState.current,
+          )?.name ??
+          modelState.current ??
+          "",
+        providers: providerState
+          ? composerProviderOptions.map((provider) => ({
+              value: provider.value,
+              label: provider.name,
+            }))
+          : [],
+        models: modelState.options.map((item) => ({
+          value: item.value,
+          label: item.name,
+        })),
+        onSelectProvider: (value: string) => {
+          if (providerState) void setProvider(value);
+        },
+        onSelectModel: (value: string) => void setModel(value),
+        effort: thinkingState
+          ? {
+              label: t(
+                EFFORT_LABELS[thinkingState.current ?? ""] ??
+                  thinkingState.options.find(
+                    (item) => item.value === thinkingState.current,
+                  )?.label ??
+                  thinkingState.current ??
+                  "",
+              ),
+              options: thinkingState.options.map((item) => ({
+                value: item.value,
+                label: t(EFFORT_LABELS[item.value] ?? item.label),
+              })),
+              onSelect: (value: string) => void setThinkingEffort(value),
+            }
+          : undefined,
+      }
+    : undefined;
 
   function insertCommand(name: string) {
     if (!draftKey) return;
@@ -1747,7 +1749,7 @@ export default function App() {
           ) ?? handoffTargets[0];
         openHandoffPreview({
           backendId: preferred?.backendId ?? BUNDLED_BACKEND_ID,
-          backendName: preferred?.backendName ?? t("内置 goose"),
+          backendName: preferred?.backendName ?? t("goose（内置）"),
           targets: handoffTargets,
         });
       },
@@ -2028,8 +2030,8 @@ export default function App() {
             <BackendStatusBanner
               status={backendStatus}
               onRetry={() => void useAppStore.getState().retryBackend()}
-              onRestoreBundled={() =>
-                void useAppStore.getState().restoreBundledBackend()
+              onSwitchToBundled={() =>
+                void useAppStore.getState().switchToBundledBackend()
               }
             />
 
