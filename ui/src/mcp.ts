@@ -388,13 +388,23 @@ export async function migrateLegacyMcpServers(
   let skipped = 0;
   for (const server of legacy) {
     const entry = legacyMcpEntry(server);
-    const exists = registry.entries.some(
-      (existing) =>
-        existing.hostId === entry.hostId &&
-        (existing.serverId === entry.serverId || existing.name === entry.name),
+    const existing = registry.entries.find(
+      (item) =>
+        item.hostId === entry.hostId &&
+        (item.serverId === entry.serverId || item.name === entry.name),
     );
-    if (exists) {
+    if (existing) {
       skipped += 1;
+      // The legacy server is already registered (possibly under another id or
+      // by manual creation); the bundled grant is still made explicit and
+      // revocable on the same grants page as every other backend.
+      await call("mcp_grant_set", {
+        hostId: existing.hostId,
+        backendId: BUNDLED_BACKEND_ID,
+        workspaceId: null,
+        serverId: existing.serverId,
+        credentialDelivery: null,
+      });
       continue;
     }
     await call("mcp_registry_save", { entry });

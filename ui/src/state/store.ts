@@ -1630,9 +1630,11 @@ function createState(
       );
     } catch (error) {
       logError("mcp-resolve", error);
-      return backendId === BUNDLED_BACKEND_ID
-        ? toAcpMcpServersForBackend(backendId)
-        : [];
+      // SharedLibrary routes every backend — bundled included — through the
+      // host registry and per-backend grants. A failed lookup must fail closed
+      // instead of silently handing the legacy local set to the bundled
+      // backend, which would bypass its grant.
+      return [];
     }
   }
 

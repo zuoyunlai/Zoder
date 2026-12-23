@@ -593,6 +593,12 @@ const EN: Record<string, string> = {
     "Removed. Create or reopen a chat to apply.",
   "MCP 服务器按会话启动，配置保存在本机；新建会话或重新打开会话后生效。":
     "MCP servers start per chat and are stored locally. Create or reopen a chat to apply.",
+  "共享库已启用：旧版本地配置仅用于迁移与回滚；各后端收到的条目由上方共享库授权决定。":
+    "Shared library is enabled: the legacy local list is kept only for migration and rollback; each backend receives what the shared-library grants above allow.",
+  "共享库未启用：仅 goose（内置）自动继承这里的本地 MCP 配置，外部后端不会收到这些条目。":
+    "Shared library is disabled: only goose (built-in) inherits this local MCP configuration automatically; external backends receive none of these entries.",
+  "旧版本地 MCP 配置迁移时会自动授予 goose（内置）；该授权与其他后端一样可在此查看并撤销。":
+    "Migrating legacy local MCP configuration grants goose (built-in) automatically; like other backends, that grant can be reviewed and revoked here.",
   "搜索 MCP 服务器": "Search MCP servers",
   "搜索名称、命令或地址": "Search name, command, or URL",
   "已启用": "Enabled",

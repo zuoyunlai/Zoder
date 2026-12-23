@@ -523,6 +523,9 @@ export function McpRegistrySettings() {
           <p className="text-[11px] text-muted-foreground">
             {t("按 host 集中管理；秘密只保存名称并由系统凭据库持有，未授予的后端不会收到条目。")}
           </p>
+          <p role="note" className="text-[11px] text-muted-foreground">
+            {t("旧版本地 MCP 配置迁移时会自动授予 goose（内置）；该授权与其他后端一样可在此查看并撤销。")}
+          </p>
         </div>
         <div className="flex shrink-0 items-start gap-1">
           <label className="text-[11px]">

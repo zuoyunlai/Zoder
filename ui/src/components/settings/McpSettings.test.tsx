@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { loadMcpServers, saveMcpServers, type McpServerConfig } from "../../mcp";
 import { useAppStore } from "../../state/store";
+import { setFeatureEnabled } from "../../features";
 import { McpSettings } from "./McpSettings";
 
 const servers: McpServerConfig[] = [
@@ -37,7 +38,10 @@ describe("McpSettings", () => {
     saveMcpServers(servers);
   });
 
-  afterEach(cleanup);
+  afterEach(() => {
+    setFeatureEnabled("SharedLibrary", false);
+    cleanup();
+  });
 
   it("filters servers by name or address", () => {
     render(<McpSettings />);
@@ -52,6 +56,25 @@ describe("McpSettings", () => {
     expect(screen.getAllByText(/remote/).length).toBeGreaterThan(0);
     expect(screen.queryAllByText(/filesystem/)).toHaveLength(0);
     expect(screen.getByText("1 个服务器")).toBeInTheDocument();
+  });
+
+  it("states that only built-in goose inherits local MCP while the shared library is off", () => {
+    render(<McpSettings />);
+    expect(
+      screen.getByText(
+        "共享库未启用：仅 goose（内置）自动继承这里的本地 MCP 配置，外部后端不会收到这些条目。",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("points to shared-library grants once the shared library is enabled", () => {
+    setFeatureEnabled("SharedLibrary", true);
+    render(<McpSettings />);
+    expect(
+      screen.getByText(
+        "共享库已启用：旧版本地配置仅用于迁移与回滚；各后端收到的条目由上方共享库授权决定。",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("shows an empty state when nothing matches", () => {

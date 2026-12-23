@@ -281,6 +281,15 @@ export function McpSettings() {
         ) : null}
       </div>
 
+      <p
+        role="note"
+        className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+      >
+        {sharedLibrary
+          ? t("共享库已启用：旧版本地配置仅用于迁移与回滚；各后端收到的条目由上方共享库授权决定。")
+          : t("共享库未启用：仅 goose（内置）自动继承这里的本地 MCP 配置，外部后端不会收到这些条目。")}
+      </p>
+
       {importOpen ? (
         <div className="space-y-2 rounded-md border border-border bg-background/60 p-3">
           <textarea

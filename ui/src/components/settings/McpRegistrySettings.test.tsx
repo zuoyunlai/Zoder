@@ -182,6 +182,44 @@ describe("McpRegistrySettings (P2 T027)", () => {
     await waitFor(() => expect(calls.some(([kind]) => kind === "clear")).toBe(true));
   });
 
+  it("shows the legacy-migration grant to goose as a normal revocable grant", async () => {
+    grants = {
+      version: 1,
+      grants: [
+        {
+          grantId: "local.bundled.files",
+          hostId: "local",
+          backendId: "bundled",
+          serverId: "files",
+          trustedHash: "h",
+          state: "on",
+        },
+      ],
+    };
+    render(<McpRegistrySettings />);
+    await screen.findByText("Files");
+    expect(
+      screen.getByText(
+        "旧版本地 MCP 配置迁移时会自动授予 goose（内置）；该授权与其他后端一样可在此查看并撤销。",
+      ),
+    ).toBeInTheDocument();
+    const bundled = screen.getByLabelText("goose（内置）");
+    expect(bundled).toBeChecked();
+    fireEvent.click(bundled);
+    expect(screen.getByRole("dialog", { name: "确认授权" })).toHaveTextContent(
+      "将撤销 goose（内置） 对 Files 的授权。",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "确认撤销" }));
+    await waitFor(() =>
+      expect(calls.some(([kind]) => kind === "clear")).toBe(true),
+    );
+    expect(calls.find(([kind]) => kind === "clear")?.[1]).toEqual({
+      hostId: "local",
+      backendId: "bundled",
+      serverId: "files",
+    });
+  });
+
   it("re-diagnoses an entry and refreshes its displayed status", async () => {
     render(<McpRegistrySettings />);
     await screen.findByText("Files");

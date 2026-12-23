@@ -738,6 +738,34 @@ describe("multi-backend active switch", () => {
     ]);
   });
 
+  it("fails closed for bundled MCP when grant resolution errors under SharedLibrary", async () => {
+    setFeatureEnabled("SharedLibrary", true);
+    localStorage.setItem(
+      "zoder.mcpServers",
+      JSON.stringify([
+        { name: "fs", command: "npx", args: ["-y", "server"], env: {} },
+      ]),
+    );
+    const baseImplementation = invokeMock.getMockImplementation();
+    invokeMock.mockImplementation(async (...callArgs: unknown[]) => {
+      if (String(callArgs[0]) === "mcp_registry_list") {
+        throw new Error("registry unavailable");
+      }
+      return baseImplementation?.(...callArgs);
+    });
+    const bundled = new PoolConnection("bundled");
+    const store = createAppStore(
+      async () => bundled,
+      async () => bootFor("bundled"),
+    );
+    await store.getState().init();
+    store.setState({ workspace: "C:\\work" });
+
+    await store.getState().newSession();
+
+    expect(bundled.newSessionCalls[0]?.mcpServers).toEqual([]);
+  });
+
   it("keeps background status notices and OAuth out of the active session", async () => {
     const alpha = new PoolConnection("alpha");
     const store = createAppStore(
