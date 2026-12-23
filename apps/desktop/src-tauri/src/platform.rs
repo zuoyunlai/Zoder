@@ -798,6 +798,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn open_file_within_refuses_a_path_outside_the_root() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("zoder-root-{}-{stamp}", std::process::id()));
+        let outside =
+            std::env::temp_dir().join(format!("zoder-out-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let secret = outside.join("secret.txt");
+        std::fs::write(&secret, b"secret").unwrap();
+        std::fs::write(root.join("inside.txt"), b"inside").unwrap();
+
+        assert!(super::open_file_within(&root.join("inside.txt"), &root).is_ok());
+        assert!(super::open_file_within(&secret, &root).is_err());
+        std::fs::remove_dir_all(root).ok();
+        std::fs::remove_dir_all(outside).ok();
+    }
+
+    #[test]
     fn parses_pid_file() {
         assert_eq!(
             parse_pid_file("123\nC:\\Tools\\goose.exe\n"),

@@ -104,11 +104,10 @@ fn cancelled_error() -> io::Error {
 }
 
 fn read_file_bytes(
-    path: &Path,
+    file: &mut std::fs::File,
     max_bytes: u64,
     cancel: Option<&AtomicBool>,
 ) -> io::Result<Vec<u8>> {
-    let mut file = std::fs::File::open(path)?;
     let mut bytes = Vec::new();
     let mut chunk = [0u8; PREVIEW_READ_CHUNK];
     loop {
@@ -294,7 +293,8 @@ fn read_text_file_with_cancel(
     cancel: Option<&AtomicBool>,
 ) -> io::Result<String> {
     let path = resolve_within(root, relative)?;
-    let metadata = std::fs::metadata(&path)?;
+    let mut file = crate::platform::open_file_within(&path, root)?;
+    let metadata = file.metadata()?;
     if !metadata.is_file() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "目标不是文件"));
     }
@@ -304,7 +304,7 @@ fn read_text_file_with_cancel(
             "文件超过 200 KB",
         ));
     }
-    let bytes = read_file_bytes(&path, MAX_FILE_BYTES, cancel)?;
+    let bytes = read_file_bytes(&mut file, MAX_FILE_BYTES, cancel)?;
     String::from_utf8(bytes).map_err(|error| {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -401,7 +401,8 @@ fn mtime_ms(metadata: &std::fs::Metadata) -> u64 {
 
 fn read_file_meta(root: &Path, relative: &str) -> io::Result<FileMeta> {
     let path = resolve_within(root, relative)?;
-    let metadata = std::fs::metadata(&path)?;
+    let file = crate::platform::open_file_within(&path, root)?;
+    let metadata = file.metadata()?;
     if !metadata.is_file() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "目标不是文件"));
     }
@@ -438,7 +439,8 @@ fn read_image_data_with_options_and_cancel(
     cancel: Option<Arc<AtomicBool>>,
 ) -> io::Result<String> {
     let path = resolve_within(root, relative)?;
-    let metadata = std::fs::metadata(&path)?;
+    let mut file = crate::platform::open_file_within(&path, root)?;
+    let metadata = file.metadata()?;
     if !metadata.is_file() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "目标不是文件"));
     }
@@ -469,7 +471,7 @@ fn read_image_data_with_options_and_cancel(
         }
     }
 
-    let bytes = read_file_bytes(&path, MAX_IMAGE_BYTES, cancel.as_deref())?;
+    let bytes = read_file_bytes(&mut file, MAX_IMAGE_BYTES, cancel.as_deref())?;
     if is_cancelled(cancel.as_deref()) {
         return Err(cancelled_error());
     }
