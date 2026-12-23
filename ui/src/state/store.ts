@@ -301,7 +301,7 @@ export interface AppState {
   closeDiscoveryWizard(markSeen?: boolean): void;
   markDiscoveryWizardSeen(): void;
   retryBackend(): Promise<void>;
-  restoreBundledBackend(): Promise<void>;
+  switchToBundledBackend(): Promise<void>;
   /** Stops one pooled (non-active) runtime without disturbing other backends. */
   stopBackendRuntime(backendId: string): Promise<void>;
   /** Mirrors one `remote://changed` payload (FR-002) and follows it with the scope. */
@@ -2596,13 +2596,13 @@ function createState(
       }
     },
 
-    async restoreBundledBackend() {
+    async switchToBundledBackend() {
       const core = await import("@tauri-apps/api/core");
       if (!core.isTauri()) return;
       try {
         await core.invoke("backend_select", { id: BUNDLED_BACKEND_ID });
       } catch (error) {
-        logError("backend-restore-bundled", error);
+        logError("backend-switch-bundled", error);
       }
     },
 

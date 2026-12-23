@@ -2021,7 +2021,7 @@ export default function App() {
               status={backendStatus}
               onRetry={() => void useAppStore.getState().retryBackend()}
               onSwitchToBundled={() =>
-                void useAppStore.getState().restoreBundledBackend()
+                void useAppStore.getState().switchToBundledBackend()
               }
             />
 
