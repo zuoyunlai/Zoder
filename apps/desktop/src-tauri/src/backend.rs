@@ -1222,6 +1222,45 @@ mod tests {
         }
     }
 
+    #[test]
+    fn effective_preset_prefers_declaration_then_conservative_argv_inference() {
+        let claude_args = crate::backend_presets::BACKEND_PRESETS
+            .iter()
+            .find(|preset| preset.id == "claude-code")
+            .unwrap()
+            .args;
+        let stdio = |args: Vec<String>| BackendTransport::Stdio {
+            command: "C:\\node.exe".to_string(),
+            args,
+            cwd: String::new(),
+            env_names: Vec::new(),
+        };
+        let exact: Vec<String> = claude_args.iter().map(|arg| arg.to_string()).collect();
+        let legacy = profile("my-claude", stdio(exact));
+        assert_eq!(effective_preset(&legacy), Some("claude-code"));
+
+        // Same npm package with a different pinned version still matches.
+        let mut bumped = legacy.clone();
+        if let BackendTransport::Stdio { args, .. } = &mut bumped.transport {
+            args[1] = "@agentclientprotocol/claude-agent-acp@9.9.9".to_string();
+        }
+        assert_eq!(effective_preset(&bumped), Some("claude-code"));
+
+        // A declared preset wins; an unknown declaration never falls back.
+        let mut declared = bumped.clone();
+        declared.preset = Some("gemini".to_string());
+        assert_eq!(effective_preset(&declared), Some("gemini"));
+        declared.preset = Some("bogus".to_string());
+        assert_eq!(effective_preset(&declared), None);
+
+        // Unrelated argv maps to no preset.
+        let custom = profile("custom", stdio(vec!["--serve".to_string()]));
+        assert_eq!(effective_preset(&custom), None);
+
+        let bundled = profile("bundled", BackendTransport::Bundled);
+        assert_eq!(effective_preset(&bundled), Some("goose"));
+    }
+
     fn sample_file() -> BackendsFile {
         BackendsFile {
             version: BACKENDS_VERSION,

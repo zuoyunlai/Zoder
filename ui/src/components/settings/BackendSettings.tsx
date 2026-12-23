@@ -36,6 +36,7 @@ import {
 } from "../../backendAdmin";
 import {
   BACKEND_PRESETS,
+  declaredPresetForTransport,
   findBackendPreset,
   missingPresetDependencies,
   PRESET_DEPENDENCY_LABELS,
@@ -685,12 +686,10 @@ function BackendFormDialog({
       };
     }
 
-    const declaredPreset =
-      kind === "stdio"
-        ? editing
-          ? (editing.preset ?? null)
-          : (findBackendPreset(presetId)?.id ?? null)
-        : null;
+    const declaredPreset = declaredPresetForTransport(transport, {
+      declared: editing?.preset,
+      original: editing?.transport,
+    });
     onSubmit({
       profile: {
         id: trimmedId,

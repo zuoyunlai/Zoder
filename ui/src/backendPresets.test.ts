@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   BACKEND_PRESETS,
+  declaredPresetForTransport,
   findBackendPreset,
+  inferBackendPreset,
   missingPresetDependencies,
   PRESET_DEPENDENCY_LABELS,
   USER_INSTALLED_VERSION,
@@ -152,6 +154,80 @@ describe("missingPresetDependencies", () => {
       "gemini",
     ]);
     expect(missingPresetDependencies(gemini, { gemini: true })).toEqual([]);
+  });
+});
+
+describe("preset inference for legacy and edited profiles", () => {
+  const claude = BACKEND_PRESETS.find((preset) => preset.id === "claude-code")!;
+  const stdio = (command: string, args: readonly string[]) => ({
+    kind: "stdio" as const,
+    command,
+    args: [...args],
+    cwd: "",
+    envNames: [],
+  });
+
+  it("infers a preset from an exact argv even when the command is resolved", () => {
+    expect(
+      inferBackendPreset({
+        kind: "stdio",
+        command: "C:\\node.exe",
+        args: [...claude.args],
+        cwd: "",
+        envNames: [],
+      }),
+    ).toBe("claude-code");
+    expect(
+      inferBackendPreset({ kind: "bundled" }),
+    ).toBe("goose");
+    expect(
+      inferBackendPreset({
+        kind: "stdio",
+        command: "node",
+        args: ["--custom"],
+        cwd: "",
+        envNames: [],
+      }),
+    ).toBeNull();
+  });
+
+  it("matches the pinned npm package across version bumps", () => {
+    const args = claude.args.map((arg) =>
+      arg.startsWith("@") ? "@agentclientprotocol/claude-agent-acp@9.9.9" : arg,
+    );
+    expect(inferBackendPreset(stdio("C:\\node.exe", args))).toBe("claude-code");
+  });
+
+  it("clears a stale preset when the edited command no longer matches", () => {
+    const original = stdio("C:\\bin\\agent.exe", ["--serve"]);
+    const edited = stdio("C:\\bin\\other.exe", ["--serve"]);
+    expect(
+      declaredPresetForTransport(edited, {
+        declared: "claude-code",
+        original,
+      }),
+    ).toBeNull();
+    // Unchanged custom argv keeps its explicit declaration.
+    expect(
+      declaredPresetForTransport(stdio("C:\\bin\\agent.exe", ["--serve"]), {
+        declared: "claude-code",
+        original,
+      }),
+    ).toBe("claude-code");
+    // Edited to a preset package switches to the inferred preset.
+    expect(
+      declaredPresetForTransport(stdio("C:\\node.exe", claude.args), {
+        declared: "codex",
+        original,
+      }),
+    ).toBe("claude-code");
+    // Non-stdio transports declare no preset.
+    expect(
+      declaredPresetForTransport({
+        kind: "webSocket",
+        url: "wss://agent.example.com/acp",
+      }),
+    ).toBeNull();
   });
 });
 

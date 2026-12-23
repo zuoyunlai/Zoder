@@ -919,25 +919,19 @@ pub fn zoder_stub_markdown() -> String {
     )
 }
 
-/// Resolves a granted backend's declared preset: the bundled backend is goose,
-/// external profiles carry the preset they were created from. Profiles saved
-/// before `preset` was recorded only resolve when their id is itself a preset
-/// id; arbitrary instance ids never map to a directory.
-fn projection_preset<'a>(
+/// Resolves a granted backend's preset: the bundled backend is goose; external
+/// profiles use their declared preset, or the transport-based inference in
+/// `backend::effective_preset` for legacy profiles saved before `preset` was
+/// recorded. Arbitrary instance ids never map to a directory.
+fn projection_preset(
     backend_id: &str,
-    profiles: &'a [crate::backend::BackendProfile],
-) -> Option<&'a str> {
+    profiles: &[crate::backend::BackendProfile],
+) -> Option<&'static str> {
     if backend_id == crate::backend::BUNDLED_ID {
         return Some("goose");
     }
     let profile = profiles.iter().find(|profile| profile.id == backend_id)?;
-    if let Some(preset) = profile.preset.as_deref() {
-        return Some(preset);
-    }
-    crate::backend_presets::BACKEND_PRESETS
-        .iter()
-        .find(|preset| preset.id == profile.id)
-        .map(|preset| preset.id)
+    crate::backend::effective_preset(profile)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1317,6 +1311,33 @@ mod tests {
         assert_eq!(outcome.retained_modified, 1);
         assert_eq!(fs::read_to_string(&agents_stub).unwrap(), "edited by user");
         assert!(sync_zoder_stub(&root, &["my-claude".to_string()], &profiles, false).is_err());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn legacy_profile_without_preset_projects_through_transport_inference() {
+        let root = temp_workspace("stub-legacy");
+        let claude_args = crate::backend_presets::BACKEND_PRESETS
+            .iter()
+            .find(|preset| preset.id == "claude-code")
+            .unwrap()
+            .args;
+        let legacy = crate::backend::BackendProfile {
+            id: "my-claude".to_string(),
+            name: "Claude Code".to_string(),
+            transport: crate::backend::BackendTransport::Stdio {
+                command: "C:\\node.exe".to_string(),
+                args: claude_args.iter().map(|arg| arg.to_string()).collect(),
+                cwd: String::new(),
+                env_names: Vec::new(),
+            },
+            trusted_hash: None,
+            preset: None,
+        };
+        let outcome = sync_zoder_stub(&root, &["my-claude".to_string()], &[legacy], true).unwrap();
+        assert_eq!(outcome.projected, 1);
+        assert!(root.join(".claude/skills/zoder-guide/SKILL.md").exists());
+        assert!(!root.join(".agents/skills/zoder-guide/SKILL.md").exists());
         fs::remove_dir_all(root).ok();
     }
 

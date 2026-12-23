@@ -16,6 +16,8 @@
  * are short enough to diff by eye and both suites assert the same invariants.
  */
 
+import type { BackendTransport } from "./backendProfiles";
+
 export type BackendPresetId = "goose" | "claude-code" | "codex" | "gemini";
 
 /** The tokens `where.exe` is asked about on Windows (TECH.md §1.1). */
@@ -117,6 +119,69 @@ export const BACKEND_PRESETS: readonly BackendPreset[] = [
 /** The preset with this id, or `undefined` for anything unknown. */
 export function findBackendPreset(id: string): BackendPreset | undefined {
   return BACKEND_PRESETS.find((preset) => preset.id === id);
+}
+
+function npmPackageName(arg: string): string | null {
+  if (!arg.startsWith("@")) return null;
+  const versionAt = arg.indexOf("@", 1);
+  return versionAt === -1 ? arg : arg.slice(0, versionAt);
+}
+
+/**
+ * Conservative preset inference for legacy profiles saved before `preset` was
+ * recorded: an exact argument match, or a preset's scoped npm package at any
+ * version. Mirrors `backend::effective_preset` on the Rust side.
+ */
+export function inferBackendPreset(
+  transport: BackendTransport | null | undefined,
+): BackendPresetId | null {
+  if (!transport) return null;
+  if (transport.kind === "bundled") return "goose";
+  if (transport.kind !== "stdio") return null;
+  const args = transport.args;
+  const exact = BACKEND_PRESETS.find(
+    (preset) =>
+      preset.args.length === args.length &&
+      preset.args.every((arg, index) => arg === args[index]),
+  );
+  if (exact) return exact.id;
+  for (const preset of BACKEND_PRESETS) {
+    for (const presetArg of preset.args) {
+      const pkg = npmPackageName(presetArg);
+      if (pkg && args.some((arg) => npmPackageName(arg) === pkg)) {
+        return preset.id;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * The preset a stdio form submission should declare. The inferred preset wins
+ * (so changing the command/args to another agent clears a stale declaration);
+ * an explicit declared preset only survives while the command/args are
+ * unchanged from the profile being edited.
+ */
+export function declaredPresetForTransport(
+  transport: BackendTransport,
+  options?: { declared?: string | null; original?: BackendTransport | null },
+): BackendPresetId | null {
+  if (transport.kind !== "stdio") return null;
+  const inferred = inferBackendPreset(transport);
+  if (inferred) return inferred;
+  const declared = options?.declared;
+  const original = options?.original;
+  if (
+    declared &&
+    findBackendPreset(declared) &&
+    original?.kind === "stdio" &&
+    original.command === transport.command &&
+    original.args.length === transport.args.length &&
+    original.args.every((arg, index) => arg === transport.args[index])
+  ) {
+    return declared as BackendPresetId;
+  }
+  return null;
 }
 
 /**

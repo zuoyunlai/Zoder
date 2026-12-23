@@ -68,6 +68,54 @@ pub struct BackendProfile {
     pub preset: Option<String>,
 }
 
+/// Npm package name of a scoped `name@version` specifier, if the argument is
+/// one (e.g. `@agentclientprotocol/claude-agent-acp@0.116.0`).
+fn preset_package(arg: &str) -> Option<&str> {
+    let rest = arg.strip_prefix('@')?;
+    match rest.rfind('@') {
+        Some(index) => Some(&arg[..index + 1]),
+        None => Some(arg),
+    }
+}
+
+/// The preset a profile declares, or — for legacy profiles saved before
+/// `preset` was recorded — a conservative inference from its argv: an exact
+/// match against a preset's args, or a preset's scoped npm package at any
+/// version. Arbitrary commands never map to a preset.
+pub fn effective_preset(profile: &BackendProfile) -> Option<&'static str> {
+    if let Some(declared) = profile.preset.as_deref() {
+        return crate::backend_presets::BACKEND_PRESETS
+            .iter()
+            .find(|preset| preset.id == declared)
+            .map(|preset| preset.id);
+    }
+    match &profile.transport {
+        BackendTransport::Bundled => Some("goose"),
+        BackendTransport::Stdio { args, .. } => {
+            let presets = &crate::backend_presets::BACKEND_PRESETS;
+            if let Some(preset) = presets.iter().find(|preset| {
+                preset.args.len() == args.len()
+                    && preset.args.iter().zip(args).all(|(a, b)| *a == b.as_str())
+            }) {
+                return Some(preset.id);
+            }
+            presets
+                .iter()
+                .find(|preset| {
+                    preset.args.iter().any(|preset_arg| {
+                        let package = match preset_package(preset_arg) {
+                            Some(package) => package,
+                            None => return false,
+                        };
+                        args.iter().any(|arg| preset_package(arg) == Some(package))
+                    })
+                })
+                .map(|preset| preset.id)
+        }
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackendsFile {

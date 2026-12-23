@@ -556,7 +556,7 @@ impl BackendListEntry {
             trusted_hash,
             builtin: false,
             provider_config: false,
-            preset: profile.preset.clone(),
+            preset: backend::effective_preset(profile).map(str::to_string),
         }
     }
 
@@ -3662,10 +3662,17 @@ mod tests {
     /// display name — never by built-in identity.
     #[test]
     fn list_view_lists_bundled_with_flags_and_sorts_by_default_then_name() {
-        let mut trusted = profile("local", stdio("goose.exe"));
+        // Args deliberately match no preset so the inferred preset stays None.
+        let custom = || BackendTransport::Stdio {
+            command: "custom.exe".to_string(),
+            args: vec!["--serve".to_string()],
+            cwd: "C:\\work".to_string(),
+            env_names: Vec::new(),
+        };
+        let mut trusted = profile("local", custom());
         trusted.name = "Zulu".to_string();
         trusted.trusted_hash = Some("abc123".to_string());
-        let mut unconfirmed = profile("pending", stdio("other.exe"));
+        let mut unconfirmed = profile("pending", custom());
         unconfirmed.name = "Alpha".to_string();
         unconfirmed.trusted_hash = Some("   ".to_string());
         let file = backends_file(
