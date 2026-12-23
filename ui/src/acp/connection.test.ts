@@ -4,6 +4,7 @@ import {
   setPromptLanguage,
   setToolCallTitlesEnabled,
 } from "../preferences";
+import { setLanguage } from "../i18n";
 import { promptLanguageInstruction } from "../promptLanguage";
 
 type Frame = {
@@ -203,6 +204,7 @@ describe("connectAcp", () => {
         goose: {
           customNotifications: true,
           toolCallLabelEnrichment: true,
+          toolCallLabelLanguage: "zh",
         },
       },
     });
@@ -220,6 +222,31 @@ describe("connectAcp", () => {
       agentCapabilities: {},
       authMethods: [],
     });
+  });
+
+  it("sends the UI language for generated tool labels", async () => {
+    setLanguage("en");
+    try {
+      const { connection, socket } = await connect();
+
+      const pending = connection.initialize();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const frame = socket.lastFrame();
+
+      expect(
+        frame.params.clientCapabilities._meta.goose.toolCallLabelLanguage,
+      ).toBe("en");
+
+      socket.respond(frame, {
+        protocolVersion: 1,
+        agentCapabilities: {},
+        agentInfo: { name: "goose", version: "1.61.1" },
+        authMethods: [],
+      });
+      await expect(pending).resolves.toMatchObject({ protocolVersion: 1 });
+    } finally {
+      setLanguage("zh");
+    }
   });
 
   it("can disable model-generated tool titles", async () => {

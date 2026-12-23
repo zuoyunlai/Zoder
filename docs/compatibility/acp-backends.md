@@ -57,7 +57,7 @@ Zoder 侧对这些形态的约束（读代码得出，与上面的 1.61.1 实测
 
 事实来源：2026-12-10 本机 goose 1.61.1 的 `goose acp`（stdio）与 `goose serve`（WS）两次运行，两者应答逐字节相同。
 
-Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVersion: 1`；`clientCapabilities` 为 `fs.readTextFile = false`、`fs.writeTextFile = false`、`terminal = false`、`elicitation.form = {}`，并带 `_meta.goose.customNotifications = true` 与 `toolCallLabelEnrichment`；`clientInfo` 为 `{ name: "Zoder", version: <应用版本> }`。外部 agent 不能指望 Zoder 提供文件读写或终端能力。
+Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVersion: 1`；`clientCapabilities` 为 `fs.readTextFile = false`、`fs.writeTextFile = false`、`terminal = false`、`elicitation.form = {}`，并带 `_meta.goose.customNotifications = true`、`toolCallLabelEnrichment` 与 `toolCallLabelLanguage`（界面语言 `zh` / `en`，goose 据此选择生成标题的提示词）；`clientInfo` 为 `{ name: "Zoder", version: <应用版本> }`。外部 agent 不能指望 Zoder 提供文件读写或终端能力。
 
 ### 2.1 协议版本（FR-014 的最低版本）
 

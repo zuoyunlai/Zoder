@@ -432,6 +432,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
             goose: {
               customNotifications: true,
               toolCallLabelEnrichment: getToolCallTitlesEnabled(),
+              toolCallLabelLanguage: getLanguage(),
             },
           },
         },
