@@ -294,7 +294,7 @@ struct Gateway {
 /// stop-on-switch belongs to T021/T022).
 fn ensure_pairing_backend(active: &ActiveBackend) -> Result<(), String> {
     if active.is_external() {
-        return Err("当前活动后端不是内置后端，无法开始配对".to_string());
+        return Err("当前活动后端不是 goose（内置），无法开始配对".to_string());
     }
     Ok(())
 }
@@ -1694,7 +1694,7 @@ mod tests {
             };
             assert_eq!(
                 ensure_pairing_backend(&active),
-                Err("当前活动后端不是内置后端，无法开始配对".to_string()),
+                Err("当前活动后端不是 goose（内置），无法开始配对".to_string()),
                 "{kind} must be refused"
             );
         }

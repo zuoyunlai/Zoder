@@ -1309,7 +1309,7 @@ fn apply_external_locked(
         backend::BackendTransport::Bundled => Err(fail_start(
             state,
             expected_apply_epoch,
-            "内置后端不经过外部启动路径".to_string(),
+            "goose（内置）不经过外部启动路径".to_string(),
         )),
     }
 }
@@ -1734,7 +1734,7 @@ fn runtime_bootstrap_for(state: &BackendState, backend_id: &str) -> Result<Boots
     }
     if backend_id == backend::BUNDLED_ID {
         if state.runtimes.proxy_target(backend_id).is_none() {
-            return Err("内置后端当前未运行".to_string());
+            return Err("goose（内置）当前未运行".to_string());
         }
         return Ok(runtime_bootstrap_payload(
             state, backend_id, "bundled", &state.cwd, false,
@@ -2335,7 +2335,7 @@ pub fn backend_test(profile: backend::BackendProfile) -> BackendTestView {
             None,
         ),
         backend::BackendTransport::Bundled => {
-            (None, Some("内置后端无需测试连接".to_string()), None)
+            (None, Some("goose（内置）无需测试连接".to_string()), None)
         }
     };
 
