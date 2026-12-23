@@ -124,6 +124,7 @@ import {
   saveLastModel,
   saveLastProvider,
 } from "../providers";
+import { saveBackendModels } from "../backendModels";
 import {
   BUNDLED_BACKEND_ID,
   forgetLastSession,
@@ -3142,6 +3143,7 @@ function createState(
         }
         const usageBySession = { ...get().usageBySession };
         delete usageBySession[created.sessionId];
+        saveBackendModels(backendScope(), created.configOptions);
         set({
           currentId: created.sessionId,
           currentThreadId: threadId,
@@ -4379,6 +4381,7 @@ function createState(
         }
         if (get().currentId !== id) return;
         const resumed = resumedLoads.has(key);
+        saveBackendModels(backendScope(), configOptions);
         set({
           modes: loaded.modes ?? get().modes,
           configOptions,

@@ -536,6 +536,7 @@ fn main() {
             provider_models::delete_model_provider,
             provider_models::set_model_provider_key,
             provider_models::clear_model_provider_key,
+            provider_models::fetch_provider_models,
             pairing::start_pairing,
             pairing::stop_pairing,
             pairing::pairing_status,

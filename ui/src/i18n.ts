@@ -582,6 +582,29 @@ const EN: Record<string, string> = {
   "编辑 {name}": "Edit {name}",
   "删除 {name}": "Delete {name}",
   "添加模型供应商": "Add provider",
+  "拉取模型": "Fetch models",
+  "拉取中…": "Fetching…",
+  "将按 API 地址请求 /models；密钥优先使用上方输入，否则使用已保存的密钥。":
+    "Requests /models from the API address; uses the key typed above, or the saved key if left blank.",
+  "可拉取的模型": "Fetched models",
+  "共 {count} 个模型，勾选后添加；上下文上限优先取接口返回值，否则使用本地建议。":
+    "Fetched {count} models. Select the ones to add; context limits come from the response when present, otherwise from local estimates.",
+  "添加所选": "Add selected",
+  "选择模型 {name}": "Select model {name}",
+  "上下文 {limit}": "Context {limit}",
+  "已添加": "Added",
+  "供应商没有返回可用模型": "The provider returned no models",
+  "其他后端": "Other backends",
+  "其他后端（由各自 CLI 自行配置）": "Other backends (configured by each CLI)",
+  "这些后端使用自身 CLI 的模型与凭据配置；模型列表来自上次会话中后端通过 ACP 返回的选项，在聊天输入框的模型选择器中切换。":
+    "These backends use their own CLI's model and credential configuration. The model list comes from the options the backend returned over ACP in the last session; switch models from the chat model picker.",
+  "当前活动后端": "Active backend",
+  "由该后端自行配置模型与密钥。":
+    "This backend configures its own models and keys.",
+  "上次会话中该后端返回的模型：":
+    "Models this backend returned in the last session:",
+  "尚未记录到模型列表；连接并在该后端建立会话后会自动显示。":
+    "No model list recorded yet; connect and start a session on this backend to record it automatically.",
   "HTTP 地址不能为空": "HTTP address is required",
   "命令不能为空": "Command is required",
   "名称不能为空": "Name is required",
