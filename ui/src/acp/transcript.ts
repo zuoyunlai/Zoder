@@ -87,6 +87,7 @@ export type TranscriptItem =
       outcome?: ToolOutcome;
       toolName?: string;
       extensionName?: string;
+      toolKind?: string;
       meta?: Record<string, unknown>;
       subagent?: SubagentProgress;
     }
@@ -644,6 +645,8 @@ function upsertTool(
   const toolMeta = toolCallMeta(update);
   const subagent = subagentEvent(update);
   const rawInput = rawInputOf(update);
+  const toolKind =
+    typeof update.kind === "string" && update.kind ? update.kind : undefined;
 
   if (existingIndex >= 0) {
     const existing = items[existingIndex];
@@ -659,6 +662,7 @@ function upsertTool(
         outcome: outcome ?? existing.outcome,
         toolName: existing.toolName ?? toolMeta.toolName,
         extensionName: existing.extensionName ?? toolMeta.extensionName,
+        toolKind: toolKind ?? existing.toolKind,
         meta: update._meta ?? existing.meta,
         subagent: applySubagentEvent(existing.subagent, subagent),
       };
@@ -680,6 +684,7 @@ function upsertTool(
       outcome,
       toolName: toolMeta.toolName,
       extensionName: toolMeta.extensionName,
+      toolKind,
       meta: update._meta ?? undefined,
       subagent: applySubagentEvent(undefined, subagent),
     },

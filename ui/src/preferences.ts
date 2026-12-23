@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from "react";
 import { createSettingsStore, type SettingDefinition } from "./settings/schema";
+import type { PromptLanguage } from "./promptLanguage";
 
 export type FontSize = "small" | "default" | "large" | "xlarge";
+export type { PromptLanguage };
 export type ExportFormat = "markdown" | "json";
 export type DefaultMode = "auto" | "approve" | "smart_approve";
 export type ReplyStyle = "detailed" | "compact";
@@ -12,6 +14,7 @@ const WIDTH_KEY = "zoder.chatWidth";
 const FONT_KEY = "zoder.fontSize";
 const EXPORT_KEY = "zoder.exportFormat";
 const THINKING_KEY = "zoder.showThinking";
+const PROMPT_LANGUAGE_KEY = "zoder.promptLanguage";
 const DEFAULT_MODE_KEY = "zoder.defaultMode";
 const REPLY_STYLE_KEY = "zoder.replyStyle";
 const SLASH_COMMANDS_KEY = "zoder.slashCommands";
@@ -41,6 +44,7 @@ interface AppSettings {
   fontSize: FontSize;
   exportFormat: ExportFormat;
   showThinking: boolean;
+  promptLanguage: PromptLanguage;
   defaultMode: DefaultMode;
   replyStyle: ReplyStyle;
   slashCommands: boolean;
@@ -115,6 +119,13 @@ const definitions: {
       value === "markdown" || value === "json" ? value : undefined,
   },
   showThinking: { defaultValue: false, parse: parseBoolean },
+  promptLanguage: {
+    defaultValue: "off",
+    parse: (value) =>
+      value === "off" || value === "ui" || value === "zh" || value === "en"
+        ? value
+        : undefined,
+  },
   defaultMode: {
     defaultValue: "smart_approve",
     parse: (value) =>
@@ -156,10 +167,17 @@ function readLegacySettings(): Partial<AppSettings> {
   const fontSize = stringValue(FONT_KEY);
   const exportFormat = stringValue(EXPORT_KEY);
   const defaultMode = stringValue(DEFAULT_MODE_KEY);
+  const promptLanguage = stringValue(PROMPT_LANGUAGE_KEY);
   const updateChannel = stringValue(UPDATE_CHANNEL_KEY);
   const legacy: Partial<AppSettings> = {
     exportFormat: exportFormat === "json" ? "json" : "markdown",
     showThinking: stringValue(THINKING_KEY) === "true",
+    promptLanguage:
+      promptLanguage === "ui" ||
+      promptLanguage === "zh" ||
+      promptLanguage === "en"
+        ? promptLanguage
+        : "off",
     defaultMode:
       defaultMode === "auto" ||
       defaultMode === "approve" ||
@@ -333,6 +351,24 @@ export function setShowThinking(value: boolean): void {
 
 export function useShowThinking(): boolean {
   return useSyncExternalStore(subscribe, getShowThinking, getShowThinking);
+}
+
+export function getPromptLanguage(): PromptLanguage {
+  return current.promptLanguage;
+}
+
+export function setPromptLanguage(value: PromptLanguage): void {
+  update("promptLanguage", value, () =>
+    window.localStorage.setItem(PROMPT_LANGUAGE_KEY, value),
+  );
+}
+
+export function usePromptLanguage(): PromptLanguage {
+  return useSyncExternalStore(
+    subscribe,
+    getPromptLanguage,
+    getPromptLanguage,
+  );
 }
 
 export function getExportFormat(): ExportFormat {

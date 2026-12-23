@@ -132,6 +132,7 @@ export function SideChatPanel({
                   outcome={item.outcome}
                   toolName={item.toolName}
                   extensionName={item.extensionName}
+                  toolKind={item.toolKind}
                   meta={item.meta}
                   subagent={item.subagent}
                 />

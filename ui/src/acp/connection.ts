@@ -20,7 +20,15 @@ import {
   type RunScheduleResult,
   type ScheduledJob,
 } from "../schedules";
-import { getToolCallTitlesEnabled } from "../preferences";
+import {
+  getPromptLanguage,
+  getToolCallTitlesEnabled,
+} from "../preferences";
+import { getLanguage } from "../i18n";
+import {
+  promptLanguageInstruction,
+  systemPromptTransport,
+} from "../promptLanguage";
 import {
   type RecipeDefinition,
   type RecipeEntry,
@@ -127,6 +135,7 @@ export interface AcpConnection {
   ): Promise<PromptResponse>;
   cancel(sessionId: string): Promise<void>;
   setMode(sessionId: string, modeId: string): Promise<unknown>;
+  applyPromptLanguage?(sessionId: string): Promise<void>;
   setConfigOption(
     sessionId: string,
     configId: string,
@@ -390,13 +399,30 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
   };
 
   const conn = new ClientSideConnection(() => clientHandler as never, stream);
+  let handshake: InitializeResponse | null = null;
+
+  const promptInstruction = () =>
+    promptLanguageInstruction(getPromptLanguage(), getLanguage());
+  const promptTransport = () =>
+    systemPromptTransport(handshake?.agentCapabilities ?? null);
+  const standardSystemPrompt = (text: string) => ({
+    mode: "append" as const,
+    content: [{ type: "text" as const, text }],
+  });
+  const setGoosePrompt = (sessionId: string, text: string) =>
+    conn.request("_goose/unstable/session/system-prompt/set", {
+      sessionId,
+      mode: "append",
+      key: "zoder-language",
+      text,
+    });
 
   socket.addEventListener("close", notifyClosed);
   void conn.closed.then(notifyClosed).catch(() => {});
 
   return {
-    initialize: () =>
-      conn.initialize({
+    initialize: async () => {
+      handshake = await conn.initialize({
         protocolVersion: 1,
         clientCapabilities: {
           fs: { readTextFile: false, writeTextFile: false },
@@ -410,15 +436,22 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
           },
         },
         clientInfo: { name: "Zoder", version: __APP_VERSION__ },
-      }),
+      });
+      return handshake;
+    },
     listSessions: (cwd) => conn.listSessions({ cwd }),
     listAllSessions: () => conn.listSessions({}),
     searchSessions: (query) =>
       conn.listSessions({ _meta: { query } }),
-    newSession: (cwd, mcpServers = [], recipeId, zoderThreadId) =>
-      conn.newSession({
+    newSession: async (cwd, mcpServers = [], recipeId, zoderThreadId) => {
+      const instruction = promptInstruction();
+      const transport = promptTransport();
+      const created = await conn.newSession({
         cwd,
         mcpServers,
+        ...(instruction && transport === "standard"
+          ? { systemPrompt: standardSystemPrompt(instruction) }
+          : {}),
         ...(recipeId || zoderThreadId
           ? {
               _meta: {
@@ -427,9 +460,41 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
               },
             }
           : {}),
-      }),
-    loadSession: (sessionId, cwd, mcpServers = []) =>
-      conn.loadSession({ sessionId, cwd, mcpServers }),
+      } as never);
+      if (instruction && transport === "goose") {
+        try {
+          await setGoosePrompt(created.sessionId, instruction);
+        } catch {
+          // Best effort: the language preference never blocks a session.
+        }
+      }
+      return created;
+    },
+    loadSession: async (sessionId, cwd, mcpServers = []) => {
+      const instruction = promptInstruction();
+      const transport = promptTransport();
+      const loaded = await conn.loadSession({
+        sessionId,
+        cwd,
+        mcpServers,
+        ...(instruction && transport === "standard"
+          ? { systemPrompt: standardSystemPrompt(instruction) }
+          : {}),
+      } as never);
+      if (transport === "goose") {
+        try {
+          // Empty text clears the stored instruction when the preference is off.
+          await setGoosePrompt(sessionId, instruction ?? "");
+        } catch {
+          // Best effort: loading a session must not fail on the preference.
+        }
+      }
+      return loaded;
+    },
+    applyPromptLanguage: async (sessionId) => {
+      if (promptTransport() !== "goose") return;
+      await setGoosePrompt(sessionId, promptInstruction() ?? "");
+    },
     forkSession: (sessionId, cwd, keepThroughMessageId) =>
       conn.unstable_forkSession({
         sessionId,

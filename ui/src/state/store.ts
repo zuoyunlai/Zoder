@@ -69,7 +69,9 @@ import {
   getDictationProvider,
   getModelStatusLineEnabled,
   getNextQuestionEnabled,
+  setPromptLanguage as savePromptLanguage,
 } from "../preferences";
+import type { PromptLanguage } from "../promptLanguage";
 import { harnessStatusLine } from "../harnessStatus";
 import { errorMessage } from "../errors";
 import {
@@ -321,6 +323,8 @@ export interface AppState {
     handoff?: ThreadHandoff,
     targetBackendId?: string,
   ): Promise<void>;
+  /** Saves the language preference and applies it to the active session when supported. */
+  setPromptLanguage(preference: PromptLanguage): Promise<void>;
   openHandoffPreview(target: {
     backendId: string;
     backendName: string;
@@ -3010,6 +3014,18 @@ function createState(
         backendScope(),
       );
       syncSidePermissionState();
+    },
+
+    async setPromptLanguage(preference) {
+      savePromptLanguage(preference);
+      const sessionId = get().currentId;
+      const conn = activeConnection();
+      if (!sessionId || !conn?.applyPromptLanguage) return;
+      try {
+        await conn.applyPromptLanguage(sessionId);
+      } catch {
+        // Best effort; the preference still applies to new or reloaded sessions.
+      }
     },
 
     async newSession(recipeId, handoff, targetBackendId) {

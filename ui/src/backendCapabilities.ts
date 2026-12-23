@@ -3,6 +3,7 @@ import type {
   AgentCapabilities,
   Implementation,
 } from "@agentclientprotocol/sdk";
+import { systemPromptTransport } from "./promptLanguage";
 import { useAppStore } from "./state/store";
 
 /**
@@ -35,6 +36,7 @@ export type CapabilityId =
   | "listSessions"
   | "deleteSession"
   | "forkSession"
+  | "systemPrompt"
   | "modes"
   | "configOptions"
   | "suggest"
@@ -62,6 +64,8 @@ type MatrixRule =
       readonly kind: "sessionCapability";
       readonly field: SessionCapabilityField;
     }
+  /** goose's `_goose` marker or the standard `sessionCapabilities.systemPrompt`. */
+  | { readonly kind: "systemPrompt" }
   /** Advertised per session (`newSession`/`loadSession`), never at initialize. */
   | { readonly kind: "sessionAdvertised" }
   /** goose `_goose/unstable/*` extension family. */
@@ -75,6 +79,7 @@ const CAPABILITY_MATRIX: Record<CapabilityId, MatrixRule> = {
   listSessions: { kind: "sessionCapability", field: "list" },
   deleteSession: { kind: "sessionCapability", field: "delete" },
   forkSession: { kind: "sessionCapability", field: "fork" },
+  systemPrompt: { kind: "systemPrompt" },
   modes: { kind: "sessionAdvertised" },
   configOptions: { kind: "sessionAdvertised" },
   suggest: { kind: "gooseExtension" },
@@ -107,6 +112,10 @@ export function availability(
     case "sessionCapability": {
       if (!caps) return "unknown";
       return caps.sessionCapabilities?.[rule.field] != null ? "on" : "off";
+    }
+    case "systemPrompt": {
+      if (!caps) return "unknown";
+      return systemPromptTransport(caps) ? "on" : "off";
     }
     case "sessionAdvertised":
       return "unknown";

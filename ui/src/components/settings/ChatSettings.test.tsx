@@ -21,6 +21,7 @@ import {
   getDefaultMode,
   getGuardrailsEnabled,
   getModelStatusLineEnabled,
+  getPromptLanguage,
   getReplyStyle,
   getSessionBudgetUsd,
   getShowThinking,
@@ -31,6 +32,7 @@ import {
   setDictationProvider,
   setGuardrailsEnabled,
   setModelStatusLineEnabled,
+  setPromptLanguage,
   setReplyStyle,
   setSessionBudgetUsd,
   setShowThinking,
@@ -39,6 +41,7 @@ import {
   setTurnBudgetUsd,
 } from "../../preferences";
 import { ChatSettings } from "./ChatSettings";
+import { useAppStore } from "../../state/store";
 
 describe("ChatSettings", () => {
   it("does not read voice settings outside the desktop runtime", async () => {
@@ -75,6 +78,7 @@ describe("ChatSettings", () => {
     setTurnBudgetUsd(null);
     setModelStatusLineEnabled(false);
     setToolCallTitlesEnabled(true);
+    setPromptLanguage("off");
   });
 
   afterEach(() => {
@@ -90,6 +94,8 @@ describe("ChatSettings", () => {
     setTurnBudgetUsd(null);
     setModelStatusLineEnabled(false);
     setToolCallTitlesEnabled(true);
+    setPromptLanguage("off");
+    useAppStore.setState({ backendInfo: null, backendStatus: null });
   });
 
   it("toggles the model-visible status line", () => {
@@ -118,6 +124,41 @@ describe("ChatSettings", () => {
 
     expect(toggle).not.toBeChecked();
     expect(getToolCallTitlesEnabled()).toBe(false);
+  });
+
+  it("sets the thinking language when the backend advertises support", async () => {
+    useAppStore.setState({
+      backendInfo: {
+        protocolVersion: 1,
+        agentInfo: { name: "goose", version: "1.62.0" },
+        agentCapabilities: { _meta: { goose: {} } } as never,
+        authMethods: [],
+      },
+      backendStatus: {
+        generation: 1,
+        activeId: "test",
+        kind: "stdio",
+        state: "ready",
+      } as never,
+    });
+    render(<ChatSettings />);
+
+    const select = screen.getByRole("combobox", {
+      name: "思考与回复语言",
+    });
+    expect(select).not.toBeDisabled();
+
+    fireEvent.change(select, { target: { value: "zh" } });
+
+    await waitFor(() => expect(getPromptLanguage()).toBe("zh"));
+  });
+
+  it("disables the thinking language when the backend does not support it", () => {
+    render(<ChatSettings />);
+
+    expect(
+      screen.getByRole("combobox", { name: "思考与回复语言" }),
+    ).toBeDisabled();
   });
 
   it("resets chat preferences after confirmation", () => {

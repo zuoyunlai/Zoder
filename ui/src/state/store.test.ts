@@ -16,8 +16,10 @@ import {
 } from "../backendCapabilities";
 import { saveMcpServers, type McpServerConfig } from "../mcp";
 import {
+  getPromptLanguage,
   setModelStatusLineEnabled,
   setNextQuestionEnabled,
+  setPromptLanguage,
 } from "../preferences";
 import {
   branchParentId,
@@ -184,6 +186,12 @@ class FakeConnection implements AcpConnection {
       },
       configOptions: [],
     } as never;
+  }
+
+  promptLanguages: string[] = [];
+
+  async applyPromptLanguage(sessionId: string) {
+    this.promptLanguages.push(sessionId);
   }
 
   private sessionReplays = new Map<string, SessionUpdate[]>();
@@ -1089,6 +1097,19 @@ describe("app store sessions", () => {
     connection.releasePendingPrompt();
     await first;
     expect(store.getState().running).toEqual([]);
+  });
+
+  it("saves the prompt language and applies it to the active session", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().newSession();
+
+    await store.getState().setPromptLanguage("zh");
+
+    expect(getPromptLanguage()).toBe("zh");
+    expect(connection.promptLanguages).toEqual(["s3"]);
+    setPromptLanguage("off");
   });
 
   it("cancels other running sessions when switching workspace", async () => {

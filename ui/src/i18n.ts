@@ -2285,6 +2285,34 @@ const EN: Record<string, string> = {
     "The native config is backed up before moving; only checked entries are removed.",
   "无法同步功能开关到后端：{message}":
     "Failed to sync feature switches to the backend: {message}",
+  "读取 {detail}": "Read {detail}",
+  "读取文件": "Read file",
+  "编辑 {detail}": "Edit {detail}",
+  "编辑文件": "Edit file",
+  "写入 {detail}": "Write {detail}",
+  "写入文件": "Write file",
+  "删除 {detail}": "Delete {detail}",
+  "删除文件": "Delete file",
+  "移动 {detail}": "Move {detail}",
+  "移动路径": "Move path",
+  "列出 {detail}": "List {detail}",
+  "列出目录": "List directory",
+  "搜索 {detail}": "Search {detail}",
+  "执行 {detail}": "Run {detail}",
+  "执行命令": "Run command",
+  "访问 {detail}": "Fetch {detail}",
+  "访问网络": "Fetch",
+  "思考与回复语言": "Thinking and reply language",
+  "关闭（由模型决定）": "Off (model decides)",
+  "跟随界面": "Follow UI language",
+  "中文": "Chinese",
+  "英文": "English",
+  "作为偏好提示发送给模型，是否生效由模型决定。不会翻译已有思考内容。":
+    "Sent to the model as a preference hint; whether it takes effect depends on the model. Existing thinking is not translated.",
+  "当前后端不支持设置回复与思考语言，由模型自行决定。":
+    "This backend does not support setting the reply and thinking language; the model decides.",
+  "当前后端未声明该语言设置能力，是否生效由模型决定。":
+    "This backend has not declared a language setting capability; the model decides whether it takes effect.",
 };
 
 /**

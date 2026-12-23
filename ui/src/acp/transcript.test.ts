@@ -148,6 +148,35 @@ describe("applyUpdate", () => {
     expect(items[0]).toMatchObject({ kind: "tool", status: "in_progress" });
   });
 
+  it("keeps the ACP tool kind across tool updates", () => {
+    let items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "tool_call",
+        toolCallId: "tool-1",
+        title: "Read File",
+        kind: "read",
+        status: "pending",
+      }),
+    );
+    expect(items[0]).toMatchObject({ kind: "tool", toolKind: "read" });
+
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "tool-1",
+        status: "completed",
+        rawInput: { file_path: "src/index.ts" },
+      }),
+    );
+    expect(items[0]).toMatchObject({
+      kind: "tool",
+      toolKind: "read",
+      rawInput: { file_path: "src/index.ts" },
+    });
+  });
+
   it("collects structured diffs from tool updates", () => {
     const items = applyUpdate(
       [],

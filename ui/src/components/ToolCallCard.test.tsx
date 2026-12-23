@@ -6,9 +6,14 @@ import {
   registerToolResultExtension,
   TOOL_RESULT_BEFORE_OUTPUT,
 } from "../extensionPoints/toolResults";
+import { setToolCallTitlesEnabled } from "../preferences";
 
 describe("ToolCallCard", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    setToolCallTitlesEnabled(true);
+    window.localStorage.clear();
+  });
 
   it("passes tool metadata to result extensions", () => {
     let seen: unknown;
@@ -316,4 +321,74 @@ describe("ToolCallCard", () => {
       ).not.toBeInTheDocument();
     },
   );
+
+  it("shows a Chinese summary built from the ACP tool kind", () => {
+    render(
+      <ToolCallCard
+        title="Read File"
+        status="completed"
+        toolKind="read"
+        rawInput={{ file_path: "src/index.ts" }}
+      />,
+    );
+
+    expect(screen.getByText("读取 src/index.ts")).toBeInTheDocument();
+    expect(screen.queryByText("Read File")).not.toBeInTheDocument();
+  });
+
+  it("localizes goose tools from their raw tool name", () => {
+    render(
+      <ToolCallCard
+        title="reading index.rs source sections"
+        status="completed"
+        toolName="developer__read_file"
+        rawInput={{ path: "src/index.rs" }}
+      />,
+    );
+
+    expect(screen.getByText("读取 src/index.rs")).toBeInTheDocument();
+  });
+
+  it("keeps the original title when readable tool titles are disabled", () => {
+    setToolCallTitlesEnabled(false);
+    render(
+      <ToolCallCard
+        title="Read File"
+        status="completed"
+        toolKind="read"
+        rawInput={{ file_path: "src/index.ts" }}
+      />,
+    );
+
+    expect(screen.getByText("Read File")).toBeInTheDocument();
+  });
+
+  it("hands the original title to result extensions", () => {
+    let seenTitle = "";
+    const dispose = registerToolResultExtension({
+      id: "test.title",
+      point: TOOL_RESULT_BEFORE_OUTPUT,
+      priority: 1000,
+      value: {
+        canRender: () => true,
+        render: (props) => {
+          seenTitle = props.title;
+          return <div>title extension</div>;
+        },
+      },
+    });
+
+    render(
+      <ToolCallCard
+        title="Read File"
+        status="completed"
+        toolKind="read"
+        rawInput={{ file_path: "src/index.ts" }}
+      />,
+    );
+
+    expect(seenTitle).toBe("Read File");
+    expect(screen.getByText("读取 src/index.ts")).toBeInTheDocument();
+    dispose();
+  });
 });
