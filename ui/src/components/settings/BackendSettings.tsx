@@ -685,12 +685,19 @@ function BackendFormDialog({
       };
     }
 
+    const declaredPreset =
+      kind === "stdio"
+        ? editing
+          ? (editing.preset ?? null)
+          : (findBackendPreset(presetId)?.id ?? null)
+        : null;
     onSubmit({
       profile: {
         id: trimmedId,
         name: trimmedName,
         transport,
         trustedHash: editing?.trustedHash ?? null,
+        ...(declaredPreset ? { preset: declaredPreset } : {}),
       },
       credentials,
     });

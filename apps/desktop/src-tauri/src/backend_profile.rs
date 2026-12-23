@@ -61,6 +61,11 @@ pub struct BackendProfile {
     pub name: String,
     pub transport: BackendTransport,
     pub trusted_hash: Option<String>,
+    /// Adapter preset this profile was created from (`backend_presets::id`).
+    /// Capabilities and directories such as skill projection targets resolve
+    /// from this declaration instead of matching the instance id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

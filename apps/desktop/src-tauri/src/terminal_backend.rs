@@ -517,6 +517,7 @@ mod tests {
                 env_names: vec![],
             },
             trusted_hash: None,
+            preset: None,
         };
         assert!(saved_terminal_argv(&profile).is_err());
         let hash = crate::backend::profile_fingerprint(&profile);

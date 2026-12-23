@@ -453,6 +453,7 @@ mod tests {
                 token_ref: None,
             },
             trusted_hash: None,
+            preset: None,
         }
     }
 
@@ -495,6 +496,7 @@ mod tests {
                 env_names: Vec::new(),
             },
             trusted_hash: None,
+            preset: None,
         };
         assert_eq!(upstream_loopback_port(&stdio), None);
 

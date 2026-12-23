@@ -150,6 +150,7 @@ export function BackendDiscoveryWizard() {
               envNames: [],
             },
             trustedHash: null,
+            preset: presetId,
           },
         };
       } catch (error) {

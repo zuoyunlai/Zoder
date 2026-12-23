@@ -536,6 +536,8 @@ pub struct BackendListEntry {
     /// True when Zoder's model-provider page owns this backend's providers and
     /// API keys. External backends keep their own provider configuration.
     pub provider_config: bool,
+    /// Adapter preset declared by the profile (`goose` for the bundled backend).
+    pub preset: Option<String>,
 }
 
 impl BackendListEntry {
@@ -554,6 +556,7 @@ impl BackendListEntry {
             trusted_hash,
             builtin: false,
             provider_config: false,
+            preset: profile.preset.clone(),
         }
     }
 
@@ -567,6 +570,7 @@ impl BackendListEntry {
             builtin: true,
             trusted: true,
             provider_config: true,
+            preset: Some("goose".to_string()),
         }
     }
 }
@@ -986,7 +990,8 @@ fn active_profile(file: &backend::BackendsFile) -> Option<&backend::BackendProfi
 /// FR-015).
 pub enum StartupPlan {
     Bundled,
-    External(backend::BackendProfile),
+    // Boxed: a profile is much larger than the other variants.
+    External(Box<backend::BackendProfile>),
     Blocked(Vec<String>),
 }
 
@@ -1003,7 +1008,7 @@ pub fn startup_plan(file: &backend::BackendsFile) -> StartupPlan {
     };
     let problems = backend::validate_profile(profile);
     if problems.is_empty() {
-        StartupPlan::External(profile.clone())
+        StartupPlan::External(Box::new(profile.clone()))
     } else {
         StartupPlan::Blocked(problems)
     }
@@ -2403,6 +2408,7 @@ mod tests {
             name: "测试后端".to_string(),
             transport,
             trusted_hash: None,
+            preset: None,
         }
     }
 
@@ -2514,6 +2520,7 @@ mod tests {
                 env_names: Vec::new(),
             },
             trusted_hash: None,
+            preset: None,
         }
     }
 
@@ -3681,6 +3688,7 @@ mod tests {
         assert!(!local.builtin);
         assert!(local.trusted);
         assert!(!local.provider_config);
+        assert_eq!(local.preset, None);
         assert_eq!(local.trusted_hash.as_deref(), Some("abc123"));
 
         let pending = by_id("pending");
@@ -3694,6 +3702,7 @@ mod tests {
         assert!(bundled.trusted);
         assert!(bundled.provider_config);
         assert_eq!(bundled.name, "goose");
+        assert_eq!(bundled.preset.as_deref(), Some("goose"));
         assert_eq!(bundled.trusted_hash, None);
         assert!(matches!(bundled.transport, BackendTransport::Bundled));
     }
@@ -3811,7 +3820,7 @@ mod tests {
         match startup_plan(&file) {
             StartupPlan::External(planned) => {
                 assert_eq!(planned.id, "local");
-                assert_eq!(planned, file.profiles[0]);
+                assert_eq!(planned.as_ref(), &file.profiles[0]);
             }
             _ => panic!("a valid stdio profile must be started"),
         }
@@ -4219,6 +4228,7 @@ mod tests {
                 env_names: Vec::new(),
             },
             trusted_hash: None,
+            preset: None,
         }
     }
 

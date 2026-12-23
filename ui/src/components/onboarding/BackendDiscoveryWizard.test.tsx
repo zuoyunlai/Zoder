@@ -111,7 +111,11 @@ describe("BackendDiscoveryWizard (P1 T019/T020)", () => {
       expect.objectContaining({ trustedHash: null }),
     );
     expect(saveMock).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "claude-code", trustedHash: "hash-1" }),
+      expect.objectContaining({
+        id: "claude-code",
+        trustedHash: "hash-1",
+        preset: "claude-code",
+      }),
     );
 
     await waitFor(() =>

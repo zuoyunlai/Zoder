@@ -1218,6 +1218,7 @@ mod tests {
             name: format!("{id} profile"),
             transport,
             trusted_hash: None,
+            preset: None,
         }
     }
 
@@ -1240,6 +1241,7 @@ mod tests {
                         connect_timeout_ms: 10_000,
                     },
                     trusted_hash: Some("f2ca1bb6c7e907d06dafe4687e579fce".to_string()),
+                    preset: None,
                 },
             ],
         }
@@ -2671,6 +2673,7 @@ mod tests {
                 env_names: vec!["AGENT_TOKEN".to_string(), "MISSING".to_string()],
             },
             trusted_hash: None,
+            preset: None,
         };
         let values = backend_env_values(&profile, |name| {
             (name == "AGENT_TOKEN").then(|| "secret-value".to_string())

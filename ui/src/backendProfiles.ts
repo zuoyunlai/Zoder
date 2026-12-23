@@ -49,6 +49,8 @@ export type BackendProfile = {
   trusted?: boolean;
   /** True when Zoder's model-provider page owns this backend's providers/keys. */
   providerConfig?: boolean;
+  /** Declared adapter preset id (`goose`, `claude-code`, ...), if any. */
+  preset?: string | null;
 };
 
 /** True for the goose backend that ships with Zoder. */
