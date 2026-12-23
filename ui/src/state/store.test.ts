@@ -1454,6 +1454,99 @@ describe("app store sessions", () => {
     );
   });
 
+  it("explains a turn that ended with only thinking and tool calls", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const sending = store.getState().send("继续");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    connection.emitUpdate("s2", {
+      sessionUpdate: "agent_thought_chunk",
+      content: { type: "text", text: "先改文件" },
+    });
+    connection.emitUpdate("s2", {
+      sessionUpdate: "tool_call",
+      toolCallId: "tool-1",
+      title: "edit",
+      status: "completed",
+    } as never);
+    connection.releasePendingPrompt();
+    await sending;
+
+    expect(store.getState().notice).toBe(
+      "本轮没有文字回复：模型只进行了思考或工具调用。可展开「思考过程」查看，或发消息让它总结结果。",
+    );
+  });
+
+  it("keeps the output-limit notice ahead of the empty-reply notice", async () => {
+    const connection = new FakeConnection();
+    connection.stopReason = "max_tokens";
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const sending = store.getState().send("继续");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    connection.emitUpdate("s2", {
+      sessionUpdate: "tool_call",
+      toolCallId: "tool-1",
+      title: "edit",
+      status: "completed",
+    } as never);
+    connection.releasePendingPrompt();
+    await sending;
+
+    expect(store.getState().notice).toBe(
+      "已达到输出上限，回复可能不完整",
+    );
+  });
+
+  it("stays quiet when the turn ends with an assistant text reply", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const sending = store.getState().send("继续");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    connection.emitUpdate("s2", {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "全部完成了" },
+    });
+    connection.releasePendingPrompt();
+    await sending;
+
+    expect(store.getState().notice).toBeNull();
+  });
+
+  it("explains an empty regenerate the same way", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const regenerating = store.getState().regenerate();
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    connection.emitUpdate("s2", {
+      sessionUpdate: "tool_call",
+      toolCallId: "tool-1",
+      title: "edit",
+      status: "completed",
+    } as never);
+    connection.releasePendingPrompt();
+    await regenerating;
+
+    expect(store.getState().notice).toBe(
+      "本轮没有文字回复：模型只进行了思考或工具调用。可展开「思考过程」查看，或发消息让它总结结果。",
+    );
+  });
+
   it("truncates the stored prompt before regenerating", async () => {
     const connection = new FakeConnection();
     const store = makeStore(connection);

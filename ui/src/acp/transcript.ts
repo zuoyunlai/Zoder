@@ -335,6 +335,31 @@ function interruptedError(): TranscriptItem {
   };
 }
 
+/**
+ * True when the turn started by the given user item ended without any
+ * assistant text, while the model still did something visible (thinking or
+ * tool calls). That is how a reasoning model that only emits tool requests
+ * looks in the transcript; surfacing it keeps a wall of completed cards from
+ * reading as a finished answer.
+ */
+export function turnWithoutTextReply(
+  items: TranscriptItem[],
+  userId: string,
+): boolean {
+  const start = items.findIndex(
+    (item) => item.kind === "user" && item.id === userId,
+  );
+  if (start < 0) return false;
+  let activity = false;
+  for (let index = start + 1; index < items.length; index += 1) {
+    const item = items[index];
+    if (item.kind === "user") break;
+    if (item.kind === "assistant" && (item.text ?? "").trim()) return false;
+    if (item.kind === "tool" || item.kind === "thought") activity = true;
+  }
+  return activity;
+}
+
 function toolCallMeta(update: {
   _meta?: { [key: string]: unknown } | null;
 }): { toolName?: string; extensionName?: string } {

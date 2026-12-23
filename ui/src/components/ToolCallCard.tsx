@@ -109,6 +109,13 @@ function ToolCallCardComponent({
     outcome?.code === "tool_error" || outcome?.code === "parse_error"
       ? "border-destructive/40 text-destructive"
       : "border-amber-500/40 text-amber-600 dark:text-amber-400";
+  // Only a tool that has not finished yet can still be allowed up front; on a
+  // completed or failed card the button reads like a pending approval.
+  const alwaysAllow =
+    onAlwaysAllow &&
+    (status === "pending" || status === "in_progress" || status === "running")
+      ? onAlwaysAllow
+      : undefined;
 
   async function copyOutput() {
     if (!output) return;
@@ -169,7 +176,7 @@ function ToolCallCardComponent({
             {t("预览")}
           </button>
         ) : null}
-        {onAlwaysAllow ? (
+        {alwaysAllow ? (
           <button
             type="button"
             aria-label={t("始终允许此工具")}
@@ -177,7 +184,7 @@ function ToolCallCardComponent({
             onClick={(event) => {
               event.preventDefault();
               event.stopPropagation();
-              onAlwaysAllow();
+              alwaysAllow();
             }}
             className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
           >

@@ -558,6 +558,8 @@ const EN: Record<string, string> = {
   "重试退避上限（毫秒）": "Max retry interval (ms)",
   "已达到输出上限，回复可能不完整": "Output limit reached; the reply may be incomplete",
   "已停止生成": "Generation stopped",
+  "本轮没有文字回复：模型只进行了思考或工具调用。可展开「思考过程」查看，或发消息让它总结结果。":
+    "No text reply in this turn: the model only produced thinking or tool calls. Expand Thinking to inspect them, or send a message asking it to summarize the result.",
   "上一轮回复因连接中断而停止":
     "The previous reply stopped when the connection dropped",
   "模型目录": "Model catalog",

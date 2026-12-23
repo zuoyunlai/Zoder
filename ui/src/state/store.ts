@@ -41,6 +41,7 @@ import {
 import {
   interruptedMarker,
   transcriptText,
+  turnWithoutTextReply,
   type TranscriptItem,
 } from "../acp/transcript";
 import {
@@ -845,6 +846,16 @@ function createState(
     const reason = (response as { stopReason?: string } | undefined)?.stopReason;
     if (reason === "max_tokens") return "已达到输出上限，回复可能不完整";
     if (reason === "cancelled") return "已停止生成";
+    return null;
+  }
+
+  /** Notices for a finished turn; the stop reason takes precedence. */
+  function turnNotice(response: unknown, userId: string | null): string | null {
+    const stop = stopNotice(response);
+    if (stop) return stop;
+    if (userId && turnWithoutTextReply(get().items, userId)) {
+      return "本轮没有文字回复：模型只进行了思考或工具调用。可展开「思考过程」查看，或发消息让它总结结果。";
+    }
     return null;
   }
 
@@ -2165,7 +2176,7 @@ function createState(
           set({ status: "ready" });
         }
         void get().loadContextReport(sessionId);
-        const notice = stopNotice(response);
+        const notice = turnNotice(response, localUserId);
         if (notice) set({ notice });
         await drainQueue(sessionId);
         void maybeSuggestQuestion(sessionId);
@@ -4719,7 +4730,7 @@ function createState(
             set({ status: "ready" });
           }
           activeRunBySession.delete(scopedKey(sessionId));
-          const notice = stopNotice(response);
+          const notice = turnNotice(response, userItem.id);
           if (notice) set({ notice });
           await drainQueue(sessionId);
         void maybeSuggestQuestion(sessionId);

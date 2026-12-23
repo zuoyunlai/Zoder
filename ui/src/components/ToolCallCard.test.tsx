@@ -284,4 +284,36 @@ describe("ToolCallCard", () => {
 
     expect(onAlwaysAllow).toHaveBeenCalledTimes(1);
   });
+
+  it("offers to always allow while the tool is still running", () => {
+    const onAlwaysAllow = vi.fn();
+    render(
+      <ToolCallCard
+        title="shell · ls"
+        status="in_progress"
+        onAlwaysAllow={onAlwaysAllow}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "始终允许此工具" }),
+    ).toBeInTheDocument();
+  });
+
+  it.each(["completed", "failed"])(
+    "hides always-allow once the tool is %s",
+    (status) => {
+      render(
+        <ToolCallCard
+          title="shell · ls"
+          status={status}
+          onAlwaysAllow={() => {}}
+        />,
+      );
+
+      expect(
+        screen.queryByRole("button", { name: "始终允许此工具" }),
+      ).not.toBeInTheDocument();
+    },
+  );
 });
