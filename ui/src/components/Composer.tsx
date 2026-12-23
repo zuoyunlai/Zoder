@@ -1291,7 +1291,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   <button
                     type="button"
                     aria-label={t("模型")}
-                    title={`${model.providerLabel}/${model.modelLabel}`}
+                    title={
+                      model.providerLabel
+                        ? `${model.providerLabel}/${model.modelLabel}`
+                        : model.modelLabel
+                    }
                     onClick={() => {
                       setModelOpen((open) => !open);
                       setPlusOpen(false);
@@ -1302,7 +1306,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   >
                     <Cpu className="h-3.5 w-3.5" />
                     <span className="hidden max-w-24 truncate @min-[480px]:inline @min-[560px]:max-w-36">
-                      {model.providerLabel}/{model.modelLabel}
+                      {model.providerLabel
+                        ? `${model.providerLabel}/${model.modelLabel}`
+                        : model.modelLabel}
                     </span>
                     <ChevronDown className="h-3 w-3" />
                   </button>
@@ -1340,20 +1346,22 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                               <ChevronDown className="h-3.5 w-3.5 -rotate-90 text-muted-foreground" />
                             </button>
                           ) : null}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setModelView("providers");
-                              setModelSearch("");
-                            }}
-                            className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-accent"
-                          >
-                            <span className="text-sm">{t("厂商")}</span>
-                            <span className="ml-auto max-w-44 truncate text-xs text-muted-foreground">
-                              {model.providerLabel}
-                            </span>
-                            <ChevronDown className="h-3.5 w-3.5 -rotate-90 text-muted-foreground" />
-                          </button>
+                          {model.providers.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setModelView("providers");
+                                setModelSearch("");
+                              }}
+                              className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-accent"
+                            >
+                              <span className="text-sm">{t("厂商")}</span>
+                              <span className="ml-auto max-w-44 truncate text-xs text-muted-foreground">
+                                {model.providerLabel}
+                              </span>
+                              <ChevronDown className="h-3.5 w-3.5 -rotate-90 text-muted-foreground" />
+                            </button>
+                          ) : null}
                         </div>
                       ) : (
                         <div>
@@ -1419,9 +1427,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                             ) : modelView === "models" ? (
                               filteredModels.length > 0 ? (
                                 <>
-                                  <p className="px-3 pb-1 pt-2 text-[11px] font-semibold text-muted-foreground">
-                                    {model.providerLabel}
-                                  </p>
+                                  {model.providerLabel ? (
+                                    <p className="px-3 pb-1 pt-2 text-[11px] font-semibold text-muted-foreground">
+                                      {model.providerLabel}
+                                    </p>
+                                  ) : null}
                                   {filteredModels.map((option) => (
                                   <button
                                     key={option.value}

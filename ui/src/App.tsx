@@ -1565,45 +1565,48 @@ export default function App() {
       }
     : undefined;
 
-  const composerModel =
-    providerState && modelState
-      ? {
-          providerLabel: currentProviderName ?? "",
-          modelLabel:
-            modelState.options.find(
-              (item) => item.value === modelState.current,
-            )?.name ??
-            modelState.current ??
-            "",
-          providers: composerProviderOptions.map((provider) => ({
-            value: provider.value,
-            label: provider.name,
-          })),
-          models: modelState.options.map((item) => ({
-            value: item.value,
-            label: item.name,
-          })),
-          onSelectProvider: (value: string) => void setProvider(value),
-          onSelectModel: (value: string) => void setModel(value),
-          effort: thinkingState
-            ? {
-                label: t(
-                  EFFORT_LABELS[thinkingState.current ?? ""] ??
-                    thinkingState.options.find(
-                      (item) => item.value === thinkingState.current,
-                    )?.label ??
-                    thinkingState.current ??
-                    "",
-                ),
-                options: thinkingState.options.map((item) => ({
-                  value: item.value,
-                  label: t(EFFORT_LABELS[item.value] ?? item.label),
-                })),
-                onSelect: (value: string) => void setThinkingEffort(value),
-              }
-            : undefined,
-        }
-      : undefined;
+  const composerModel = modelState
+    ? {
+        providerLabel: providerState ? (currentProviderName ?? "") : "",
+        modelLabel:
+          modelState.options.find(
+            (item) => item.value === modelState.current,
+          )?.name ??
+          modelState.current ??
+          "",
+        providers: providerState
+          ? composerProviderOptions.map((provider) => ({
+              value: provider.value,
+              label: provider.name,
+            }))
+          : [],
+        models: modelState.options.map((item) => ({
+          value: item.value,
+          label: item.name,
+        })),
+        onSelectProvider: (value: string) => {
+          if (providerState) void setProvider(value);
+        },
+        onSelectModel: (value: string) => void setModel(value),
+        effort: thinkingState
+          ? {
+              label: t(
+                EFFORT_LABELS[thinkingState.current ?? ""] ??
+                  thinkingState.options.find(
+                    (item) => item.value === thinkingState.current,
+                  )?.label ??
+                  thinkingState.current ??
+                  "",
+              ),
+              options: thinkingState.options.map((item) => ({
+                value: item.value,
+                label: t(EFFORT_LABELS[item.value] ?? item.label),
+              })),
+              onSelect: (value: string) => void setThinkingEffort(value),
+            }
+          : undefined,
+      }
+    : undefined;
 
   function insertCommand(name: string) {
     if (!draftKey) return;

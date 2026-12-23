@@ -38,11 +38,13 @@ function ToolbarHarness({
   onSelectModel = () => {},
   onSelectEffort = () => {},
   permission = false,
+  provider = true,
 }: {
   onSelectMode?: (id: string) => void;
   onSelectModel?: (value: string) => void;
   onSelectEffort?: (value: string) => void;
   permission?: boolean;
+  provider?: boolean;
 }) {
   const [value, setValue] = useState("");
   return (
@@ -61,9 +63,9 @@ function ToolbarHarness({
         onSelect: onSelectMode,
       }}
       model={{
-        providerLabel: "zai-coding-cn",
+        providerLabel: provider ? "zai-coding-cn" : "",
         modelLabel: "GLM-5.3-Flash",
-        providers: [{ value: "zai", label: "zai-coding-cn" }],
+        providers: provider ? [{ value: "zai", label: "zai-coding-cn" }] : [],
         models: [
           { value: "glm-flash", label: "GLM-5.3-Flash" },
           { value: "glm-4.6v", label: "GLM-4.6V" },
@@ -635,6 +637,21 @@ describe("Composer", () => {
     fireEvent.change(screen.getByLabelText("搜索模型…"), {
       target: { value: "4.6" },
     });
+    fireEvent.click(screen.getByText("GLM-4.6V"));
+
+    expect(onSelectModel).toHaveBeenCalledWith("glm-4.6v");
+  });
+
+  it("switches models for a backend that exposes no provider selector", () => {
+    const onSelectModel = vi.fn();
+    render(<ToolbarHarness onSelectModel={onSelectModel} provider={false} />);
+
+    const trigger = screen.getByRole("button", { name: "模型" });
+    expect(trigger).toHaveTextContent("GLM-5.3-Flash");
+    expect(trigger).not.toHaveTextContent("/");
+    fireEvent.click(trigger);
+    expect(screen.queryByText("厂商")).toBeNull();
+    fireEvent.click(screen.getByText("模型", { selector: "span.text-sm" }));
     fireEvent.click(screen.getByText("GLM-4.6V"));
 
     expect(onSelectModel).toHaveBeenCalledWith("glm-4.6v");
