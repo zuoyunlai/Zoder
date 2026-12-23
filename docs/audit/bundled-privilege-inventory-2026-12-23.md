@@ -37,7 +37,7 @@
 
 | # | 项 | 位置 | 现状 | 建议 |
 | --- | --- | --- | --- | --- |
-| C1 | 保护说明只给外部后端 | `ui/src/components/BackendProtectionNotice.tsx:11` | `bundled` 与 `terminal` 直接返回 `null`；外部后端显示“不继承补丁”的警告。 | 改为每个后端都显示的“保障范围”状态行：bundled 列出 Zoder 补丁提供的项（工作区信任、命令策略、输出脱敏、secret broker）；外部列出桥保障项与不保障项；terminal 列出降级项。差异从“警告”变成“能力/保障矩阵”。 |
+| C1 | 保护说明只给外部后端 | `ui/src/components/BackendProtectionNotice.tsx:11` | `bundled` 与 `terminal` 直接返回 `null`；外部后端显示“不继承补丁”的警告。**2026-12-23 已完成**：所有后端都显示“后端保障范围”矩阵——bundled 列出 Zoder 补丁提供的项与桥保障，外部列出不保障项与桥保障，terminal 列出结构化能力降级。 | 改为每个后端都显示的“保障范围”状态行：bundled 列出 Zoder 补丁提供的项（工作区信任、命令策略、输出脱敏、secret broker）；外部列出桥保障项与不保障项；terminal 列出降级项。差异从“警告”变成“能力/保障矩阵”。 |
 | C2 | “恢复内置后端”措辞 | `ui/src/components/settings/BackendSettings.tsx:1441-1458`；`ui/src/components/BackendStatusBanner.tsx`（`onRestoreBundled`） | 外部后端活动时按钮文案是“恢复内置后端”，把 bundled 定位成兜底/复位。 | 改为“切换到内置 goose”；错误横幅的兜底按钮只描述动作，不暗示其他后端是临时状态。 |
 | C3 | 名称与排序 | `ui/src/App.tsx:267`、`:292`、`:310`；`ui/src/components/settings/McpRegistrySettings.tsx:501`；`ui/src/components/settings/BackendSettings.tsx:1425-1436` | 统一称“内置 goose”，且在所有选择器中固定排第一。 | 统一为“goose（内置）”或 profile 名 + “预装”徽标；排序按默认后端或名称，不按内置身份置顶。 |
 

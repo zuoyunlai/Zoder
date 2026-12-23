@@ -2163,11 +2163,17 @@ const EN: Record<string, string> = {
   "最大子线程数": "Maximum child threads",
   "最大委派深度": "Maximum delegation depth",
   "最大并发委派数": "Maximum concurrent delegations",
-  "外部后端保护范围": "External backend protection scope",
+  "后端保障范围": "Backend protection scope",
+  "后端内保护：工作区信任、命令策略、工具输出脱敏与密钥代理（来自 Zoder 的 goose 补丁）。":
+    "In-backend protection: workspace trust, command policy, tool-output redaction and the secret broker (from Zoder's goose patches).",
   "外部后端以当前用户权限运行，不继承 Zoder 的 goose 补丁：工作区信任、命令策略和工具输出脱敏需由你自行把关。":
     "External backends run with your user privileges and do not inherit Zoder's goose patches: review workspace trust, command policy and tool-output redaction yourself.",
-  "Zoder 桥仍提供：MCP 凭据在桥内解析且不写入日志、方法级审计、按后端隔离的审批路由与 Zoder MCP 授权。":
-    "The Zoder bridge still provides: MCP credential resolution without logging, method-level audit, backend-isolated approval routing and Zoder MCP grants.",
+  "Zoder 桥：MCP 凭据在桥内解析且不写入日志、方法级审计、按后端隔离的审批路由与 Zoder MCP 授权。":
+    "Zoder bridge: MCP credentials are resolved in the bridge without logging, method-level audit, backend-isolated approval routing and Zoder MCP grants.",
+  "终端托管降级：不提供结构化审批卡、能力探测与工具卡，能力层级低于结构化 ACP 后端。":
+    "Terminal-hosted degradation: no structured approval cards, capability probing or tool cards; a lower capability tier than structured ACP backends.",
+  "权限与交互提示需在终端视图直接回答，不经过结构化审批。":
+    "Permission and interactive prompts are answered directly in the terminal view, not through structured approvals.",
   "有损接力": "Lossy handoff",
   "有损接力：{source}": "Lossy handoff: {source}",
   "请选择接力目标后端": "Select a handoff target backend",
