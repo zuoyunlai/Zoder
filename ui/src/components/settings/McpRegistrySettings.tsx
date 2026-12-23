@@ -24,7 +24,7 @@ import {
   setMcpGrant,
 } from "../../backendAdmin";
 import { useAppStore } from "../../state/store";
-import type { BackendProfile } from "../../backendProfiles";
+import { backendLabel, type BackendProfile } from "../../backendProfiles";
 import {
   loadMcpServers,
   migrateLegacyMcpServers,
@@ -497,10 +497,11 @@ export function McpRegistrySettings() {
     });
   }
 
-  const backends = [
-    { id: "bundled", name: t("内置 goose") },
-    ...profiles.map((profile) => ({ id: profile.id, name: profile.name })),
-  ];
+  // The backend list already includes the bundled backend flagged `builtin`.
+  const backends = profiles.map((profile) => ({
+    id: profile.id,
+    name: backendLabel(profile, t),
+  }));
   const hosts = Array.from(
     new Set([HOST, ...(registry?.entries.map((entry) => entry.hostId) ?? [])]),
   ).sort();

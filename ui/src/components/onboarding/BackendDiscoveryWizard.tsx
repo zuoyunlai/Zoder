@@ -11,7 +11,11 @@ import {
   setDefaultBackend,
   testBackend,
 } from "../../backendAdmin";
-import { describeBackendTarget, type BackendProfile } from "../../backendProfiles";
+import {
+  backendLabel,
+  describeBackendTarget,
+  type BackendProfile,
+} from "../../backendProfiles";
 import type { DiscoveredBackend } from "../../backendProfiles";
 import { BUNDLED_BACKEND_ID } from "../../workspace";
 
@@ -341,12 +345,11 @@ export function BackendDiscoveryWizard() {
               {configuredRows.length > 0 ? (
                 <section>
                   <h3 className="mb-1 text-xs font-medium text-muted-foreground">
-                    {t("已配置")} · {profiles.length}
+                    {t("已配置")} · {configuredRows.length}
                   </h3>
                   <ul className="space-y-1 text-xs">
-                    <li>{t("内置 goose")}</li>
                     {configuredRows.map((profile) => (
-                      <li key={profile.id}>{profile.name}</li>
+                      <li key={profile.id}>{backendLabel(profile, t)}</li>
                     ))}
                   </ul>
                 </section>
@@ -540,9 +543,14 @@ export function BackendDiscoveryWizard() {
               <fieldset className="space-y-1 text-xs">
                 <legend className="mb-1 font-medium">{t("默认后端（新建会话使用）")}</legend>
                 {[
-                  { id: BUNDLED_BACKEND_ID, label: t("内置 goose") },
-                  ...added.map((profile) => ({ id: profile.id, label: profile.name })),
-                ].map((option) => (
+                  ...profiles.filter((profile) => profile.builtin === true),
+                  ...added,
+                ]
+                  .map((profile) => ({
+                    id: profile.id,
+                    label: backendLabel(profile, t),
+                  }))
+                  .map((option) => (
                   <label key={option.id} className="flex items-center gap-2">
                     <input
                       type="radio"

@@ -42,6 +42,14 @@ describe("OrchestrationPolicySettings", () => {
           activeId: "codex",
           profiles: [
             {
+              id: "bundled",
+              name: "goose",
+              transport: { kind: "bundled" },
+              trustedHash: null,
+              builtin: true,
+              trusted: true,
+            },
+            {
               id: "codex",
               name: "Codex",
               transport: { kind: "stdio", command: "codex-acp", args: [], cwd: "", envNames: [] },

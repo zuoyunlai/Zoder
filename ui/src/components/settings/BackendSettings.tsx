@@ -43,8 +43,10 @@ import {
   type PresetAuthHint,
 } from "../../backendPresets";
 import {
+  backendLabel,
   backendProfileKey,
   describeBackendTarget,
+  isBuiltinBackend,
   shortFingerprint,
   type BackendListView,
   type BackendProfile,
@@ -1132,6 +1134,14 @@ export function BackendSettings(): ReactElement {
 
   const activeId = list?.activeId ?? BUNDLED_BACKEND_ID;
   const profiles = list?.profiles ?? [];
+  // The bundled goose backend comes back in the same list flagged `builtin:`;
+  // its own card is rendered apart from the editable user profiles.
+  const builtinProfile = profiles.find(isBuiltinBackend);
+  const builtinId = builtinProfile?.id ?? BUNDLED_BACKEND_ID;
+  const builtinLabel = builtinProfile
+    ? backendLabel(builtinProfile, t)
+    : t("内置 goose");
+  const userProfiles = profiles.filter((profile) => !isBuiltinBackend(profile));
 
   /** A result belongs to the target it was probed against; a save or a delete
    *  makes it stale, and a stale 连接正常 is exactly what a transport change
@@ -1305,7 +1315,7 @@ export function BackendSettings(): ReactElement {
       // and let the user call it off. An edit keeps its own id, so it never asks.
       if (
         !form?.editing &&
-        profiles.some((profile) => profile.id === draft.profile.id) &&
+        userProfiles.some((profile) => profile.id === draft.profile.id) &&
         !window.confirm(
           t("后端 id“{id}”已存在，保存会覆盖该后端；确定继续吗？", {
             id: draft.profile.id,
@@ -1426,8 +1436,8 @@ export function BackendSettings(): ReactElement {
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <p className="flex flex-wrap items-center gap-2 font-medium">
-                {t("内置 goose")}
-                {activeId === BUNDLED_BACKEND_ID ? (
+                {builtinLabel}
+                {activeId === builtinId ? (
                   <span className="rounded border border-emerald-500/40 px-1.5 py-0.5 text-[11px] text-emerald-600 dark:text-emerald-400">
                     {t("活动中")}
                   </span>
@@ -1438,12 +1448,12 @@ export function BackendSettings(): ReactElement {
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
-              {activeId !== BUNDLED_BACKEND_ID ? (
+              {activeId !== builtinId ? (
                 <>
                   <button
                     type="button"
                     disabled={busy !== null}
-                    onClick={() => void activate(BUNDLED_BACKEND_ID)}
+                    onClick={() => void activate(builtinId)}
                     className="rounded-md border border-border px-2 py-0.5 text-xs disabled:opacity-50"
                   >
                     {t("恢复内置后端")}
@@ -1451,7 +1461,7 @@ export function BackendSettings(): ReactElement {
                   <button
                     type="button"
                     disabled={busy !== null}
-                    onClick={() => void makeDefault(BUNDLED_BACKEND_ID)}
+                    onClick={() => void makeDefault(builtinId)}
                     className="rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground disabled:opacity-50"
                   >
                     {t("设为默认后端")}
@@ -1471,7 +1481,7 @@ export function BackendSettings(): ReactElement {
           </div>
         </li>
 
-        {profiles.map((profile) => {
+        {userProfiles.map((profile) => {
           const active = profile.id === activeId;
           const test = tests[profile.id];
           const isSsh = profile.transport.kind === "ssh";
@@ -1615,7 +1625,7 @@ export function BackendSettings(): ReactElement {
         })}
       </ul>
 
-      {profiles.length === 0 ? (
+      {userProfiles.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           {t("还没有添加外部后端。")}
         </p>

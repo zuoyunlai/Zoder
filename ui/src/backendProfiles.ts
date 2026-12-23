@@ -40,7 +40,41 @@ export type BackendProfile = {
   name: string;
   transport: BackendTransport;
   trustedHash?: string | null;
+  /**
+   * List responses include the preinstalled goose backend as a normal entry
+   * flagged `builtin: true`, and every entry carries whether it is trusted.
+   * Profiles sent back to `backend_save`/`backend_test` omit both fields.
+   */
+  builtin?: boolean;
+  trusted?: boolean;
 };
+
+/** True for the goose backend that ships with Zoder. */
+export function isBuiltinBackend(profile: BackendProfile): boolean {
+  return profile.builtin === true;
+}
+
+/**
+ * Whether the backend can be used without a confirmation step: the built-in
+ * backend (no external command) or a profile whose target is already trusted.
+ * Falls back to the stored hash for callers holding a profile saved locally.
+ */
+export function isTrustedBackend(profile: BackendProfile): boolean {
+  if (profile.builtin === true) return true;
+  if (typeof profile.trusted === "boolean") return profile.trusted;
+  return Boolean(profile.trustedHash);
+}
+
+/**
+ * The label shown in pickers and lists. The built-in backend's label is UI
+ * copy and goes through `t()`; every other backend shows its own name.
+ */
+export function backendLabel(
+  profile: BackendProfile,
+  t: (source: string) => string,
+): string {
+  return profile.builtin === true ? t("内置 goose") : profile.name;
+}
 
 /**
  * Terminal-hosted profiles do not speak ACP and are started from the managed

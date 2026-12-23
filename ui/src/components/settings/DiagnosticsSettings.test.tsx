@@ -72,7 +72,20 @@ describe("DiagnosticsSettings", () => {
     storeState.getDiagnostics.mockReset();
     storeState.getDiagnostics.mockResolvedValue(report);
     listBackendsMock.mockReset();
-    listBackendsMock.mockResolvedValue({ version: 1, activeId: "bundled", profiles: [] });
+    listBackendsMock.mockResolvedValue({
+      version: 1,
+      activeId: "bundled",
+      profiles: [
+        {
+          id: "bundled",
+          name: "goose",
+          transport: { kind: "bundled" },
+          trustedHash: null,
+          builtin: true,
+          trusted: true,
+        },
+      ],
+    });
     getAuditStatsMock.mockReset();
     getAuditStatsMock.mockResolvedValue([]);
   });
@@ -124,6 +137,14 @@ describe("DiagnosticsSettings", () => {
       version: 1,
       activeId: "bundled",
       profiles: [
+        {
+          id: "bundled",
+          name: "goose",
+          transport: { kind: "bundled" },
+          trustedHash: null,
+          builtin: true,
+          trusted: true,
+        },
         {
           id: "claude",
           name: "Claude Code",

@@ -673,7 +673,19 @@ function snapshot(state: FakeBackend): BackendListView {
   return {
     version: 1,
     activeId: state.activeId,
-    profiles: state.profiles.map((profile) => ({ ...profile })),
+    profiles: [
+      // Mirrors `backend_list`: the bundled backend is listed first with its
+      // flags; it is never part of the editable user profiles.
+      {
+        id: "bundled",
+        name: "goose",
+        transport: { kind: "bundled" },
+        trustedHash: null,
+        builtin: true,
+        trusted: true,
+      },
+      ...state.profiles.map((profile) => ({ ...profile })),
+    ],
   };
 }
 

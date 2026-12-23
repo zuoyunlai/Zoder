@@ -518,12 +518,60 @@ pub const REMOTE_CHANGED_EVENT: &str = "remote://changed";
 mod remote;
 pub use remote::*;
 
+/// One entry in the backend list. The bundled goose backend is not stored in
+/// `backends.json`; it is synthesized into the list with `builtin`/`trusted`
+/// set so the UI never has to hand-write its entry or judge trust by id.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendListEntry {
+    pub id: String,
+    pub name: String,
+    pub transport: backend::BackendTransport,
+    pub trusted_hash: Option<String>,
+    /// True only for the goose backend that ships with Zoder.
+    pub builtin: bool,
+    /// True when no confirmation is needed: the bundled backend, or a profile
+    /// whose stored trusted hash vouches for its current target.
+    pub trusted: bool,
+}
+
+impl BackendListEntry {
+    fn from_profile(profile: &backend::BackendProfile) -> Self {
+        let trusted_hash = profile
+            .trusted_hash
+            .as_deref()
+            .map(str::trim)
+            .filter(|hash| !hash.is_empty())
+            .map(str::to_string);
+        Self {
+            id: profile.id.clone(),
+            name: profile.name.clone(),
+            transport: profile.transport.clone(),
+            trusted: trusted_hash.is_some(),
+            trusted_hash,
+            builtin: false,
+        }
+    }
+
+    fn bundled() -> Self {
+        Self {
+            id: backend::BUNDLED_ID.to_string(),
+            // The UI localizes the display label; this stays a stable name.
+            name: "goose".to_string(),
+            transport: backend::BackendTransport::Bundled,
+            trusted_hash: None,
+            builtin: true,
+            trusted: true,
+        }
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackendListView {
     pub version: u32,
     pub active_id: String,
-    pub profiles: Vec<backend::BackendProfile>,
+    pub profiles: Vec<BackendListEntry>,
 }
 
 #[derive(Clone, Serialize)]
@@ -580,10 +628,19 @@ fn load_backends() -> Result<backend::BackendsFile, String> {
 }
 
 fn list_view(file: backend::BackendsFile) -> BackendListView {
+    // The bundled backend is always first, like the factory default; a stray
+    // stored profile with its reserved id is never listed twice.
+    let mut profiles = vec![BackendListEntry::bundled()];
+    profiles.extend(
+        file.profiles
+            .iter()
+            .filter(|profile| profile.id != backend::BUNDLED_ID)
+            .map(BackendListEntry::from_profile),
+    );
     BackendListView {
         version: file.version,
         active_id: file.active_id,
-        profiles: file.profiles,
+        profiles,
     }
 }
 
@@ -3575,6 +3632,45 @@ mod tests {
             cwd: "C:\\work".to_string(),
             env_names: Vec::new(),
         }
+    }
+
+    /// B3: `backend_list` carries the bundled backend as a normal entry carrying
+    /// `builtin`/`trusted`, so the UI never synthesizes it or trusts by id.
+    #[test]
+    fn list_view_includes_bundled_first_with_builtin_and_trusted_flags() {
+        let mut trusted = profile("local", stdio("goose.exe"));
+        trusted.trusted_hash = Some("abc123".to_string());
+        let mut unconfirmed = profile("pending", stdio("other.exe"));
+        unconfirmed.trusted_hash = Some("   ".to_string());
+        let file = backends_file(
+            "local",
+            vec![profile("bundled", stdio("stray.exe")), trusted, unconfirmed],
+        );
+
+        let view = list_view(file);
+        let ids: Vec<&str> = view
+            .profiles
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect();
+        assert_eq!(ids, ["bundled", "local", "pending"]);
+
+        let bundled = &view.profiles[0];
+        assert!(bundled.builtin);
+        assert!(bundled.trusted);
+        assert_eq!(bundled.name, "goose");
+        assert_eq!(bundled.trusted_hash, None);
+        assert!(matches!(bundled.transport, BackendTransport::Bundled));
+
+        let local = &view.profiles[1];
+        assert!(!local.builtin);
+        assert!(local.trusted);
+        assert_eq!(local.trusted_hash.as_deref(), Some("abc123"));
+
+        let pending = &view.profiles[2];
+        assert!(!pending.builtin);
+        assert!(!pending.trusted);
+        assert_eq!(pending.trusted_hash, None);
     }
 
     #[test]

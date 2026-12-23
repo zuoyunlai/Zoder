@@ -42,6 +42,14 @@ vi.mock("../../backendAdmin", () => ({
     version: 1,
     activeId: "bundled",
     profiles: [
+      {
+        id: "bundled",
+        name: "goose",
+        transport: { kind: "bundled" },
+        trustedHash: null,
+        builtin: true,
+        trusted: true,
+      },
       { id: "claude", name: "Claude", transport: { kind: "bundled" } },
     ],
   })),

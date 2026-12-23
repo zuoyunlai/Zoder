@@ -22,7 +22,9 @@ import type {
 } from "./components/Composer";
 import { listBackends, setDefaultBackend } from "./backendAdmin";
 import {
+  backendLabel,
   isAcpBackendProfile,
+  isTrustedBackend,
   type BackendListView,
 } from "./backendProfiles";
 import { BranchChip } from "./components/BranchChip";
@@ -263,15 +265,12 @@ export default function App() {
 
   const composerBackend: ComposerBackend | undefined = useMemo(() => {
     if (!multiBackendEnabled || !backendList) return undefined;
-    const options = [
-      { value: BUNDLED_BACKEND_ID, label: t("内置 goose") },
-      ...backendList.profiles
-        .filter(isAcpBackendProfile)
-        .map((profile) => ({
-          value: profile.id,
-          label: profile.name,
-        })),
-    ];
+    const options = backendList.profiles
+      .filter(isAcpBackendProfile)
+      .map((profile) => ({
+        value: profile.id,
+        label: backendLabel(profile, t),
+      }));
     const value = options.some((option) => option.value === backendList.activeId)
       ? backendList.activeId
       : BUNDLED_BACKEND_ID;
@@ -288,33 +287,26 @@ export default function App() {
   }, [multiBackendEnabled, backendList, t]);
 
   const handoffTargets = useMemo(() => {
-    const options = [
-      { backendId: BUNDLED_BACKEND_ID, backendName: t("内置 goose") },
-      ...(backendList?.profiles ?? [])
-        .filter(
-          (profile) =>
-            isAcpBackendProfile(profile) && Boolean(profile.trustedHash),
-        )
-        .map((profile) => ({
-          backendId: profile.id,
-          backendName: profile.name,
-        })),
-    ];
+    const options = (backendList?.profiles ?? [])
+      .filter(
+        (profile) => isAcpBackendProfile(profile) && isTrustedBackend(profile),
+      )
+      .map((profile) => ({
+        backendId: profile.id,
+        backendName: backendLabel(profile, t),
+      }));
     return options;
   }, [backendList, t]);
 
   const composerFanout = useMemo(() => {
     if (!multiBackendEnabled || !backendList) return undefined;
     return {
-      backends: [
-        { value: BUNDLED_BACKEND_ID, label: t("内置 goose") },
-        ...backendList.profiles
-          .filter(isAcpBackendProfile)
-          .map((profile) => ({
-            value: profile.id,
-            label: profile.name,
-          })),
-      ],
+      backends: backendList.profiles
+        .filter(isAcpBackendProfile)
+        .map((profile) => ({
+          value: profile.id,
+          label: backendLabel(profile, t),
+        })),
       selected: fanoutBackends,
       onChange: setFanoutBackends,
       sharedWorkspace: fanoutSharedWorkspace,
