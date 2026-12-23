@@ -1739,7 +1739,7 @@ export default function App() {
           ) ?? handoffTargets[0];
         openHandoffPreview({
           backendId: preferred?.backendId ?? BUNDLED_BACKEND_ID,
-          backendName: preferred?.backendName ?? t("内置 goose"),
+          backendName: preferred?.backendName ?? t("goose（内置）"),
           targets: handoffTargets,
         });
       },

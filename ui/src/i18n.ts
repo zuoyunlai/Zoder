@@ -1779,7 +1779,8 @@ const EN: Record<string, string> = {
     "Could not switch back to the built-in backend: {message}. The external backend flag stays on.",
   "外部后端以你的身份运行；保存命令前需要确认，环境变量值与 token 只保存在系统凭据库。":
     "External backends run as you; a command is confirmed before it is saved, and environment values and tokens live only in the system credential store.",
-  "内置 goose": "Built-in goose",
+  "goose（内置）": "goose (built-in)",
+  "预装": "Preinstalled",
   "随 Zoder 一起提供的本地后端，无需确认。":
     "The local backend that ships with Zoder; no confirmation needed.",
   "活动中": "Active",

@@ -140,6 +140,15 @@ async function mockTauri(page: Page, options: MockOptions = {}) {
         activeId: state.activeId,
         profiles: [
           {
+            id: "bundled",
+            name: "goose",
+            transport: { kind: "bundled" },
+            trustedHash: null,
+            builtin: true,
+            trusted: true,
+            providerConfig: true,
+          },
+          {
             id: "claude-code",
             name: "Claude Code",
             transport: { kind: "bundled" },
@@ -839,7 +848,7 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
     const select = preview.getByLabel("目标后端");
     await expect(select).toHaveValue("claude");
     await expect(select.locator("option")).toHaveText([
-      "内置 goose",
+      "goose（内置）",
       "Claude",
       "Codex",
     ]);

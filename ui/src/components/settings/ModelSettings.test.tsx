@@ -111,7 +111,7 @@ describe("ModelSettings", () => {
     render(<ModelSettings />);
 
     expect(
-      await screen.findByText("这里的模型供应商与 API 密钥只作用于 内置 goose。"),
+      await screen.findByText("这里的模型供应商与 API 密钥只作用于 goose（内置）。"),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(
@@ -135,7 +135,7 @@ describe("ModelSettings", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("这里的模型供应商与 API 密钥只作用于 内置 goose。"),
+      screen.getByText("这里的模型供应商与 API 密钥只作用于 goose（内置）。"),
     ).toBeInTheDocument();
   });
 

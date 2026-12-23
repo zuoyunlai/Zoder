@@ -153,7 +153,7 @@ export function ModelSettings() {
   const managedTargets =
     managedProfiles.length > 0
       ? managedProfiles.map((profile) => backendLabel(profile, t)).join(" / ")
-      : t("内置 goose");
+      : t("goose（内置）");
   const activeManagesProviders =
     activeBackend === null ||
     managedProfiles.some((profile) => profile.id === activeBackend.activeId);

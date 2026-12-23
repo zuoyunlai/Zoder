@@ -1140,7 +1140,7 @@ export function BackendSettings(): ReactElement {
   const builtinId = builtinProfile?.id ?? BUNDLED_BACKEND_ID;
   const builtinLabel = builtinProfile
     ? backendLabel(builtinProfile, t)
-    : t("内置 goose");
+    : t("goose（内置）");
   const userProfiles = profiles.filter((profile) => !isBuiltinBackend(profile));
 
   /** A result belongs to the target it was probed against; a save or a delete
@@ -1437,6 +1437,9 @@ export function BackendSettings(): ReactElement {
             <div className="min-w-0">
               <p className="flex flex-wrap items-center gap-2 font-medium">
                 {builtinLabel}
+                <span className="rounded border border-border px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                  {t("预装")}
+                </span>
                 {activeId === builtinId ? (
                   <span className="rounded border border-emerald-500/40 px-1.5 py-0.5 text-[11px] text-emerald-600 dark:text-emerald-400">
                     {t("活动中")}

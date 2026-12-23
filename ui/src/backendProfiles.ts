@@ -88,7 +88,7 @@ export function backendLabel(
   profile: BackendProfile,
   t: (source: string) => string,
 ): string {
-  return profile.builtin === true ? t("内置 goose") : profile.name;
+  return profile.builtin === true ? t("goose（内置）") : profile.name;
 }
 
 /**

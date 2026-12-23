@@ -633,8 +633,11 @@ fn load_backends() -> Result<backend::BackendsFile, String> {
 }
 
 fn list_view(file: backend::BackendsFile) -> BackendListView {
-    // The bundled backend is always first, like the factory default; a stray
-    // stored profile with its reserved id is never listed twice.
+    let active_id = file.active_id.clone();
+    // The bundled backend joins the list like any other; a stray stored profile
+    // with its reserved id is never listed twice. Ordering puts the default
+    // backend (`active_id`) first and then sorts by display name — never by the
+    // built-in identity.
     let mut profiles = vec![BackendListEntry::bundled()];
     profiles.extend(
         file.profiles
@@ -642,6 +645,14 @@ fn list_view(file: backend::BackendsFile) -> BackendListView {
             .filter(|profile| profile.id != backend::BUNDLED_ID)
             .map(BackendListEntry::from_profile),
     );
+    profiles.sort_by(|left, right| {
+        let left_default = left.id == active_id;
+        let right_default = right.id == active_id;
+        right_default
+            .cmp(&left_default)
+            .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+            .then_with(|| left.id.cmp(&right.id))
+    });
     BackendListView {
         version: file.version,
         active_id: file.active_id,
@@ -3639,13 +3650,16 @@ mod tests {
         }
     }
 
-    /// B3: `backend_list` carries the bundled backend as a normal entry carrying
-    /// `builtin`/`trusted`, so the UI never synthesizes it or trusts by id.
+    /// B3/C3: `backend_list` carries the bundled backend as a normal entry with
+    /// `builtin`/`trusted`/`providerConfig`, and orders by default backend then
+    /// display name — never by built-in identity.
     #[test]
-    fn list_view_includes_bundled_first_with_builtin_and_trusted_flags() {
+    fn list_view_lists_bundled_with_flags_and_sorts_by_default_then_name() {
         let mut trusted = profile("local", stdio("goose.exe"));
+        trusted.name = "Zulu".to_string();
         trusted.trusted_hash = Some("abc123".to_string());
         let mut unconfirmed = profile("pending", stdio("other.exe"));
+        unconfirmed.name = "Alpha".to_string();
         unconfirmed.trusted_hash = Some("   ".to_string());
         let file = backends_file(
             "local",
@@ -3658,27 +3672,47 @@ mod tests {
             .iter()
             .map(|entry| entry.id.as_str())
             .collect();
-        assert_eq!(ids, ["bundled", "local", "pending"]);
+        // Default backend first even though its name sorts last; the rest by
+        // name (alpha < goose), so bundled is not pinned to the top.
+        assert_eq!(ids, ["local", "pending", "bundled"]);
 
-        let bundled = &view.profiles[0];
+        let by_id = |id: &str| view.profiles.iter().find(|entry| entry.id == id).unwrap();
+        let local = by_id("local");
+        assert!(!local.builtin);
+        assert!(local.trusted);
+        assert!(!local.provider_config);
+        assert_eq!(local.trusted_hash.as_deref(), Some("abc123"));
+
+        let pending = by_id("pending");
+        assert!(!pending.builtin);
+        assert!(!pending.trusted);
+        assert!(!pending.provider_config);
+        assert_eq!(pending.trusted_hash, None);
+
+        let bundled = by_id("bundled");
         assert!(bundled.builtin);
         assert!(bundled.trusted);
         assert!(bundled.provider_config);
         assert_eq!(bundled.name, "goose");
         assert_eq!(bundled.trusted_hash, None);
         assert!(matches!(bundled.transport, BackendTransport::Bundled));
+    }
 
-        let local = &view.profiles[1];
-        assert!(!local.builtin);
-        assert!(local.trusted);
-        assert!(!local.provider_config);
-        assert_eq!(local.trusted_hash.as_deref(), Some("abc123"));
-
-        let pending = &view.profiles[2];
-        assert!(!pending.builtin);
-        assert!(!pending.trusted);
-        assert!(!pending.provider_config);
-        assert_eq!(pending.trusted_hash, None);
+    #[test]
+    fn list_view_orders_non_default_backends_by_name_not_builtin_identity() {
+        let mut alpha = profile("alpha", stdio("alpha.exe"));
+        alpha.name = "Alpha".to_string();
+        let mut other = profile("other", stdio("other.exe"));
+        other.name = "Zulu".to_string();
+        let file = backends_file("other", vec![alpha, other]);
+        let view = list_view(file);
+        let ids: Vec<&str> = view
+            .profiles
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect();
+        // Default first, then alphabetical: "alpha" < "goose".
+        assert_eq!(ids, ["other", "alpha", "bundled"]);
     }
 
     #[test]

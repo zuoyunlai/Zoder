@@ -273,7 +273,7 @@ describe("backendProfileKey", () => {
         { id: "bundled", name: "goose", transport: { kind: "bundled" }, builtin: true },
         t,
       ),
-    ).toBe("[内置 goose]");
+    ).toBe("[goose（内置）]");
     expect(
       backendLabel({ id: "claude", name: "Claude", transport: stdio }, t),
     ).toBe("Claude");

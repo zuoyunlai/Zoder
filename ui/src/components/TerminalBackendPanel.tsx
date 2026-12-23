@@ -209,14 +209,14 @@ export function TerminalBackendPanel() {
                   terminalRaw: rawOutput,
                   target: {
                     backendId: BUNDLED_BACKEND_ID,
-                    name: t("内置 goose"),
+                    name: t("goose（内置）"),
                     kind: "chat",
                     nativeResume: false,
                     importable: true,
                   },
                   targets: (chatTargets.length > 0
                     ? chatTargets
-                    : [{ backendId: BUNDLED_BACKEND_ID, name: t("内置 goose") }]
+                    : [{ backendId: BUNDLED_BACKEND_ID, name: t("goose（内置）") }]
                   ).map((target) => ({
                     backendId: target.backendId,
                     name: target.name,

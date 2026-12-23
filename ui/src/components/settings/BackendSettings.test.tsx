@@ -812,7 +812,8 @@ describe("BackendSettings", () => {
     render(<BackendSettings />);
 
     const name = await screen.findByText("Claude Code");
-    expect(screen.getByText("内置 goose")).toBeInTheDocument();
+    expect(screen.getByText("goose（内置）")).toBeInTheDocument();
+    expect(screen.getByText("预装")).toBeInTheDocument();
     expect(
       screen.getByText("C:\\bin\\claude.exe --acp D:\\work"),
     ).toBeInTheDocument();
