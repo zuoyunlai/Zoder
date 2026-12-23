@@ -81,8 +81,8 @@ const PATTERN_MESSAGES: Matcher[] = [
     params: (match) => ({ count: match[1] }),
   },
   {
-    pattern: /^「(.+?)」是内置后端的保留 id，不能用作自定义后端(?=$|；)/,
-    key: "「{id}」是内置后端的保留 id，不能用作自定义后端",
+    pattern: /^「(.+?)」是 goose（内置）的保留 id，不能用作自定义后端(?=$|；)/,
+    key: "「{id}」是 goose（内置）的保留 id，不能用作自定义后端",
     params: (match) => ({ id: match[1] }),
   },
   {
@@ -121,8 +121,8 @@ const PATTERN_MESSAGES: Matcher[] = [
     params: (match) => ({ label: match[1] }),
   },
   {
-    pattern: /^「(.+?)」是内置后端，不能删除(?=$|；)/,
-    key: "「{id}」是内置后端，不能删除",
+    pattern: /^「(.+?)」是 goose（内置），不能删除(?=$|；)/,
+    key: "「{id}」是 goose（内置），不能删除",
     params: (match) => ({ id: match[1] }),
   },
   {

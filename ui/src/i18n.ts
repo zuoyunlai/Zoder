@@ -1442,8 +1442,6 @@ const EN: Record<string, string> = {
   "上下文窗口上限（Token）": "Context window limit (tokens)",
   "上下文压缩阈值 %": "Context compaction threshold %",
   "压缩词元上限": "Compaction token limit",
-  "语音、提示注入检测与外部后端等选项当前内置后端暂不支持。":
-    "Voice, prompt-injection detection, and external backends are not supported by the bundled backend yet.",
   "自定义提示词用于覆盖内置模板（Jinja2 语法）。修改模板变量时请小心，错误的更改可能导致功能失效。":
     "Custom prompts override built-in templates (Jinja2). Be careful when editing template variables; a wrong change can break features.",
   "已自定义": "Customized",
@@ -1954,8 +1952,8 @@ const EN: Record<string, string> = {
   "主机名": "Host name",
   "后端 id 只能使用小写字母、数字、点、下划线和连字符，以字母或数字开头，不超过 {count} 个字符":
     "A backend id may only contain lower-case letters, digits, dots, underscores and hyphens, start with a letter or digit, and use at most {count} characters",
-  "「{id}」是内置后端的保留 id，不能用作自定义后端":
-    "“{id}” is reserved for the built-in backend and cannot be used for a custom backend",
+  "「{id}」是 goose（内置）的保留 id，不能用作自定义后端":
+    "“{id}” is reserved for goose (built-in) and cannot be used for a custom backend",
   "后端名称不能为空": "Backend name is required",
   "后端名称不能超过 {count} 个字符":
     "Backend name must be at most {count} characters",
@@ -2004,8 +2002,8 @@ const EN: Record<string, string> = {
     "The SSH host must be a DNS name or an IPv4/IPv6 literal",
   "SSH 后端的远程工作目录必须是 POSIX 绝对路径":
     "The SSH remote workspace must be an absolute POSIX path",
-  "「{id}」是内置后端，不能删除":
-    "“{id}” is the built-in backend and cannot be deleted",
+  "「{id}」是 goose（内置），不能删除":
+    "“{id}” is goose (built-in) and cannot be deleted",
   "不存在的后端配置 id：{id}": "No backend profile with id “{id}” exists",
   "无法读取后端配置：{error}": "Could not read the backend configuration: {error}",
   "无法序列化后端配置：{error}":

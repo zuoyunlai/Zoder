@@ -366,7 +366,7 @@ pub fn validate_profile(profile: &BackendProfile) -> Vec<String> {
         ));
     } else if profile.id == BUNDLED_ID {
         problems.push(format!(
-            "「{BUNDLED_ID}」是内置后端的保留 id，不能用作自定义后端"
+            "「{BUNDLED_ID}」是 goose（内置）的保留 id，不能用作自定义后端"
         ));
     }
 
@@ -623,7 +623,7 @@ pub fn upsert_profile(file: &mut BackendsFile, profile: BackendProfile) -> Resul
 /// never happened would make the UI drop a row that is still on disk.
 pub fn delete_profile(file: &mut BackendsFile, id: &str) -> Result<(), String> {
     if id == BUNDLED_ID {
-        return Err(format!("「{BUNDLED_ID}」是内置后端，不能删除"));
+        return Err(format!("「{BUNDLED_ID}」是 goose（内置），不能删除"));
     }
     let Some(index) = file.profiles.iter().position(|profile| profile.id == id) else {
         return Err(format!("不存在的后端配置 id：{id}"));
