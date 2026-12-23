@@ -9,6 +9,10 @@ import {
 import { loadMcpServers, saveMcpServers, type McpServerConfig } from "../../mcp";
 import { useAppStore } from "../../state/store";
 import { setFeatureEnabled } from "../../features";
+import {
+  recordCapabilityProbe,
+  resetCapabilityProbes,
+} from "../../backendCapabilities";
 import { McpSettings } from "./McpSettings";
 
 const servers: McpServerConfig[] = [
@@ -40,6 +44,12 @@ describe("McpSettings", () => {
 
   afterEach(() => {
     setFeatureEnabled("SharedLibrary", false);
+    resetCapabilityProbes();
+    useAppStore.setState({
+      backendInfo: null,
+      backendStatus: null,
+      currentId: null,
+    } as never);
     cleanup();
   });
 
@@ -75,6 +85,53 @@ describe("McpSettings", () => {
         "共享库已启用：旧版本地配置仅用于迁移与回滚；各后端收到的条目由上方共享库授权决定。",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("keeps local MCP configuration editable when the goose tools extension is unavailable", () => {
+    useAppStore.setState({
+      currentId: "s1",
+      backendInfo: {
+        protocolVersion: 1,
+        agentInfo: { name: "claude", version: "1.0.0" },
+        agentCapabilities: {},
+      } as never,
+      backendStatus: {
+        generation: 1,
+        activeId: "claude",
+        kind: "stdio",
+        state: "ready",
+      },
+    });
+    recordCapabilityProbe("tools", false);
+    render(<McpSettings />);
+
+    expect(screen.getByText("2 个服务器")).toBeInTheDocument();
+    expect(screen.getByText("当前后端不支持该功能")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "测试 filesystem 的连接" }),
+    ).toBeDisabled();
+  });
+
+  it("keeps the shared MCP registry available regardless of the active backend capability", () => {
+    setFeatureEnabled("SharedLibrary", true);
+    useAppStore.setState({
+      backendInfo: {
+        protocolVersion: 1,
+        agentInfo: { name: "claude", version: "1.0.0" },
+        agentCapabilities: {},
+      } as never,
+      backendStatus: {
+        generation: 1,
+        activeId: "claude",
+        kind: "stdio",
+        state: "ready",
+      },
+    });
+    recordCapabilityProbe("tools", false);
+    render(<McpSettings />);
+
+    expect(screen.getByText("MCP 注册与后端授权")).toBeInTheDocument();
+    expect(screen.getByText("当前后端不支持该功能")).toBeInTheDocument();
   });
 
   it("shows an empty state when nothing matches", () => {
