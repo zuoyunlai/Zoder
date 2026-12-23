@@ -47,6 +47,8 @@ export type BackendProfile = {
    */
   builtin?: boolean;
   trusted?: boolean;
+  /** True when Zoder's model-provider page owns this backend's providers/keys. */
+  providerConfig?: boolean;
 };
 
 /** True for the goose backend that ships with Zoder. */
@@ -63,6 +65,19 @@ export function isTrustedBackend(profile: BackendProfile): boolean {
   if (profile.builtin === true) return true;
   if (typeof profile.trusted === "boolean") return profile.trusted;
   return Boolean(profile.trustedHash);
+}
+
+/**
+ * Whether Zoder's model-provider settings configure this backend's providers
+ * and API keys. External backends configure their own providers; only backends
+ * the list marks `providerConfig` (today the bundled goose backend) are managed
+ * from the model page. Falls back to the builtin flag for local profiles.
+ */
+export function hasManagedProviderConfig(profile: BackendProfile): boolean {
+  if (typeof profile.providerConfig === "boolean") {
+    return profile.providerConfig;
+  }
+  return profile.builtin === true;
 }
 
 /**

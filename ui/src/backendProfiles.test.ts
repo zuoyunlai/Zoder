@@ -4,6 +4,7 @@ import {
   backendLabel,
   backendProfileKey,
   describeBackendTarget,
+  hasManagedProviderConfig,
   isAcpBackendProfile,
   isBuiltinBackend,
   isTrustedBackend,
@@ -276,5 +277,29 @@ describe("backendProfileKey", () => {
     expect(
       backendLabel({ id: "claude", name: "Claude", transport: stdio }, t),
     ).toBe("Claude");
+  });
+
+  it("treats provider config as a backend flag rather than a bundled identity", () => {
+    expect(
+      hasManagedProviderConfig({
+        id: "bundled",
+        name: "goose",
+        transport: { kind: "bundled" },
+        builtin: true,
+        providerConfig: true,
+      }),
+    ).toBe(true);
+    expect(
+      hasManagedProviderConfig({
+        id: "claude",
+        name: "Claude",
+        transport: stdio,
+        providerConfig: false,
+      }),
+    ).toBe(false);
+    // A user profile without the flag does not inherit provider config by id.
+    expect(
+      hasManagedProviderConfig({ id: "bundled", name: "Mine", transport: stdio }),
+    ).toBe(false);
   });
 });

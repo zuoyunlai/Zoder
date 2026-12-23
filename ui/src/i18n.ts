@@ -571,6 +571,10 @@ const EN: Record<string, string> = {
   "模型供应商": "Model providers",
   "填入各提供商的 API 密钥即可使用其模型；保存后重启应用生效。":
     "Enter each provider's API key to use its models. Restart the app after saving.",
+  "这里的模型供应商与 API 密钥只作用于 {targets}。":
+    "The model providers and API keys here apply only to {targets}.",
+  "当前活动后端的模型与凭据由该后端自行配置，不受下方设置影响。":
+    "The active backend configures its own models and credentials; the settings below do not affect it.",
   "自定义": "Custom",
   "可用": "Available",
   "编辑 {name}": "Edit {name}",

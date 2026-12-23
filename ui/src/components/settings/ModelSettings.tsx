@@ -7,6 +7,13 @@ import {
 import { getPlatformCapabilities } from "../../platform/policy";
 import { Cpu, Pencil, Plus, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
+import { listBackends } from "../../backendAdmin";
+import {
+  backendLabel,
+  hasManagedProviderConfig,
+  type BackendProfile,
+} from "../../backendProfiles";
+import { useAppStore } from "../../state/store";
 
 interface ModelEntry {
   name: string;
@@ -95,7 +102,9 @@ function draftFrom(provider: ProviderSummary): Draft {
 
 export function ModelSettings() {
   const t = useT();
+  const activeBackend = useAppStore((state) => state.backendStatus);
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
+  const [backendProfiles, setBackendProfiles] = useState<BackendProfile[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -111,9 +120,12 @@ export function ModelSettings() {
     setLoading(true);
     setError(null);
     try {
-      setProviders(
-        await invoke<ProviderSummary[]>("list_model_providers"),
-      );
+      const [nextProviders, list] = await Promise.all([
+        invoke<ProviderSummary[]>("list_model_providers"),
+        listBackends().catch(() => null),
+      ]);
+      setProviders(nextProviders);
+      setBackendProfiles(list?.profiles ?? []);
     } catch (loadError) {
       setError(
         loadError instanceof Error ? loadError.message : String(loadError),
@@ -134,6 +146,37 @@ export function ModelSettings() {
       </p>
     );
   }
+
+  // Provider config is a capability of the backends that declare it in
+  // `backend_list` (`providerConfig`), not of a hardcoded backend id.
+  const managedProfiles = backendProfiles.filter(hasManagedProviderConfig);
+  const managedTargets =
+    managedProfiles.length > 0
+      ? managedProfiles.map((profile) => backendLabel(profile, t)).join(" / ")
+      : t("内置 goose");
+  const activeManagesProviders =
+    activeBackend === null ||
+    managedProfiles.some((profile) => profile.id === activeBackend.activeId);
+  const scopeNotices = (
+    <>
+      <p
+        role="note"
+        className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+      >
+        {t("这里的模型供应商与 API 密钥只作用于 {targets}。", {
+          targets: managedTargets,
+        })}
+      </p>
+      {!activeManagesProviders ? (
+        <p
+          role="note"
+          className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+        >
+          {t("当前活动后端的模型与凭据由该后端自行配置，不受下方设置影响。")}
+        </p>
+      ) : null}
+    </>
+  );
 
   function startEdit(provider: ProviderSummary) {
     setEditing({
@@ -334,6 +377,8 @@ export function ModelSettings() {
             {draft.displayName || (originalId ? originalId : t("新建模型供应商"))}
           </h3>
         </div>
+
+        {scopeNotices}
 
         <div className="grid gap-3 md:grid-cols-2">
           <label className="text-sm">
@@ -626,6 +671,8 @@ export function ModelSettings() {
           {t("填入各提供商的 API 密钥即可使用其模型；保存后重启应用生效。")}
         </p>
       </div>
+
+      {scopeNotices}
 
       {loading ? (
         <p className="text-xs text-muted-foreground">{t("加载中…")}</p>

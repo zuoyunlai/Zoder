@@ -533,6 +533,9 @@ pub struct BackendListEntry {
     /// True when no confirmation is needed: the bundled backend, or a profile
     /// whose stored trusted hash vouches for its current target.
     pub trusted: bool,
+    /// True when Zoder's model-provider page owns this backend's providers and
+    /// API keys. External backends keep their own provider configuration.
+    pub provider_config: bool,
 }
 
 impl BackendListEntry {
@@ -550,6 +553,7 @@ impl BackendListEntry {
             trusted: trusted_hash.is_some(),
             trusted_hash,
             builtin: false,
+            provider_config: false,
         }
     }
 
@@ -562,6 +566,7 @@ impl BackendListEntry {
             trusted_hash: None,
             builtin: true,
             trusted: true,
+            provider_config: true,
         }
     }
 }
@@ -3658,6 +3663,7 @@ mod tests {
         let bundled = &view.profiles[0];
         assert!(bundled.builtin);
         assert!(bundled.trusted);
+        assert!(bundled.provider_config);
         assert_eq!(bundled.name, "goose");
         assert_eq!(bundled.trusted_hash, None);
         assert!(matches!(bundled.transport, BackendTransport::Bundled));
@@ -3665,11 +3671,13 @@ mod tests {
         let local = &view.profiles[1];
         assert!(!local.builtin);
         assert!(local.trusted);
+        assert!(!local.provider_config);
         assert_eq!(local.trusted_hash.as_deref(), Some("abc123"));
 
         let pending = &view.profiles[2];
         assert!(!pending.builtin);
         assert!(!pending.trusted);
+        assert!(!pending.provider_config);
         assert_eq!(pending.trusted_hash, None);
     }
 

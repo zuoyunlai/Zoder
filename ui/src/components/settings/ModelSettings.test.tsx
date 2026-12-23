@@ -13,6 +13,22 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invoke(...args),
 }));
 
+const { backendState } = vi.hoisted(() => ({
+  backendState: {
+    backendStatus: null as null | {
+      generation: number;
+      activeId: string;
+      kind: string;
+      state: "starting" | "ready" | "error";
+    },
+  },
+}));
+vi.mock("../../state/store", () => {
+  const useAppStore = (selector: (state: typeof backendState) => unknown) =>
+    selector(backendState);
+  return { useAppStore };
+});
+
 import { ModelSettings } from "./ModelSettings";
 
 const deepseek = {
@@ -47,16 +63,81 @@ const openrouter = {
 
 describe("ModelSettings", () => {
   beforeEach(() => {
+    backendState.backendStatus = null;
     invoke.mockReset();
     invoke.mockImplementation((command: string) => {
       if (command === "list_model_providers") {
         return Promise.resolve([deepseek, openrouter]);
+      }
+      if (command === "backend_list") {
+        return Promise.resolve({
+          version: 1,
+          activeId: "bundled",
+          profiles: [
+            {
+              id: "bundled",
+              name: "goose",
+              transport: { kind: "bundled" },
+              trustedHash: null,
+              builtin: true,
+              trusted: true,
+              providerConfig: true,
+            },
+            {
+              id: "claude",
+              name: "Claude Code",
+              transport: {
+                kind: "stdio",
+                command: "claude",
+                args: [],
+                cwd: "",
+                envNames: [],
+              },
+              trustedHash: "confirmed",
+              builtin: false,
+              trusted: true,
+              providerConfig: false,
+            },
+          ],
+        });
       }
       return Promise.resolve(undefined);
     });
   });
 
   afterEach(cleanup);
+
+  it("states which backends the model provider settings apply to", async () => {
+    render(<ModelSettings />);
+
+    expect(
+      await screen.findByText("这里的模型供应商与 API 密钥只作用于 内置 goose。"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "当前活动后端的模型与凭据由该后端自行配置，不受下方设置影响。",
+      ),
+    ).toBeNull();
+  });
+
+  it("warns when the active backend configures its own providers", async () => {
+    backendState.backendStatus = {
+      generation: 1,
+      activeId: "claude",
+      kind: "stdio",
+      state: "ready",
+    };
+    render(<ModelSettings />);
+
+    expect(
+      await screen.findByText(
+        "当前活动后端的模型与凭据由该后端自行配置，不受下方设置影响。",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("这里的模型供应商与 API 密钥只作用于 内置 goose。"),
+    ).toBeInTheDocument();
+  });
 
   it("lists providers and opens the editor", async () => {
     render(<ModelSettings />);
