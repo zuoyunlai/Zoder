@@ -389,14 +389,17 @@ fn build_index_until(root: &Path, cancelled: impl Fn() -> bool) -> io::Result<Op
         let Some(language) = language_for_path(&path.to_string_lossy()) else {
             continue;
         };
-        let Ok(metadata) = entry.metadata() else {
+        let Ok(file) = crate::platform::open_file_within(path, &root) else {
+            continue;
+        };
+        let Ok(metadata) = file.metadata() else {
             continue;
         };
         if metadata.len() == 0 || metadata.len() > MAX_INDEX_FILE_BYTES {
             continue;
         }
         let Ok(crate::fsutil::CappedRead::Loaded(bytes)) =
-            crate::fsutil::read_capped(path, MAX_INDEX_FILE_BYTES as usize)
+            crate::fsutil::read_open_file_capped(file, MAX_INDEX_FILE_BYTES as usize)
         else {
             continue;
         };

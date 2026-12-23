@@ -21,12 +21,7 @@ pub(crate) enum CappedRead {
     Loaded(Vec<u8>),
 }
 
-pub(crate) fn read_capped(path: &Path, max_bytes: usize) -> io::Result<CappedRead> {
-    let file = match File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(CappedRead::Missing),
-        Err(error) => return Err(error),
-    };
+pub(crate) fn read_open_file_capped(file: File, max_bytes: usize) -> io::Result<CappedRead> {
     let expected = file
         .metadata()
         .ok()
@@ -39,6 +34,15 @@ pub(crate) fn read_capped(path: &Path, max_bytes: usize) -> io::Result<CappedRea
         return Ok(CappedRead::TooLarge);
     }
     Ok(CappedRead::Loaded(bytes))
+}
+
+pub(crate) fn read_capped(path: &Path, max_bytes: usize) -> io::Result<CappedRead> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(CappedRead::Missing),
+        Err(error) => return Err(error),
+    };
+    read_open_file_capped(file, max_bytes)
 }
 
 /// Returns the canonical path of `path` when it is a regular file (not a

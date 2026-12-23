@@ -793,7 +793,11 @@ fn diagnose(
         state,
         file: file.clone(),
     };
-    let metadata = std::fs::metadata(&file).map_err(|error| error.to_string())?;
+    let handle = match crate::platform::open_file_within(&file, &root) {
+        Ok(handle) => handle,
+        Err(_) => return Ok(unavailable()),
+    };
+    let metadata = handle.metadata().map_err(|error| error.to_string())?;
     if !metadata.is_file() || metadata.len() > MAX_SOURCE_BYTES {
         return Ok(unavailable());
     }
@@ -809,7 +813,7 @@ fn diagnose(
             return Ok(cached);
         }
     }
-    let bytes = match crate::fsutil::read_capped(&file, MAX_SOURCE_BYTES as usize) {
+    let bytes = match crate::fsutil::read_open_file_capped(handle, MAX_SOURCE_BYTES as usize) {
         Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
         Ok(crate::fsutil::CappedRead::TooLarge | crate::fsutil::CappedRead::Missing) => {
             return Ok(unavailable())
