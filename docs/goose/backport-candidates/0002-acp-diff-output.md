@@ -101,7 +101,12 @@ test result: FAILED. 2130 passed; 38 failed; 0 ignored; 0 measured; 0 filtered o
 `SECRET_ENV` 仅命中 1 次 `TRUST`，出现在补丁上下文行 `TRUSTED_TOOL_UPDATE_META_KEY`（上游既有
 常量），不是补丁引入的语义。未依赖任何前置 Zoder 补丁。
 
-## 上游提案草案（issue / PR 描述草稿，尚未发布）
+## 已发布的上游 issue（2026-12-25）
+
+- issue：[#14541 ACP: emit ToolCallContent::Diff for developer__write and developer__edit results](https://github.com/aaif-goose/goose/issues/14541)
+- 发布文本按 goose 的 feature request 模板从下方草案改写（问题/期望结果/可能方案/额外上下文），不含代码级实现细节；草案原文保留于下。
+
+### 原草案（发布前，PR 描述体）
 
 > **Title:** feat(acp): emit `ToolCallContent::Diff` for `developer__write` / `developer__edit`
 >

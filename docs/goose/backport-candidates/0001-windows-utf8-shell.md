@@ -104,7 +104,12 @@ test result: FAILED. 2130 passed; 38 failed; 0 ignored; 0 measured; 0 filtered o
 `SECRET_ENV` 命中 0 次；未依赖任何前置 Zoder 补丁（在纯净 `v1.62.0` 上可直接应用与测试）。
 `GOOSE_SHELL` 等命名出现在补丁上下文里，但属上游既有代码，补丁本身未引入环境变量。
 
-## 上游提案草案（issue / PR 描述草稿，尚未发布）
+## 已发布的上游 issue（2026-12-25）
+
+- issue：[#14540 Windows: developer__shell mangles non-ASCII output and file contents under the system code page](https://github.com/aaif-goose/goose/issues/14540)
+- 发布文本按 goose 的 bug report 模板从下方草案改写为问题导向（现象/复现/期望/环境/额外上下文），删去代码级实现细节；草案原文保留于下。
+
+### 原草案（发布前，PR 描述体）
 
 > **Title:** fix(shell): force UTF-8 for PowerShell and cmd on Windows
 >

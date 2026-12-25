@@ -61,9 +61,9 @@ provider 路径丢失、项目设置可关闭用户 hook 插件）。
 
 | 编号 | 补丁 | 触及文件（缩写，最多 3 个） | 分类 | 上游 issue/PR | 上游已合并 | 回推价值 | 决策 |
 |---|---|---|---|---|---|---|---|
-| 0001 | `0001-windows-utf8-shell.patch` | `agents/platform_extensions/developer/shell.rs` | 通用 | unknown | unknown | 高 | 试点回推：PowerShell/cmd 预置 UTF-8，`cfg(windows)` + 单测 |
-| 0002 | `0002-acp-diff-output.patch` | `acp/server/tool_calls/conversion.rs`、`agents/platform_extensions/developer/edit.rs` | 通用 | unknown | unknown | 高 | 试点回推：用 ACP 标准 `Diff` 与 MCP `structured_content`，无新增协议字段 |
-| 0003 | `0003-tool-argument-repair.patch` | `agents/state_machine/ops_toolcalling.rs`、`json.rs` | 通用 | unknown | unknown | 高 | 试点回推：尾逗号/弯引号/外层引号修复 + 单测 |
+| 0001 | `0001-windows-utf8-shell.patch` | `agents/platform_extensions/developer/shell.rs` | 通用 | [#14540](https://github.com/aaif-goose/goose/issues/14540) | unknown | 高 | 试点回推：PowerShell/cmd 预置 UTF-8，`cfg(windows)` + 单测；2026-12-25 已提交 issue |
+| 0002 | `0002-acp-diff-output.patch` | `acp/server/tool_calls/conversion.rs`、`agents/platform_extensions/developer/edit.rs` | 通用 | [#14541](https://github.com/aaif-goose/goose/issues/14541) | unknown | 高 | 试点回推：用 ACP 标准 `Diff` 与 MCP `structured_content`，无新增协议字段；2026-12-25 已提交 issue |
+| 0003 | `0003-tool-argument-repair.patch` | `agents/state_machine/ops_toolcalling.rs`、`json.rs` | 通用 | [#14542](https://github.com/aaif-goose/goose/issues/14542) | unknown | 高 | 试点回推：尾逗号/弯引号/外层引号修复 + 单测；2026-12-25 已提交 issue |
 | 0004 | `0004-capability-fallback.patch` | `agents/mod.rs`、`agents/reply_parts.rs`、`agents/state_machine/ops_toolcalling.rs`（+1） | 灰色 | unknown | unknown | 中 | 暂缓：引入 `capabilities.json` 文件约定与提示注入策略，需先与上游讨论形态 |
 | 0005 | ~~`0005-acp-tauri-origin.patch`~~（已删） | `acp/transport/mod.rs` | 已外移 | — | — | — | 2026-12-25 外移到 Zoder 桥：`acp_bridge/ws_protocol.rs::rewrite_head` 在转发内置 sidecar 握手时丢弃 `Origin`；原补丁硬编码 `tauri.localhost` 白名单已不存在 |
 | 0006 | `0006-command-policy.patch` | `agents/services.rs`、`agents/state_machine/tool_approval.rs`、`permission/command_policy.rs`（+4） | 灰色 | #11399 | unknown | 高 | **上游正在实现同构能力**（#11399 OPEN，维护者已定“原生规则 + 每会话固定快照 + 缺策略即阻断”）；我方补丁是该能力的先行实现，按上游讨论对齐后提交价值最高 |
@@ -255,6 +255,11 @@ provider 路径丢失、项目设置可关闭用户 hook 插件）。
     结论是**不另开 PR**，**已在 #11684 下发布**“审批等待在传输终止时的最小可验证行为”与两个回归用例：[#11684 issuecomment-8057530538](https://github.com/aaif-goose/goose/issues/11684#issuecomment-8057530538)。
   - `efs-rename-fallback-cluster.md`：0010/0033/0035/0036/0038 五补丁合并提案，上游无对应线程；
     0010/0033/0036/0038 可直接应用（含 v1.64.0），0035 依赖 0006 不能随簇提。**已作为新 issue 提交**：[aaif-goose/goose#14534](https://github.com/aaif-goose/goose/issues/14534)。
+- 2026-12-25 已把三个试点候选按 goose issue 模板提交为 issue（问题导向、不含代码级实现细节）：
+  [#14540](https://github.com/aaif-goose/goose/issues/14540)（0001 Windows UTF-8 外壳，bug report）、
+  [#14541](https://github.com/aaif-goose/goose/issues/14541)（0002 ACP Diff 输出，feature request）、
+  [#14542](https://github.com/aaif-goose/goose/issues/14542)（0003 工具参数修复，feature request）。
+  按上游贡献指南先建 issue、进入 Ready 前不提 PR；证据与发布正文见各自 `backport-candidates` 文档。
 - 候选被上游拒收时，回到“灰色”并写明拒收理由与上游链接，同时把该候选说明标注为已撤回。
 
 ### 归属与触发

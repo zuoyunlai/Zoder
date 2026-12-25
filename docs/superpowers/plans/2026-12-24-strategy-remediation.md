@@ -127,7 +127,7 @@
 - **R3-1**：完成。新增 `patches/goose/LEDGER.md`，77 个补丁全覆盖（A 5 / D 5 / C 6 / H 21 / K 15 / P 9 / M 5 / S 11 = 77），包含分类口径、去向、候选迁移顺序、上游候选（0001/0011/0047/0072/0074）与回滚方式；`patches/goose/README.md` 已链接。
 - **R3-2**：完成（显示/转录面）。新增 `redaction::redact_if_secret`（低成本预筛 + 正则）与 `acp_bridge/ws_protocol.rs::{redact_server_payload, ServerFrameRedactor, pump_server_frames_redacted}`，覆盖内置 sidecar（`relay_server_frames`）、stdio 子进程（`pump_child_lines`）、远端明文 WebSocket（`pump_server_frames_redacted`）与 TLS WebSocket（`pump_tls_downstream` 的 `ServerFrameRedactor`，保留控制帧与拆帧边界），并补单测。**未完成**：桥内审批策略提示/阻断（R3-3）、跨后端命令策略/信任注入无等价实现；脱敏仅覆盖进入 UI/转录的内容，不撤回已进入外部模型上下文的内容。
 - **R3-3**：完成非阻断提示。新增 `apps/desktop/src-tauri/src/bridge_policy.rs`，对上游 `session/request_permission` 的 shell 类工具调用做保守高危模式识别（rm/format/msiexec/cscript 等、`git push --force`、`git reset --hard`、`git clean -f`、`find -exec` 等），向 `params._meta.zoder.bridgePolicy` 注入 `{level:"warning", reason:"destructive-command", matched}`（保留既有 `_meta.zoder` 字段）；`transform_server_payload` 统一做脱敏+策略标注，覆盖全部上游路径。UI 解析并在 PermissionDialog 显示非阻断提示（`bridgePolicyNotice.ts` + 测试）。**不做阻断**：外部后端没有等价的策略确认路径，误伤会剥夺用户批准合法命令的能力；阻断式策略留待后续评估。规格/台账/兼容基线已同步。
-- **R3-4（未做）**：上游 PR/issue需要 GitHub 账号与上游仓库权限；候选清单已记录在台账，本轮未提交。
+- **R3-4（部分完成）**：2026-12-25 已把 0001/0002/0003 按 goose issue 模板提交为 #14540 / #14541 / #14542（问题导向，无代码细节）；其余候选记录在 `docs/goose/upstream-triage.md`，尚未提交。
 - **R3-5**：完成。`docs/compatibility/acp-backends.md` 新增 §11「桥层安全与观测基线」，记录桥保障、显示面脱敏范围与未覆盖项、三类保护矩阵事实与尚未桥层化项。
 
 ### 2026-12-24 · R4（实现完成主体；规格保持草稿）

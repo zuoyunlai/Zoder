@@ -127,7 +127,12 @@ test result: FAILED. 2130 passed; 38 failed; 0 ignored; 0 measured; 0 filtered o
 `SECRET_ENV` 命中 0 次；两个文件都是上游既有文件，未依赖任何前置 Zoder 补丁（在纯净的
 `v1.62.0` 检出上可直接应用并测试）。
 
-## 上游提案草案（issue / PR 描述草稿，尚未发布）
+## 已发布的上游 issue（2026-12-25）
+
+- issue：[#14542 safely_parse_json: recover from trailing commas, smart quotes and outer quoting in tool arguments](https://github.com/aaif-goose/goose/issues/14542)
+- 发布文本按 goose 的 feature request 模板从下方草案改写（问题/期望结果/可能方案/额外上下文），不含代码级实现细节；草案原文保留于下。
+
+### 原草案（发布前，PR 描述体）
 
 > **Title:** `safely_parse_json`: recover from trailing commas, smart quotes and outer quoting in tool arguments
 >
