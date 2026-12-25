@@ -15,7 +15,7 @@ paths:
 ## sidecar
 
 - sidecar 启动前移除注入的密钥环境变量；不要绕过这一步。
-- 就绪探测走带 `X-Secret-Key` 的 `/ready`。
+- 就绪探测走上游既有的鉴权路由 `/mcp-app-proxy?secret=<token>`：返回 200 且页面含 `MCP App Sandbox` 才算就绪（不再依赖已移除的 0040 `/ready` 补丁）。
 - `ZODER_GOOSE_BIN` 只在调试构建生效，发布构建不得读取。
 - 不要覆盖正在运行的二进制；构建脚本用临时文件 + 原子替换。
 

@@ -175,7 +175,7 @@ describe("multi-runtime connection pool", () => {
           return {
             messageId: input.messageId,
             parentThreadId: "p-beta",
-            body: "[system] child done",
+            body: "委派任务回报（来源：子线程 child，任务 t1，结果 succeeded）\n> child done",
             deliveryState: `claimed:${input.mode}`,
           };
         }
@@ -197,7 +197,7 @@ describe("multi-runtime connection pool", () => {
         {
           messageId: "w1",
           parentThreadId: "p-beta",
-          body: "[system] child done",
+          body: "委派任务回报（来源：子线程 child，任务 t1，结果 succeeded）\n> child done",
           deliveryState: "pending",
         },
       ],
@@ -218,7 +218,7 @@ describe("multi-runtime connection pool", () => {
     const beta = forBackend("beta");
     const alpha = forBackend("alpha");
     expect(beta?.prompts).toEqual([
-      { sessionId: "beta-session", text: "[system] child done" },
+      { sessionId: "beta-session", text: "委派任务回报（来源：子线程 child，任务 t1，结果 succeeded）\n> child done" },
     ]);
     expect(alpha?.prompts).toEqual([]);
     expect(commands("orchestration_ack_wake")).toContainEqual([
@@ -265,7 +265,7 @@ describe("multi-runtime connection pool", () => {
         {
           messageId: "w1",
           parentThreadId: "p-beta",
-          body: "[system] child done",
+          body: "委派任务回报（来源：子线程 child，任务 t1，结果 succeeded）\n> child done",
           deliveryState: "pending",
         },
       ],

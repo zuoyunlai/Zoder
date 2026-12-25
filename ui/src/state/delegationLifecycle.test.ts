@@ -126,7 +126,7 @@ describe("delegation lifecycle store wiring", () => {
         return {
           messageId: input.messageId,
           parentThreadId: "p1",
-          body: "[system] child done",
+          body: "委派任务回报（来源：子线程 child，任务 t1，结果 succeeded）\n> child done",
           deliveryState: `claimed:${input.mode}`,
         };
       }
@@ -145,7 +145,7 @@ describe("delegation lifecycle store wiring", () => {
         {
           messageId: "w1",
           parentThreadId: "p1",
-          body: "[system] child done",
+          body: "委派任务回报（来源：子线程 child，任务 t1，结果 succeeded）\n> child done",
           deliveryState: "pending",
         },
       ],
@@ -153,7 +153,7 @@ describe("delegation lifecycle store wiring", () => {
     );
 
     expect(connection.prompts).toEqual([
-      { sessionId: "s1", text: "[system] child done" },
+      { sessionId: "s1", text: "委派任务回报（来源：子线程 child，任务 t1，结果 succeeded）\n> child done" },
     ]);
     expect(commands("orchestration_claim_wake")[0]).toEqual([
       "orchestration_claim_wake",
@@ -181,7 +181,7 @@ describe("delegation lifecycle store wiring", () => {
         {
           messageId: "w1",
           parentThreadId: "p1",
-          body: "[system] child done",
+          body: "委派任务回报（来源：子线程 child，任务 t1，结果 succeeded）\n> child done",
           deliveryState: "pending",
         },
       ],
@@ -201,7 +201,7 @@ describe("delegation lifecycle store wiring", () => {
     connection.releasePrompt();
     await running;
     await vi.waitFor(() =>
-      expect(connection.prompts.some((entry) => entry.text.includes("[system] child done"))).toBe(true),
+      expect(connection.prompts.some((entry) => entry.text.includes("委派任务回报（来源：子线程 child，任务 t1，结果 succeeded）\n> child done"))).toBe(true),
     );
     expect(store.getState().queued).toBe(0);
   });

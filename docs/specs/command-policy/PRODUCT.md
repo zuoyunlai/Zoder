@@ -34,7 +34,10 @@
 - **FR-007**：工具级显式拒绝不得被 allow 规则覆盖；forbidden 与 prompt 可以继续收紧。
 - **FR-008**：“始终允许/拒绝”只学习非解释器前缀；解释器与复合命令不学习，绝不把整个 shell 工具写入永久放行。
 - **FR-009**：坏规则（未知决策、空前缀、超过上限的文件）必须逐条跳过或整体忽略，其余规则仍生效，进程不崩溃。
-- **FR-010**：内置 prompt 规则必须覆盖删除、磁盘、关机、注册表、强制重置与发布等高风险命令。
+- **FR-010**：内置 prompt 规则必须覆盖删除、磁盘、关机、注册表、强制重置、发布、脚本宿主与安装器等高风险命令，包括 PowerShell 的删除别名与 Git 的等价丢弃/强推写法。
+- **FR-011**：prompt 与 forbidden 规则必须在整条命令的任意 token 位置匹配（危险意图可藏在包装命令中，如 `find . -exec rm {} +`）；allow 规则只锚定首 token，学习到的 allow 不得因包装命令命中而放行。
+- **FR-012**：`git` 之后任意位置出现的 `-c` 配置覆盖（含 `-c<键>=<值>` 连写）与 `find` 的 `-exec`/`-execdir` 必须结构化命中 prompt，不受前缀形态限制。
+- **FR-013**：项目规则优先读取工作区 `.zoder/command_rules.yaml`；不存在时兼容读取 `.rustcode/command_rules.yaml`（旧目录名），两者都不存在时无项目规则。
 - **NFR-001**：规则文件单文件上限 64 KiB；项目规则每次求值读取，修改后立即生效。
 - **NFR-002**：不新增第三方依赖，使用已有的解析、序列化与文件锁库。
 
@@ -49,7 +52,10 @@
 - **AC-007**（FR-007）：工具级设为从不允许时，allow 规则不得放行。
 - **AC-008**（FR-008）：对 `powershell -Command ...` 或 `node -e ...` 选择始终允许，不写入任何规则，也不退化为整工具放行。
 - **AC-009**（FR-009）：含一条未知决策与一条合法规则的规则文件，合法规则仍生效；超过上限的文件被整体忽略。
-- **AC-010**（FR-010）：`rm`、`format`、`git reset --hard` 等命令命中内置 prompt 规则。
+- **AC-010**（FR-010）：`rm`、`format`、`git reset --hard`、`ri`、`cscript`、`msiexec`、`git restore .`、`git push --force` 等命令命中内置 prompt 规则。
+- **AC-013**（FR-011）：`find . -exec rm {} +` 命中 prompt；allow 规则 `cargo test` 不得因 `echo cargo test` 这类包装命中而放行。
+- **AC-014**（FR-012）：`git --no-pager -c core.pager=evil.cmd log` 命中 prompt；`find . -name x -execdir rm {} +` 命中 prompt。
+- **AC-015**（FR-013）：`.zoder/command_rules.yaml` 存在时被读取；仅存在 `.rustcode/command_rules.yaml` 时仍被读取。
 - **AC-011**（NFR-001）：修改项目规则文件后无需重启，下一次求值即采用新规则。
 - **AC-012**（NFR-002）：变更未新增第三方依赖。
 
@@ -62,12 +68,13 @@
 ## 不变量
 
 - 决策强度固定为 forbidden > prompt > allow。
-- 内置 prompt 规则是硬底线，用户 allow 不能覆盖同前缀的内置 prompt。
+- 内置 prompt 规则是硬底线，用户 allow 不能覆盖同前缀的内置 prompt；prompt/forbidden 的全位置匹配不因本条被 allow 抵消。
 - “始终允许/拒绝”不把整个 shell 工具写入永久放行。
 - 规则匹配只用于审批，不用于实际执行命令。
 
 ## 假设
 
 - 规则文件与权限配置文件位于同一配置目录。
-- 项目规则位于工作区下的 `.rustcode/` 目录。
+- 项目规则位于工作区下的 `.zoder/` 目录；`.rustcode/` 是 2026-12-24 之前的历史目录名，仅作兼容读取。
+- 前缀与结构化匹配是防误伤审批边界，不是隔离执行；完整绕过面（解释器内嵌、编码执行）由审批模式与快照兜底。
 - 内置原因文案沿用 sidecar 的英文，界面用本地化标签包裹。

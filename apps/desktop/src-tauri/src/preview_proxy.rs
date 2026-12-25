@@ -8,6 +8,9 @@ use std::time::Duration;
 
 const MAX_HEAD: usize = 32 * 1024;
 const MAX_BODY: usize = 8 * 1024 * 1024;
+/// Audit C4: bound for buffering the upstream response head before it is
+/// relayed.
+const MAX_UPSTREAM_HEAD: usize = 64 * 1024;
 const MAX_CONNECTIONS: usize = 16;
 const MAX_TICKETS: usize = 16;
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(10);
@@ -109,6 +112,7 @@ pub fn preview_open(
     preview: tauri::State<'_, PreviewState>,
     port: u16,
 ) -> Result<PreviewTarget, String> {
+    crate::features::require(crate::features::PREVIEW)?;
     use tauri::Manager;
 
     crate::workspace_scope::require_local_scope(&state)?;
@@ -199,15 +203,21 @@ pub fn preview_status(
     Ok(preview.last.lock().ok().and_then(|last| last.clone()))
 }
 
+/// Releases the preview proxy and the last target. Shared by the command and
+/// the Preview kill switch (audit S4).
+pub(crate) fn clear_preview_state(preview: &PreviewState) {
+    preview.proxy.clear();
+    if let Ok(mut last) = preview.last.lock() {
+        *last = None;
+    }
+}
+
 #[tauri::command]
 pub fn preview_close(preview: tauri::State<'_, PreviewState>) -> Result<(), String> {
     // R5 F3: unguarded on purpose -- closing the loopback listener takes no path, and
     // refusing it held the port open for the whole remote session while
     // `void closePreview()` in App.tsx turned the refusal into an unhandled rejection.
-    preview.proxy.clear();
-    if let Ok(mut last) = preview.last.lock() {
-        *last = None;
-    }
+    clear_preview_state(&preview);
     Ok(())
 }
 
@@ -266,14 +276,21 @@ fn handle_client(
     }
     upstream.flush()?;
 
-    let mut response = Vec::new();
+    // Audit C4: the whole response used to be buffered until EOF or the 10 s
+    // timeout, so streaming upstreams (SSE, chunked dev servers) hung the
+    // preview tab and WebSocket upgrades dead-ended. Relay the head, then
+    // stream the body chunk by chunk; upgrade requests are refused with 501
+    // instead of being swallowed.
     let mut buffer = [0u8; 8192];
+    let mut head: Vec<u8> = Vec::new();
     loop {
         match upstream.read(&mut buffer) {
             Ok(0) => break,
             Ok(read) => {
-                response.extend_from_slice(&buffer[..read]);
-                if response.len() > MAX_BODY {
+                head.extend_from_slice(&buffer[..read]);
+                if crate::local_http::find_header_end(&head).is_some()
+                    || head.len() > MAX_UPSTREAM_HEAD
+                {
                     break;
                 }
             }
@@ -288,7 +305,40 @@ fn handle_client(
             Err(error) => return Err(error),
         }
     }
-    client.write_all(&response)?;
+    let upgraded = head
+        .split(|byte| *byte == b'\n')
+        .next()
+        .map(|line| line.starts_with(b"HTTP/1.1 101") || line.starts_with(b"HTTP/1.0 101"))
+        .unwrap_or(false);
+    if upgraded {
+        return crate::local_http::respond_empty(&mut client, 501, "Not Implemented");
+    }
+    client.write_all(&head)?;
+    client.flush()?;
+
+    let mut total = head.len();
+    loop {
+        match upstream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                total += read;
+                if total > MAX_BODY {
+                    break;
+                }
+                client.write_all(&buffer[..read])?;
+                client.flush()?;
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                break;
+            }
+            Err(error) => return Err(error),
+        }
+    }
     client.flush()
 }
 

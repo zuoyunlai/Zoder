@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "contractVersion": "1.0.0",
+  "bridgeCapabilities": [
+    {
+      "id": "mcp-credential-bridge",
+      "layer": "bridge",
+      "label": "MCP 凭据在桥内解析且不写入日志",
+      "source": "bridge",
+      "guarantees": {
+        "full": "所有后端共享：MCP 凭据在桥内解析且不写入日志。"
+      }
+    },
+    {
+      "id": "method-audit",
+      "layer": "bridge",
+      "label": "方法级审计",
+      "source": "bridge",
+      "guarantees": {
+        "full": "所有后端共享：方法级审计只记录后端、方法名与时间。"
+      }
+    },
+    {
+      "id": "approval-routing",
+      "layer": "bridge",
+      "label": "按后端隔离的审批路由",
+      "source": "bridge",
+      "guarantees": {
+        "full": "所有后端共享：审批按后端与代际隔离并回传给发起请求的连接。"
+      }
+    },
+    {
+      "id": "zoder-mcp-grants",
+      "layer": "bridge",
+      "label": "Zoder MCP 授权",
+      "source": "bridge",
+      "guarantees": {
+        "full": "所有后端共享：Zoder MCP 按后端与一次性令牌显式授权。"
+      }
+    }
+  ],
+  "deepCapabilities": [
+    {
+      "id": "workspace-trust",
+      "layer": "deep",
+      "label": "工作区信任",
+      "source": "bundled-goose",
+      "guarantees": {
+        "full": "内置 goose 在会话创建时快照信任状态，并据此过滤 hints、技能、hooks、插件、MCP 与配方。",
+        "partial": "桥层只能提示工作区风险，不能阻止外部后端读取未信任工作区内容。",
+        "unavailable": "当前后端不提供工作区信任门禁。"
+      }
+    },
+    {
+      "id": "command-policy",
+      "layer": "deep",
+      "label": "命令策略",
+      "source": "bundled-goose",
+      "guarantees": {
+        "full": "内置 goose 在工具执行与审批前按 allow / prompt / forbidden 规则判定命令。",
+        "partial": "桥层只能对审批请求附加策略提示，不能拦截外部后端已放行的命令。",
+        "unavailable": "当前后端不提供命令策略。"
+      }
+    },
+    {
+      "id": "secret-hygiene",
+      "layer": "deep",
+      "label": "工具输出脱敏与密钥代理",
+      "source": "bundled-goose",
+      "guarantees": {
+        "full": "内置 goose 在工具输出进入模型上下文前脱敏，并从子进程环境清理注入的密钥、按需经密钥代理取用。",
+        "partial": "桥层对显示与落盘面脱敏并清理已知凭据位置；外部后端内的模型上下文与子进程环境不受保护。",
+        "unavailable": "当前后端不提供密钥清理与工具输出脱敏。"
+      }
+    },
+    {
+      "id": "claude-hooks",
+      "layer": "deep",
+      "label": "Claude hooks 兼容",
+      "source": "bundled-goose",
+      "guarantees": {
+        "full": "内置 goose 加载并执行 Claude Code settings/插件/技能/代理中的 hooks，支持 command、http、mcp_tool、prompt、agent 类型与完整生命周期事件。",
+        "unavailable": "当前后端不执行 Zoder 兼容的 Claude hooks。"
+      }
+    },
+    {
+      "id": "skill-agent-semantics",
+      "layer": "deep",
+      "label": "技能与代理语义",
+      "source": "bundled-goose",
+      "guarantees": {
+        "full": "内置 goose 执行技能与代理 frontmatter 的工具/模型/hooks/context fork/记忆/工作树隔离语义。",
+        "unavailable": "当前后端仅消费投影后的技能文件，不执行 Zoder 的技能与代理语义。"
+      }
+    },
+    {
+      "id": "acp-extensions",
+      "layer": "deep",
+      "label": "ACP 会话与界面扩展",
+      "source": "bundled-goose",
+      "guarantees": {
+        "full": "内置 goose 提供结构化 diff、工具 outcome、按消息 fork、重生成、建议问题、工具标题本地化与扩展列表等 Zoder 定制协议扩展。",
+        "partial": "桥层按标准 ACP 方法提供会话与审批的部分能力；Zoder 私有扩展仅内置 goose 完整提供。",
+        "unavailable": "当前后端不提供 Zoder 的 ACP 扩展。"
+      }
+    },
+    {
+      "id": "model-reliability",
+      "layer": "deep",
+      "label": "模型与供应商可靠性",
+      "source": "bundled-goose",
+      "guarantees": {
+        "full": "内置 goose 提供声明式 provider 超时/重试/退避、模型能力画像提示、工具参数修复与自动思考强度。",
+        "partial": "桥层仅透传模型错误并显示；参数修复、能力画像与 provider 重试不生效。",
+        "unavailable": "当前后端不提供模型可靠性增强。"
+      }
+    }
+  ]
+}

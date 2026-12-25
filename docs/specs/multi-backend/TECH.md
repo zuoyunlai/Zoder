@@ -35,6 +35,7 @@
 - 新增 `apps/desktop/src-tauri/src/thread_store.rs`：`threads.json` 位于应用数据目录，带版本号、大小上限与损坏备份/降级，经第 3 节的共享存储写入。记录 `ZoderThread { threadId, backendId, acpSessionId?, workspace, workspaceScope, hostId, title, relation, parentThreadId?, permissionMode?, isolation?, createdAt, updatedAt }`。
 - `ui/src/state/store.ts` 从单一 `connection`/`currentId` 改为 `connections: Map<backendId, AcpConnection>` + 按 `threadId` 的 transcript；选择器统一由线程解析后端；`backendScope()` 废弃。审批、elicitation、错误、用量项都带 `backendId`/`threadId`；`ui/src/state/attention.ts` 的条目增加归属字段。审批通过连接路由回发起方，不依赖当前线程。
 - 默认后端仍存 `backends.json` 的 `activeId`，新增独立命令 `backend_set_default(id)` 只改默认后端、不触发旧 `backend_select` 的清空语义；`MultiBackend` 关闭时行为等价今日单后端。
+- FR-019（2026-12-24 修订）：输入框「后端」下拉接 `backend_select`（真切换）。多后端并发开启时 `backend_select` 走 `switch_runtime_preserving_runtimes`，不再有旧清空语义，规格对“不得触发 backend_select”的顾虑只适用于单后端模式；同值选择由 UI 短路（`backend_select` 对相同 id 仍会重启运行时）。`backend_set_default` 保留在设置页，只写 `activeId` 不切运行时——启动路径按 `activeId` 决定启动哪个后端，因此重启应用后默认后端生效。
 - 停止语义：线程停止只发 `session/cancel`；父线程停止沿 `parentThreadId` 级联取消委派子线程。多后端并行扇出默认按后端各建线程并为每条线程创建独立 worktree（复用现有 worktree/会话分支能力，`docs/specs/session-branching/`），仅用户显式选择共享工作区时共用并提示并发修改风险（FR-016）。
 
 ### 3. 资产平面（FR-011、FR-012、FR-013）

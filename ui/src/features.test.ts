@@ -16,10 +16,15 @@ describe("feature flags", () => {
     expect(isFeatureEnabled("SymbolIndex")).toBe(true);
     expect(isFeatureEnabled("LspDiagnostics")).toBe(false);
     expect(isFeatureEnabled("LocalControl")).toBe(true);
-    // NFR-007: external backends stay hidden and inert until opted into.
-    expect(isFeatureEnabled("ExternalBackend")).toBe(false);
-    // NFR-007: remote workspace is hidden until opted into.
+    // differentiation-visibility FR-002: recommended differentiation switches
+    // are on by default so they are visible on a fresh install.
+    expect(isFeatureEnabled("ExternalBackend")).toBe(true);
+    expect(isFeatureEnabled("MultiBackend")).toBe(true);
+    expect(isFeatureEnabled("SharedLibrary")).toBe(true);
+    // Advanced and experimental switches stay off until opted into.
     expect(isFeatureEnabled("RemoteWorkspace")).toBe(false);
+    expect(isFeatureEnabled("ZoderMcp")).toBe(false);
+    expect(isFeatureEnabled("TerminalBackend")).toBe(false);
     expect(FEATURE_DEFINITIONS.length).toBeGreaterThan(0);
   });
 
@@ -30,21 +35,20 @@ describe("feature flags", () => {
     const stored = JSON.parse(
       localStorage.getItem("zoder.features") ?? "{}",
     );
-    expect(stored.version).toBe(1);
+    expect(stored.version).toBe(2);
     expect(stored.values.LocalControl).toBe(true);
 
     setFeatureEnabled("LocalControl", false);
     expect(isFeatureEnabled("LocalControl")).toBe(false);
   });
 
-  it("keeps multi-backend switches off by default and preserves data when toggled", () => {
-    // NFR-006: the four multi-backend feature switches default off.
-    for (const id of [
-      "MultiBackend",
-      "SharedLibrary",
-      "ZoderMcp",
-      "TerminalBackend",
-    ] as const) {
+  it("keeps multi-backend switches on by default and preserves data when toggled", () => {
+    // differentiation-visibility FR-002: recommended switches default on;
+    // ZoderMcp and TerminalBackend stay off.
+    for (const id of ["MultiBackend", "SharedLibrary"] as const) {
+      expect(isFeatureEnabled(id)).toBe(true);
+    }
+    for (const id of ["ZoderMcp", "TerminalBackend"] as const) {
       expect(isFeatureEnabled(id)).toBe(false);
     }
     // Toggling a switch off must not delete existing backend config, threads,

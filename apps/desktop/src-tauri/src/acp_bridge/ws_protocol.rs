@@ -3,6 +3,44 @@
 use super::*;
 use rand::RngCore;
 use sha1::{Digest, Sha1 as Sha1Hasher};
+use std::collections::HashSet;
+
+/// Records a server `session/request_permission` request whose answer has not
+/// arrived yet. The bundled-sidecar relay uses this set to decide whether a
+/// client disconnect must keep the sidecar tunnel open, so goose does not treat
+/// the still-pending permission as cancelled.
+fn note_server_permission_request(payload: &[u8], pending: &Mutex<HashSet<String>>) {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(payload) else {
+        return;
+    };
+    if value.get("method").and_then(serde_json::Value::as_str) != Some("session/request_permission")
+    {
+        return;
+    }
+    let Some(id) = value.get("id") else {
+        return;
+    };
+    if let Ok(mut set) = pending.lock() {
+        set.insert(id.to_string());
+    }
+}
+
+/// Removes a pending permission request once the client answers it (either a
+/// result or an error is an answer).
+pub(crate) fn note_client_permission_answer(payload: &str, pending: &Mutex<HashSet<String>>) {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
+        return;
+    };
+    if value.get("result").is_none() && value.get("error").is_none() {
+        return;
+    }
+    let Some(id) = value.get("id") else {
+        return;
+    };
+    if let Ok(mut set) = pending.lock() {
+        set.remove(&id.to_string());
+    }
+}
 
 /// Where one remote frame ends, for a relay that forwards raw bytes rather than
 /// whole frames. A WebSocket control frame may be injected between frames, but
@@ -106,9 +144,84 @@ impl ByteQueue {
     }
 }
 
-/// Raw byte relay of one direction of a plaintext tunnel, under the client
-/// writer's lock because the heartbeat pings share it.
-pub(crate) fn pump_raw<R: Read, W: Write>(
+/// Reassembles unmasked server→client WebSocket frames from arbitrary read
+/// chunks, applying display redaction to complete text frames (ADR 0008). The
+/// caller writes the returned frames under the client-writer lock and feeds
+/// each written frame to [`FrameBoundary`], so the heartbeat never lands inside
+/// a frame and incomplete frames are not forwarded early.
+#[derive(Default)]
+pub(crate) struct ServerFrameRedactor {
+    pending: Vec<u8>,
+}
+
+impl ServerFrameRedactor {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn feed(&mut self, data: &[u8]) -> io::Result<Vec<Vec<u8>>> {
+        const MAX_FRAME: u64 = 64 * 1024 * 1024;
+        self.pending.extend_from_slice(data);
+        let mut out = Vec::new();
+        loop {
+            if self.pending.len() < 2 {
+                break;
+            }
+            let first = self.pending[0];
+            let second = self.pending[1];
+            let opcode = first & 0x0f;
+            let fin = first & 0x80 != 0;
+            let length_code = second & 0x7f;
+            if second & 0x80 != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "masked server frame",
+                ));
+            }
+            let header_len = match length_code {
+                126 => 4,
+                127 => 10,
+                _ => 2,
+            };
+            if self.pending.len() < header_len {
+                break;
+            }
+            let payload_len: u64 = match length_code {
+                126 => u16::from_be_bytes([self.pending[2], self.pending[3]]) as u64,
+                127 => {
+                    u64::from_be_bytes(self.pending[2..10].try_into().expect("eight length bytes"))
+                }
+                short => short as u64,
+            };
+            if payload_len > MAX_FRAME {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "websocket frame too large",
+                ));
+            }
+            let total = header_len + payload_len as usize;
+            if self.pending.len() < total {
+                break;
+            }
+            let frame: Vec<u8> = self.pending.drain(..total).collect();
+            if opcode == 0x1 && fin {
+                if let Some(redacted) = transform_server_payload(&frame[header_len..]) {
+                    let mut encoded = Vec::with_capacity(redacted.len() + 10);
+                    write_server_text_frame(&mut encoded, &redacted)?;
+                    out.push(encoded);
+                    continue;
+                }
+            }
+            out.push(frame);
+        }
+        Ok(out)
+    }
+}
+
+/// Server→client relay for the plaintext remote upstream, redacting text
+/// frames while preserving control frames, under the client writer's lock
+/// because the heartbeat pings share it.
+pub(crate) fn pump_server_frames_redacted<R: Read, W: Write>(
     reader: &mut R,
     writer: &Mutex<W>,
     boundary: &Mutex<FrameBoundary>,
@@ -116,6 +229,7 @@ pub(crate) fn pump_raw<R: Read, W: Write>(
     stop: &AtomicBool,
 ) -> io::Result<()> {
     let mut buffer = [0u8; 8192];
+    let mut redactor = ServerFrameRedactor::new();
     loop {
         if stop.load(Ordering::SeqCst) {
             return Ok(());
@@ -137,16 +251,22 @@ pub(crate) fn pump_raw<R: Read, W: Write>(
             Err(_) if stop.load(Ordering::SeqCst) => return Ok(()),
             Err(error) => return Err(error),
         };
+        let frames = redactor.feed(&buffer[..read])?;
+        if frames.is_empty() {
+            continue;
+        }
         let mut guard = writer
             .lock()
             .map_err(|_| io::Error::other("client writer poisoned"))?;
-        guard.write_all(&buffer[..read])?;
-        guard.flush()?;
-        // Tracked under the writer's lock, which the ping thread also holds
-        // before it writes: a heartbeat never lands inside this frame.
-        if let Ok(mut boundary) = boundary.lock() {
-            boundary.feed(&buffer[..read]);
+        for frame in &frames {
+            guard.write_all(frame)?;
+            // Tracked under the writer's lock, which the ping thread also holds
+            // before it writes: a heartbeat never lands inside this frame.
+            if let Ok(mut boundary) = boundary.lock() {
+                boundary.feed(frame);
+            }
         }
+        guard.flush()?;
         drop(guard);
         if let Ok(mut last) = activity.lock() {
             *last = Instant::now();
@@ -375,10 +495,31 @@ pub(crate) fn write_server_control_frame(
     writer.write_all(payload)
 }
 
+/// Transforms one upstream text frame before it reaches the UI/transcript
+/// (ADR 0008 bridge baseline): secret-like tokens are masked, and a high-risk
+/// `session/request_permission` request gets a non-blocking
+/// `params._meta.zoder.bridgePolicy` warning. Returns `Some` only when the text
+/// changed, so plain frames keep the fast raw-copy path. Redaction can only
+/// protect the display and stored transcript; the external backend has already
+/// seen the payload internally.
+pub(crate) fn transform_server_payload(payload: &[u8]) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(payload).ok()?;
+    let redacted = crate::redaction::redact_if_secret(text);
+    if let Some(annotated) = crate::bridge_policy::annotate_permission_request(redacted.as_ref()) {
+        return Some(annotated.into_bytes());
+    }
+    match redacted {
+        std::borrow::Cow::Borrowed(_) => None,
+        std::borrow::Cow::Owned(redacted) => Some(redacted.into_bytes()),
+    }
+}
+
 pub(crate) fn relay_server_frames(
     mut reader: BufReader<TcpStream>,
     writer: Arc<Mutex<TcpStream>>,
     activity: Arc<Mutex<Instant>>,
+    pending_permissions: Option<Arc<Mutex<HashSet<String>>>>,
+    linger: Option<Arc<AtomicBool>>,
 ) -> io::Result<()> {
     const MAX_FRAME: u64 = 64 * 1024 * 1024;
     loop {
@@ -413,7 +554,23 @@ pub(crate) fn relay_server_frames(
         if opcode == 0x1 && fin {
             let mut payload = vec![0u8; payload_len as usize];
             reader.read_exact(&mut payload)?;
-            let lifted = std::str::from_utf8(&payload)
+            let redacted = transform_server_payload(&payload);
+            let effective = redacted.as_deref().unwrap_or(&payload);
+            if let Some(pending) = pending_permissions.as_deref() {
+                note_server_permission_request(effective, pending);
+            }
+            if linger
+                .as_deref()
+                .is_some_and(|flag| flag.load(Ordering::SeqCst))
+            {
+                // No client is attached; keep draining the sidecar so goose
+                // never blocks on a full socket while waiting for a reconnect.
+                if let Ok(mut last) = activity.lock() {
+                    *last = Instant::now();
+                }
+                continue;
+            }
+            let lifted = std::str::from_utf8(effective)
                 .ok()
                 .and_then(lift_subagent_task);
             let mut guard = writer
@@ -426,13 +583,33 @@ pub(crate) fn relay_server_frames(
                         write_server_text_frame(&mut *guard, native.as_bytes())?;
                     }
                 }
-                None => {
-                    guard.write_all(&header)?;
-                    guard.write_all(&payload)?;
-                }
+                None => match &redacted {
+                    Some(bytes) => write_server_text_frame(&mut *guard, bytes)?,
+                    None => {
+                        guard.write_all(&header)?;
+                        guard.write_all(&payload)?;
+                    }
+                },
             }
             guard.flush()?;
             drop(guard);
+        } else if linger
+            .as_deref()
+            .is_some_and(|flag| flag.load(Ordering::SeqCst))
+        {
+            let mut remaining = payload_len;
+            let mut buffer = [0u8; 8192];
+            while remaining > 0 {
+                let take = remaining.min(buffer.len() as u64) as usize;
+                let read = reader.read(&mut buffer[..take])?;
+                if read == 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "websocket frame truncated",
+                    ));
+                }
+                remaining -= read as u64;
+            }
         } else {
             let mut guard = writer
                 .lock()
@@ -917,10 +1094,12 @@ pub(crate) fn pump_child_lines<R: Read, W: Write>(
         }
         pending.drain(..start);
         for line in lines {
+            let redacted = transform_server_payload(&line);
+            let effective = redacted.as_deref().unwrap_or(&line);
             let mut guard = writer
                 .lock()
                 .map_err(|_| io::Error::other("client writer poisoned"))?;
-            write_server_text_frame(&mut *guard, &line)?;
+            write_server_text_frame(&mut *guard, effective)?;
             guard.flush()?;
             drop(guard);
             if let Ok(mut last) = activity.lock() {
@@ -1000,6 +1179,11 @@ pub(crate) fn rewrite_head(
         let lower = line.to_ascii_lowercase();
         if lower.starts_with("host:") {
             rewritten.push_str(&format!("Host: 127.0.0.1:{upstream_port}\r\n"));
+        } else if lower.starts_with("origin:") {
+            // The bridge is the real loopback client of the bundled sidecar.
+            // A WebView origin (tauri.localhost, dev server) belongs to the
+            // bridge hop only and must not reach goose's origin policy, so
+            // neither hop needs goose's Tauri-origin allowlist patch.
         } else if lower.starts_with("sec-websocket-protocol:") {
             let (_, value) = line.split_once(':').unwrap_or_default();
             let kept: Vec<&str> = value

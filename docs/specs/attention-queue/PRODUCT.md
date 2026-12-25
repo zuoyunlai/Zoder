@@ -36,7 +36,7 @@
 - **AC-001**（FR-001）：会话 A 运行中切到 B；A 请求审批时不被取消，注意力中心出现条目。
 - **AC-002**（FR-002）：从注意力中心点击 A，能看到并批准审批，A 继续运行。
 - **AC-003**（FR-003, NFR-002）：A 在后台完成时，窗口失焦则收到系统通知；窗口聚焦时不发通知。
-- **AC-004**（FR-001, NFR-001）：关闭应用/断线时，所有 pending 权限被取消，不产生未处理 Promise。
+- **AC-004**（FR-001, NFR-001）：关闭应用（桥停止）时，所有 pending 权限被取消，不产生未处理 Promise。内置 goose 的客户端在审批未应答时断线，Zoder 桥保持 sidecar 连接最多 10 分钟（`SIDECAR_LINGER_TIMEOUT`）；宽限期内重连并 `session/load` 会重放待审批，宽限期满仍无应答才由上游取消。
 - **AC-005**（FR-002, NFR-001）：会话结束后其待审批条目被移除；重新加载页面不恢复已结束会话的待审批。
 - **AC-006**（FR-004, FR-005）：单元测试覆盖非当前会话权限入队、切换后投影、连接关闭清理。
 
@@ -56,4 +56,9 @@
 ## 假设
 
 - 浏览器模式没有系统通知能力；通知调用静默跳过。
-- 断线重连后的审批重放由 goose 补丁 `0008` 提供；本地队列按请求标识去重。
+- 断线重连后的审批重放由 Zoder 桥提供：待审批未应答时桥不关闭 sidecar 连接、不透传 Close 帧，重连后 UI 的 `session/load` 触发上游 `resend_pending_tool_permissions`；不再有 goose 补丁 `0008`。宽限期 600s 内未重连则由桥关闭连接、goose 按上游行为取消。本地队列按请求标识去重。
+
+## 修订（2026-12-25，断线审批重放改由桥层实现）
+
+- 原先的 goose 补丁 `0008-pending-approval-replay` 已删除；改为在 `apps/desktop/src-tauri/src/acp_bridge.rs::relay_sidecar` 中：服务端发来 `session/request_permission` 时登记请求 id，客户端应答后移除；客户端断开而仍有未应答审批时，桥不向 sidecar 发送 FIN、不透传 Close 帧，继续读空服务端帧最多 `SIDECAR_LINGER_TIMEOUT`（600s），宽限期内重连的新连接经 `session/load` 收到上游重发的审批，作答后会话继续；宽限期满或桥停止则关闭 sidecar 连接，由 goose 按上游行为 `Permission::Cancel`。
+- 无待审批请求或断线时没有待应答审批的连接行为不变：客户端断开即关闭 sidecar 连接。

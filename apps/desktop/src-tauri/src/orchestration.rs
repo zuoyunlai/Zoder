@@ -20,6 +20,12 @@ pub const MAX_CONSECUTIVE_FAILURES: u32 = 3;
 const CORRUPT_PREFIX: &str = "orchestration.corrupt-";
 pub const CHANGED_EVENT: &str = "orchestration://changed";
 pub const MAX_WAKE_DELIVERY_ATTEMPTS: u32 = 3;
+/// Storage pruning bounds (audit S9): the orchestration file used to grow
+/// without limit, and once it passed the 1 MiB persist cap every write failed
+/// until the file was deleted by hand.
+const MAX_TASKS: usize = 100;
+const MAX_DISPATCHES: usize = 200;
+const MAX_MESSAGES: usize = 200;
 
 static APP_HANDLE: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
@@ -204,11 +210,175 @@ fn mutate<R>(
             if file.version != VERSION {
                 return Err(format!("编排状态版本 {} 不受支持", file.version));
             }
-            edit(file)
+            let value = edit(file)?;
+            prune_file(file);
+            Ok(value)
         },
     )??;
     notify_changed();
     Ok(result)
+}
+
+/// Drops settled history so the file stays well under the persist cap. Only
+/// terminal tasks (and the dispatches they own) and settled messages are
+/// removed: a dispatch a kept task still points at is never touched, so
+/// completion authority keeps resolving (audit S9).
+fn prune_file(file: &mut OrchestrationFile) {
+    if file.messages.len() > MAX_MESSAGES {
+        let overflow = file.messages.len() - MAX_MESSAGES;
+        let mut removed = 0usize;
+        file.messages.retain(|message| {
+            if removed >= overflow {
+                return true;
+            }
+            let settled = message
+                .delivery_state
+                .as_deref()
+                .map(|state| state != "pending")
+                .unwrap_or(true)
+                || message.answer.is_some();
+            if settled {
+                removed += 1;
+                false
+            } else {
+                true
+            }
+        });
+    }
+    if file.tasks.len() > MAX_TASKS {
+        let excess = file.tasks.len() - MAX_TASKS;
+        let mut dropped_ids: Vec<String> = Vec::new();
+        let mut removed = 0usize;
+        file.tasks.retain(|task| {
+            if removed >= excess {
+                return true;
+            }
+            let terminal = matches!(
+                task.status,
+                TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Blocked
+            );
+            if terminal {
+                removed += 1;
+                dropped_ids.push(task.task_id.clone());
+                false
+            } else {
+                true
+            }
+        });
+        if !dropped_ids.is_empty() {
+            file.dispatches
+                .retain(|dispatch| !dropped_ids.contains(&dispatch.task_id));
+        }
+    }
+    if file.dispatches.len() > MAX_DISPATCHES {
+        let overflow = file.dispatches.len() - MAX_DISPATCHES;
+        let mut removed = 0usize;
+        let pinned: std::collections::HashSet<&str> = file
+            .tasks
+            .iter()
+            .filter_map(|task| task.current_dispatch_id.as_deref())
+            .collect();
+        file.dispatches.retain(|dispatch| {
+            if removed >= overflow {
+                return true;
+            }
+            if pinned.contains(dispatch.dispatch_id.as_str()) {
+                return true;
+            }
+            if dispatch.outcome.is_some() {
+                removed += 1;
+                return false;
+            }
+            true
+        });
+    }
+}
+
+/// Audit S8: creates the task, marks it ready and dispatches it in one
+/// persisted mutation. The previous three-step flow left a permanent `ready`
+/// orphan (counted against `max_concurrency`, never garbage collected) when
+/// `dispatch_task` failed after `mark_ready` had already landed.
+#[allow(clippy::too_many_arguments)]
+pub fn create_dispatched_task(
+    root: &Path,
+    task_id: &str,
+    spec: &str,
+    parent_thread_id: Option<String>,
+    dispatch_id: &str,
+    backend_id: &str,
+    thread_id: &str,
+    idempotency_key: &str,
+    requested: Option<String>,
+    effective: Option<String>,
+    now: &str,
+) -> Result<Dispatch, String> {
+    if !valid_id(task_id) {
+        return Err("taskId 不合法".to_string());
+    }
+    if spec.trim().is_empty() {
+        return Err("任务描述不能为空".to_string());
+    }
+    if !valid_id(dispatch_id) || !valid_id(backend_id) {
+        return Err("dispatch 标识不合法".to_string());
+    }
+    if idempotency_key.trim().is_empty() {
+        return Err("缺少幂等键".to_string());
+    }
+    let task = Task {
+        task_id: task_id.to_string(),
+        spec: spec.to_string(),
+        status: TaskStatus::Pending,
+        result: None,
+        blocked_reason: None,
+        failure_reason: None,
+        parent_thread_id,
+        consecutive_failures: 0,
+        current_dispatch_id: None,
+        created_at: now.to_string(),
+        updated_at: now.to_string(),
+    };
+    mutate(root, |file| {
+        if file.tasks.iter().any(|task| task.task_id == task_id) {
+            return Err(format!("任务已存在：{task_id}"));
+        }
+        if file
+            .dispatches
+            .iter()
+            .any(|dispatch| dispatch.dispatch_id == dispatch_id)
+        {
+            return Err(format!("重复的 dispatchId：{dispatch_id}"));
+        }
+        if file.dispatches.iter().any(|dispatch| {
+            dispatch.task_id == task_id && dispatch.idempotency_key == idempotency_key
+        }) {
+            return Err("重复的幂等键".to_string());
+        }
+        let dispatch_count = file
+            .dispatches
+            .iter()
+            .filter(|dispatch| dispatch.task_id == task_id)
+            .count();
+        let mut task = task.clone();
+        task.status = TaskStatus::Dispatched;
+        task.current_dispatch_id = Some(dispatch_id.to_string());
+        task.updated_at = now.to_string();
+        let dispatch = Dispatch {
+            dispatch_id: dispatch_id.to_string(),
+            task_id: task_id.to_string(),
+            backend_id: backend_id.to_string(),
+            thread_id: thread_id.to_string(),
+            attempt: dispatch_count as u32 + 1,
+            idempotency_key: idempotency_key.to_string(),
+            requested,
+            effective,
+            outcome: None,
+            delivery_state: None,
+            delivery_attempts: None,
+        };
+        file.tasks.push(task);
+        file.dispatches.push(dispatch.clone());
+        Ok(dispatch)
+    })
 }
 
 fn valid_id(value: &str) -> bool {

@@ -2,7 +2,9 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for the Zoder main window",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:default",
     "window-state:default",
@@ -93,6 +95,11 @@
     "allow-stop-skill-probe",
     "allow-list-claude-agents",
     "allow-validate-workspace",
+    "allow-workspace-set-active",
+    "allow-prepare-example-workspace",
+    "allow-team-assets-export",
+    "allow-team-assets-import-plan",
+    "allow-team-assets-import-apply",
     "allow-create-workspace",
     "allow-list-workspace-dir",
     "allow-search-workspace-files",
@@ -132,6 +139,7 @@
     "allow-notify-turn-done",
     "allow-set-window-title",
     "allow-check-update",
+    "allow-fetch-theme-url",
     "allow-install-update",
     "allow-backend-save",
     "allow-backend-delete",
@@ -184,7 +192,6 @@
     "allow-mcp-oauth-complete-paste",
     "allow-mcp-oauth-status",
     "allow-mcp-oauth-refresh",
-    "allow-mcp-oauth-ensure-token",
     "allow-mcp-oauth-sign-out",
     "allow-orchestration-list",
     "allow-orchestration-policy-get",

@@ -131,6 +131,7 @@ describe("FeatureSettings", () => {
   });
 
   it("turns external backends on without touching the runtime", async () => {
+    setFeatureEnabled("ExternalBackend", false);
     render(<FeatureSettings />);
 
     fireEvent.click(screen.getByRole("checkbox", { name: "外部 ACP 后端" }));
@@ -143,6 +144,28 @@ describe("FeatureSettings", () => {
     );
     const commands = invokeMock.mock.calls.map(([command]) => command);
     expect(commands).not.toContain("backend_select");
+  });
+
+  it("groups switches into recommended, advanced and experimental", () => {
+    render(<FeatureSettings />);
+
+    expect(
+      screen.getByRole("region", { name: "推荐" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "高级" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "实验" })).toBeInTheDocument();
+    // Recommended switches are on by default; experimental stays off.
+    expect(
+      screen.getByRole("checkbox", { name: "多后端并发" }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "终端托管后端" }),
+    ).not.toBeChecked();
+    expect(
+      screen.getAllByText(
+        "立即生效；开启后仍受工作区信任、命令审批与密钥规则约束。",
+      ).length,
+    ).toBe(FEATURE_DEFINITIONS.length);
   });
 
   it("shows an error when the backend feature sync fails", async () => {

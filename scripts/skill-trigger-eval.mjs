@@ -813,13 +813,13 @@ async function waitForEngine(port, token, timeoutMs) {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 1000);
-      const response = await fetch(`http://127.0.0.1:${port}/ready`, {
-        headers: { "X-Secret-Key": token },
-        signal: controller.signal,
-      });
+      const response = await fetch(
+        `http://127.0.0.1:${port}/mcp-app-proxy?secret=${encodeURIComponent(token)}`,
+        { signal: controller.signal },
+      );
       clearTimeout(timer);
       const text = await response.text();
-      if (response.ok && text.includes("ok")) return true;
+      if (response.ok && text.includes("MCP App Sandbox")) return true;
     } catch {
       // engine not listening yet
     }

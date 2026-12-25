@@ -99,6 +99,15 @@ pub fn prepare_workspace_html(
     relative: String,
 ) -> Result<String, String> {
     crate::workspace_scope::require_local_scope(&backend)?;
+    // Audit §7.1 / workspace-trust FR-011: HTML preview executes workspace
+    // scripts inside a sandboxed iframe, so an untrusted workspace is refused
+    // before the entry path is resolved or the preview server is touched.
+    crate::workspace_trust::require_trusted(
+        &backend.home,
+        &workspace,
+        "预览会执行脚本的工作区 HTML",
+    )?;
+    crate::workspace::require_active_workspace(&backend, &workspace)?;
     let entry =
         resolve_html_path(Path::new(&workspace), &relative).map_err(|error| error.to_string())?;
 

@@ -105,6 +105,12 @@ export function ElicitationDialog({
   const [values, setValues] = useState<Record<string, unknown>>(() =>
     initialValues(schema),
   );
+  // Audit C14: the dialog is reused for the next queued request; without a
+  // reset, the previous form's answers pre-filled a different elicitation.
+  useEffect(() => {
+    setValues(initialValues(schema));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- schema derives from request
+  }, [request]);
 
   useEffect(() => {
     openerRef.current =

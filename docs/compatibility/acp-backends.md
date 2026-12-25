@@ -3,7 +3,7 @@
 - 代码核实日期：2026-12-09
 - 手工核实：2026-12-10 在本机跑了一轮 `goose acp`（stdio）与 `goose serve`（WS）的 ACP 序列，被测版本 **goose 1.61.1**（PATH 安装的发行版，不是 `.build/goose` 的 v1.62.0，也不是 §5 的规划版本）；结论回填在 §1、§2、§4、§8、§9。同日 21:30–21:33（本机时间）又按 §5 的预设命令逐条跑了四个内置适配器：goose 与 Claude Code 跑通 `initialize` → `session/new` → `session/prompt`，Codex 只到 `initialize`（`session/new` 被拒），Gemini CLI 未安装、只记到启动失败；记录见 §5 与 §8.1
 - 代码核实：`feat/external-backend` 分支，提交 `de9959d` 为止的 T001–T022 与 T028–T033（T032、T033 为文档提交）；T023（文档）、T024（e2e）见各节，T025–T027 为实测，T033 的四个预设手工运行见 §5 与 §8.1，T034–T035 未做；引用 Zoder 自身代码时只给文件与符号，不给行号（行号会漂移）。合并 `origin/main`（`0b53e27`）后，§3.1 与 §4 的分桶/读取方结论已逐条复验，无变化。
-- 上游基线：goose `v1.62.0`（tag `v1.62.0`，commit `12226d4`，见 `patches/goose/README.md`；本地 `.build/goose` 不提交）
+- 上游基线：goose `v1.63.0`（tag `v1.63.0`，commit `b36eb94`，2026-12-24 由 `v1.62.0` 升级，见 `patches/goose/README.md`；本地 `.build/goose` 不提交）。上文的 1.61.1 实测与 §5 的预设兼容记录保留为历史取证，本次升级未重新实测外部 PATH goose。
 - ACP SDK：`@agentclientprotocol/sdk` 1.5.0（`ui/package.json`），其常量 `PROTOCOL_VERSION = 1`
 - 许可证：Apache-2.0（见 `licenses/goose-LICENSE` 与 `THIRD_PARTY_NOTICES.md`）
 - 适用规格：`docs/specs/external-backend/`、`docs/specs/remote-workspace/`
@@ -48,6 +48,7 @@ Zoder 侧对这些形态的约束（读代码得出，与上面的 1.61.1 实测
   - `mcpCapabilities: { "http": true, "sse": false }`；
   - `sessionCapabilities: { "list": {}, "delete": {}, "close": {} }`，三项都是空对象。其中“关闭”（`session/close`）是 goose 自己声明的能力，Zoder 从不发送该方法（`ui/src` 里没有 `closeSession`），它不参与任何门禁；
   - `auth: {}`，`_meta.goose: { "recipeParameterScopes": {}, "localInference": {} }`；应答里没有 elicitation、plan 之类的其他能力字段。
+  - （2026-12-25 增补，内置 goose v1.63.0 + `0078-deep-contract-handshake` 补丁）`_meta.zoder.deepContract = { "version": "1.0.0", "capabilities": ["workspace-trust", "command-policy", "secret-hygiene", "claude-hooks", "skill-agent-semantics", "acp-extensions", "model-reliability"] }`；清单以 `ui/src/backendContract.json` 为单一事实来源，`scripts/check-backend-contract.mjs` 校验握手补丁与清单一致。未声明该字段的后端在保护矩阵中最多显示“桥层部分 / 不可用”，不显示“完整”。
 - `authMethods`：单条 `` { "id": "goose-provider", "name": "Configure Provider", "description": "Run `goose configure` to set up your AI provider and API key" } ``。它是说明性的，Zoder 不使用它做弹窗认证。
 
 `session/new`（`{ cwd, mcpServers: [] }`）返回 `sessionId`、`modes` 与 `configOptions`：
@@ -294,3 +295,10 @@ node probe.mjs config-goose.json    # 每个预设一份 config：command + args
 - 能力层级：`terminal-hosted`（降级），`terminal_backend_capabilities` 明确返回 `structuredAcp: false`、`approvalCards: false`、`capabilityProbe: false`、`toolCards: false`、`rawTerminal: true`、`cleansedTranscript: true`。
 - 已落地：`terminal_backend.rs` 配置校验/确认哈希/argv 数组（拒绝控制字符）与 `clean_terminal_output` 清洗；复用 `terminal.rs` 的 ConPTY + Job Object 启动受管终端；UI `TerminalBackendView` 在 `TerminalBackend` 关闭时隐藏，开启时同时显示清洗后转录与原始终端输入；`fake-agent.mjs --terminal` 提供终端托管替身。
 - 未完成：ACP 运行时 `transportKind: "terminal"` 的完整桥接、终端/对话“继续”复制流程（T054）以及桌面端真实夹具 e2e；结构化审批永不在终端托管中伪装为卡片，用户直接在原始终端回答 CLI 提示。
+
+## 11. 桥层安全与观测基线（ADR 0008，2026-12-24）
+
+- **定位**：`acp_bridge` 统一处理票据鉴权、方法级审计（`audit.rs`：仅 backendId/方法名/时间）、审批按连接归属、MCP `${secret}`/OAuth 注入与按 host 校验；所有外部/远程/内置后端共享这些保障。
+- **桥层脱敏（显示/转录面）**：`acp_bridge/ws_protocol.rs::redact_server_payload` 对上游文本帧里的 token 模式做等长掩码；覆盖内置 sidecar（`relay_server_frames`）、stdio 子进程（`pump_child_lines`）、远端明文 WebSocket（`pump_server_frames_redacted`）与 TLS WebSocket（`pump_tls_downstream` 的 `ServerFrameRedactor`，保留控制帧与拆帧边界）。该脱敏只保护进入 UI/转录的内容，**不能**撤回外部后端已发送到模型上下文的内容；模型上下文内的脱敏仍由 goose 补丁 0034/0048 负责。
+- **保护矩阵事实**：三类分类为「桥基线（所有后端）/ 仅内置 goose 补丁提供 / 不保障」，与 `ui/src/components/BackendProtectionNotice.tsx` 和 `docs/specs/differentiation-visibility/` 一致；外部后端不继承工作区信任、命令策略、工具输出模型侧脱敏与密钥代理（`patches/goose/LEDGER.md` 记录 77 个补丁的去向）。
+- **桥层审批策略提示（R3-3）**：上游 `session/request_permission` 的 shell 类工具调用命中保守高危模式（`bridge_policy.rs`：rm/format/msiexec/cscript、`git push --force`、`git reset --hard`、`git clean -f`、`find -exec` 等）时，桥在响应请求前向 `params._meta.zoder.bridgePolicy` 注入 `{level, reason, matched}`，UI 审批框显示非阻断提示；**不阻断**请求（外部后端没有等价策略确认路径，误伤会剥夺用户批准合法命令的能力）。其余桥层审批阻断、跨后端命令策略与信任注入仍无等价实现，`workspace-trust` 与命令策略在外部后端按「不保障」如实展示。

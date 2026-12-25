@@ -493,6 +493,7 @@ pub async fn remote_connect(
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
 ) -> Result<String, String> {
+    crate::features::require(crate::features::REMOTE_WORKSPACE)?;
     // The same single claim as `restart_backend` and `backend_select` (EB T011,
     // ruling 2): this dials, tears the previous session down and installs a new
     // runtime, so it may not run beside a switch. Refusing here changes nothing —
@@ -800,6 +801,14 @@ pub fn ssh_probe_failure_view(raw: &str, reason: &str) -> RemoteTestView {
 /// drains stderr and reports the result.
 #[tauri::command(async)]
 pub async fn remote_test(profile: backend::BackendProfile) -> RemoteTestView {
+    if crate::features::require(crate::features::REMOTE_WORKSPACE).is_err() {
+        return RemoteTestView {
+            ok: false,
+            problems: vec!["功能开关未开启：RemoteWorkspace".to_string()],
+            reason: None,
+            elapsed_ms: None,
+        };
+    }
     // 1. Validate profile is SSH variant.
     let problems = backend::validate_profile(&profile);
     if !matches!(profile.transport, backend::BackendTransport::Ssh { .. }) {

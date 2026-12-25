@@ -5,7 +5,7 @@
 
 ## Phase 1: 已实现
 
-- [x] T001 [FR-001] 在 `patches/goose/0057-read-section-tool.patch` 新增 `crates/goose/src/agents/platform_extensions/developer/section.rs`，返回标题正文、行号范围与面包屑。
+- [x] T001 [FR-001] 在 `patches/goose/0057-skill-semantics.patch` 新增 `crates/goose/src/agents/platform_extensions/developer/section.rs`，返回标题正文、行号范围与面包屑。
 - [x] T002 [P] [FR-002] 在 `section.rs` 先匹配标题文本，再匹配 `A › B` 或 `A > B` 形式的面包屑。
 - [x] T003 [FR-003] 在 `section.rs` 用 1-based `occurrence` 选择重复标题，未指定且存在多个匹配时返回歧义错误。
 - [x] T004 [FR-004] 在 `section.rs` 进入 ``` 或 ~~~ 围栏后跳过其中的伪标题，匹配相同字符且不短于开启围栏时退出。

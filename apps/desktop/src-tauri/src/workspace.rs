@@ -7,7 +7,7 @@ use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_ENTRIES: usize = 500;
 const MAX_FILE_BYTES: u64 = 200 * 1024;
@@ -939,6 +939,28 @@ pub fn validate_workspace(
     validate_local_workspace_path(&path)
 }
 
+/// Synchronizes the active local workspace root from the UI (audit S11). Local
+/// file commands compare the renderer-supplied root against this value; `None`
+/// clears it for remote scopes and makes those commands fail closed.
+#[tauri::command]
+pub fn workspace_set_active(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    workspace: Option<String>,
+) -> Result<(), String> {
+    match workspace {
+        None => {
+            state.set_active_workspace(None);
+            Ok(())
+        }
+        Some(path) => {
+            crate::workspace_scope::require_local_scope(&state)?;
+            let normalized = validate_local_workspace_path(&path)?;
+            state.set_active_workspace(Some(normalized));
+            Ok(())
+        }
+    }
+}
+
 #[tauri::command]
 pub fn create_workspace(
     state: tauri::State<'_, crate::goose::BackendState>,
@@ -955,6 +977,7 @@ pub fn list_workspace_dir(
     relative: String,
 ) -> Result<Vec<DirEntry>, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace(&state, &workspace)?;
     list_dir(Path::new(&workspace), &relative).map_err(|error| error.to_string())
 }
 
@@ -966,6 +989,7 @@ pub fn read_workspace_file(
     request_id: Option<String>,
 ) -> Result<String, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace(&state, &workspace)?;
     let cancellation = register_preview_cancel(request_id.as_deref());
     read_text_file_with_cancel(
         Path::new(&workspace),
@@ -999,6 +1023,7 @@ pub fn read_workspace_image(
     cache: tauri::State<'_, crate::image_cache::ImageCacheState>,
 ) -> Result<String, String> {
     crate::workspace_scope::require_local_scope(&backend)?;
+    require_active_workspace(&backend, &workspace)?;
     let cancellation = register_preview_cancel(request_id.as_deref());
     read_image_data_with_options_and_cancel(
         Path::new(&workspace),
@@ -1017,6 +1042,7 @@ pub fn read_workspace_file_meta(
     relative: String,
 ) -> Result<FileMeta, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace(&state, &workspace)?;
     read_file_meta(Path::new(&workspace), &relative).map_err(|error| error.to_string())
 }
 
@@ -1027,6 +1053,7 @@ pub fn search_workspace_files(
     query: String,
 ) -> Result<Vec<String>, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace(&state, &workspace)?;
     search_files(Path::new(&workspace), &query).map_err(|error| error.to_string())
 }
 
@@ -1038,6 +1065,7 @@ pub fn write_workspace_file(
     content: String,
 ) -> Result<(), String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace(&state, &workspace)?;
     write_text_file(Path::new(&workspace), &relative, &content).map_err(|error| error.to_string())
 }
 
@@ -1075,6 +1103,68 @@ mod tests {
             assert!(
                 source.contains(&format!("#[tauri::command(async)]\npub fn {command}(")),
                 "{command} must run off the main thread"
+            );
+        }
+    }
+
+    #[test]
+    fn active_workspace_root_must_match_the_renderer_root() {
+        let state = crate::workspace_scope::test_backend_state();
+        let root = temp_workspace();
+        let other = temp_workspace();
+        let root_path = root.to_str().unwrap();
+        let other_path = other.to_str().unwrap();
+
+        // No active workspace yet: fail closed.
+        assert!(require_active_workspace(&state, root_path).is_err());
+
+        state.set_active_workspace(Some(root_path.to_string()));
+        assert!(require_active_workspace(&state, root_path).is_ok());
+        let variant = format!("{root_path}{}", std::path::MAIN_SEPARATOR);
+        assert!(require_active_workspace(&state, &variant).is_ok());
+        assert!(require_active_workspace(&state, other_path).is_err());
+
+        state.set_active_workspace(None);
+        assert!(require_active_workspace(&state, root_path).is_err());
+
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(other).ok();
+    }
+
+    #[test]
+    fn file_commands_check_the_active_root_before_touching_disk() {
+        let source = include_str!("workspace.rs").replace("\r\n", "\n");
+        for (signature, action) in [
+            ("pub fn list_workspace_dir(", "list_dir("),
+            ("pub fn read_workspace_file(", "read_text_file_with_cancel("),
+            (
+                "pub fn read_workspace_image(",
+                "read_image_data_with_options_and_cancel(",
+            ),
+            ("pub fn read_workspace_file_meta(", "read_file_meta("),
+            ("pub fn search_workspace_files(", "search_files("),
+            ("pub fn write_workspace_file(", "write_text_file("),
+            ("pub fn create_workspace_entry(", "create_entry("),
+            ("pub fn rename_workspace_entry(", "rename_entry("),
+            ("pub fn delete_workspace_entry(", "delete_entry("),
+            ("pub fn search_workspace_entries(", "search_entries("),
+            ("pub fn search_workspace_contents(", "search_contents("),
+        ] {
+            let start = source
+                .find(&format!("\n{signature}"))
+                .unwrap_or_else(|| panic!("no {signature} in the source"));
+            let rest = &source[start + 1..];
+            let end = rest.find("\n}").unwrap_or(rest.len());
+            let body = &rest[..end];
+            let guard = body
+                .find("require_active_workspace(&")
+                .unwrap_or_else(|| panic!("{signature} lost its active-workspace guard"));
+            let touched = body
+                .find(action)
+                .unwrap_or_else(|| panic!("{signature} no longer calls {action}"));
+            assert!(
+                guard < touched,
+                "{signature} checks the active workspace only after {action} ran"
             );
         }
     }
@@ -1586,6 +1676,81 @@ mod tests {
         fs::remove_dir_all(root).ok();
     }
 
+    /// Audit N1 regression: a repo's `core.fsmonitor` config names a command
+    /// that plain `status`/`diff` would execute with the user's privileges.
+    /// The Git panel must override it, whatever the workspace contains.
+    #[cfg(windows)]
+    #[test]
+    fn git_panel_commands_cannot_execute_repo_configured_fsmonitor() {
+        use std::process::Command;
+
+        let root = temp_workspace();
+        let run = |args: &[&str]| {
+            let mut command = Command::new("git");
+            command
+                .arg("-C")
+                .arg(&root)
+                .args(args)
+                .env("GIT_TERMINAL_PROMPT", "0");
+            let output = command.output().unwrap();
+            assert!(
+                output.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        run(&["init", "-q"]);
+        run(&[
+            "-c",
+            "user.email=audit@zoder.invalid",
+            "-c",
+            "user.name=audit",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "base",
+        ]);
+        fs::write(root.join("a.txt"), "one\n").unwrap();
+        run(&["add", "a.txt"]);
+        run(&[
+            "-c",
+            "user.email=audit@zoder.invalid",
+            "-c",
+            "user.name=audit",
+            "commit",
+            "-q",
+            "-m",
+            "add",
+        ]);
+
+        let marker = root.join("fsmonitor-marker.txt");
+        let marker_path = root.to_string_lossy().replace('\\', "/");
+        fs::write(
+            root.join("fsmonitor-probe.sh"),
+            format!("#!/bin/sh\necho ran >> \"{marker_path}\"\necho 1\n"),
+        )
+        .unwrap();
+        run(&["config", "core.fsmonitor", "sh ./fsmonitor-probe.sh"]);
+
+        let status = git_status(root.to_str().unwrap()).unwrap();
+        assert!(
+            !marker.exists(),
+            "repo-configured fsmonitor must not run for `git status`"
+        );
+        assert!(!status.branch.is_empty());
+
+        fs::write(root.join("a.txt"), "two\n").unwrap();
+        let diff = git_diff(root.to_str().unwrap(), "a.txt", false).unwrap();
+        assert!(diff.contains("two"), "diff should still work: {diff}");
+        assert!(
+            !marker.exists(),
+            "repo-configured fsmonitor must not run for `git diff`"
+        );
+
+        fs::remove_dir_all(root).ok();
+    }
+
     #[test]
     fn reads_images_as_data_urls() {
         let root = temp_workspace();
@@ -1826,6 +1991,7 @@ pub fn create_workspace_entry(
     is_dir: bool,
 ) -> Result<String, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace(&state, &workspace)?;
     create_entry(Path::new(&workspace), &relative, is_dir)
         .map(|path| normalize_workspace_path(&path.to_string_lossy()))
         .map_err(|error| error.to_string())
@@ -1839,6 +2005,7 @@ pub fn rename_workspace_entry(
     to: String,
 ) -> Result<String, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace(&state, &workspace)?;
     rename_entry(Path::new(&workspace), &from, &to)
         .map(|path| normalize_workspace_path(&path.to_string_lossy()))
         .map_err(|error| error.to_string())
@@ -1851,6 +2018,7 @@ pub fn delete_workspace_entry(
     relative: String,
 ) -> Result<(), String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace(&state, &workspace)?;
     delete_entry(Path::new(&workspace), &relative).map_err(|error| error.to_string())
 }
 
@@ -1897,6 +2065,7 @@ pub fn workspace_git_branch(
     workspace: String,
 ) -> Result<Option<String>, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace(&state, &workspace)?;
     Ok(read_git_branch(Path::new(&workspace)))
 }
 
@@ -2000,6 +2169,7 @@ pub async fn workspace_git_status(
     workspace: String,
 ) -> Result<GitStatus, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace(&state, &workspace)?;
     tauri::async_runtime::spawn_blocking(move || git_status(&workspace))
         .await
         .map_err(|error| error.to_string())?
@@ -2007,13 +2177,18 @@ pub async fn workspace_git_status(
 
 fn git_status(workspace: &str) -> Result<GitStatus, String> {
     let root = Path::new(workspace);
-    let branch = run_git(root, &["rev-parse", "--abbrev-ref", "HEAD"])
-        .map(|value| value.trim().to_string())
-        .unwrap_or_default();
+    let branch = run_git(
+        root,
+        &["rev-parse", "--abbrev-ref", "HEAD"],
+        GIT_READ_DEADLINE,
+    )
+    .map(|value| value.trim().to_string())
+    .unwrap_or_default();
     let (output, truncated) = run_git_capped(
         root,
         &["status", "--porcelain=v1", "-z"],
         MAX_GIT_STATUS_BYTES,
+        GIT_READ_DEADLINE,
     )
     .map_err(|error| error.to_string())?;
     let complete = if truncated {
@@ -2034,6 +2209,7 @@ pub async fn workspace_git_diff(
     staged: bool,
 ) -> Result<String, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace(&state, &workspace)?;
     tauri::async_runtime::spawn_blocking(move || git_diff(&workspace, &path, staged))
         .await
         .map_err(|error| error.to_string())?
@@ -2044,14 +2220,16 @@ fn git_diff(workspace: &str, path: &str, staged: bool) -> Result<String, String>
         return Err("无效的文件路径".to_string());
     }
     let root = Path::new(workspace);
-    let mut args = vec!["diff", "--no-ext-diff", "--unified=3"];
+    // `--no-textconv` keeps repo-configured diff drivers (which execute
+    // commands) out of the untrusted workspace read path (audit §7.1).
+    let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--unified=3"];
     if staged {
         args.push("--cached");
     }
     args.push("--");
     args.push(path);
-    let (output, truncated) =
-        run_git_capped(root, &args, MAX_GIT_DIFF_BYTES).map_err(|error| error.to_string())?;
+    let (output, truncated) = run_git_capped(root, &args, MAX_GIT_DIFF_BYTES, GIT_READ_DEADLINE)
+        .map_err(|error| error.to_string())?;
     if truncated || output.len() > MAX_GIT_DIFF_BYTES {
         let mut end = output.len().min(MAX_GIT_DIFF_BYTES);
         while end > 0 && !output.is_char_boundary(end) {
@@ -2074,6 +2252,7 @@ pub async fn workspace_git_log(
     limit: Option<u32>,
 ) -> Result<Vec<GitCommit>, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace(&state, &workspace)?;
     tauri::async_runtime::spawn_blocking(move || git_log(&workspace, limit))
         .await
         .map_err(|error| error.to_string())?
@@ -2085,6 +2264,7 @@ fn git_log(workspace: &str, limit: Option<u32>) -> Result<Vec<GitCommit>, String
     let output = run_git(
         Path::new(workspace),
         &["log", "--max-count", &count, format, "--"],
+        GIT_READ_DEADLINE,
     )
     .map_err(|error| error.to_string())?;
     Ok(output
@@ -2102,14 +2282,32 @@ fn git_log(workspace: &str, limit: Option<u32>) -> Result<Vec<GitCommit>, String
         .collect())
 }
 
-fn run_git_capped(workspace: &Path, args: &[&str], limit: usize) -> io::Result<(String, bool)> {
-    let mut command = crate::platform::quiet_command("git");
+/// Deadline for read-only Git panel commands (`status`/`diff`/`log`). A hung
+/// git (credential shim, antivirus lock, dead network drive) must fail the
+/// panel instead of blocking a thread pool thread forever (audit S10).
+const GIT_READ_DEADLINE: Duration = Duration::from_secs(30);
+/// Deadline for mutating git commands that may materialize a whole tree
+/// (`checkout`, `worktree add`).
+const GIT_MUTATE_DEADLINE: Duration = Duration::from_secs(120);
+
+fn run_git_capped(
+    workspace: &Path,
+    args: &[&str],
+    limit: usize,
+    timeout: Duration,
+) -> io::Result<(String, bool)> {
+    let mut command = crate::platform::git_command();
     command
         .arg("-C")
         .arg(workspace)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0");
-    let output = crate::platform::run_command_capped(command, limit, MAX_GIT_STDERR_BYTES)?;
+    let output = crate::platform::run_command_capped(
+        command,
+        limit,
+        MAX_GIT_STDERR_BYTES,
+        Instant::now() + timeout,
+    )?;
     if !output.truncated && !output.status.success() {
         let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(io::Error::other(if message.is_empty() {
@@ -2124,12 +2322,42 @@ fn run_git_capped(workspace: &Path, args: &[&str], limit: usize) -> io::Result<(
     ))
 }
 
-fn run_git(workspace: &Path, args: &[&str]) -> io::Result<String> {
-    let (output, truncated) = run_git_capped(workspace, args, MAX_GIT_OUTPUT_BYTES)?;
+fn run_git(workspace: &Path, args: &[&str], timeout: Duration) -> io::Result<String> {
+    let (output, truncated) = run_git_capped(workspace, args, MAX_GIT_OUTPUT_BYTES, timeout)?;
     if truncated {
         return Err(io::Error::other("git 输出过大"));
     }
     Ok(output)
+}
+
+/// Fails when the workspace has not been marked trusted. Checkout and
+/// worktree creation let repo-side hooks execute with the user's privileges,
+/// so they join the workspace-trust boundary (audit batch 1).
+pub(crate) fn require_trusted_workspace(
+    state: &crate::goose::BackendState,
+    workspace: &str,
+) -> Result<(), String> {
+    crate::workspace_trust::require_trusted(&state.home, workspace, "执行会触发仓库钩子的 git 操作")
+}
+
+/// Audit S11: renderer-supplied workspace roots must match the workspace the
+/// user actually opened. The UI synchronizes the root via
+/// [`workspace_set_active`]; a missing or different root fails closed so an
+/// injected renderer cannot point local file commands at an arbitrary directory.
+pub(crate) fn require_active_workspace(
+    state: &crate::goose::BackendState,
+    workspace: &str,
+) -> Result<(), String> {
+    let Some(active) = state.active_workspace() else {
+        return Err("尚未确定活动工作区，拒绝访问工作区文件".to_string());
+    };
+    let expected = crate::workspace_trust::normalize_key(Path::new(&active));
+    let actual = crate::workspace_trust::normalize_key(Path::new(workspace));
+    if expected == actual {
+        Ok(())
+    } else {
+        Err("工作区路径与当前活动工作区不一致".to_string())
+    }
 }
 
 fn valid_branch_name(branch: &str) -> bool {
@@ -2144,6 +2372,7 @@ pub async fn workspace_git_branches(
     workspace: String,
 ) -> Result<GitBranches, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace(&state, &workspace)?;
     tauri::async_runtime::spawn_blocking(move || git_branches(&workspace))
         .await
         .map_err(|error| error.to_string())?
@@ -2151,11 +2380,16 @@ pub async fn workspace_git_branches(
 
 fn git_branches(workspace: &str) -> Result<GitBranches, String> {
     let root = Path::new(workspace);
-    let current =
-        run_git(root, &["rev-parse", "--abbrev-ref", "HEAD"]).map_err(|error| error.to_string())?;
+    let current = run_git(
+        root,
+        &["rev-parse", "--abbrev-ref", "HEAD"],
+        GIT_READ_DEADLINE,
+    )
+    .map_err(|error| error.to_string())?;
     let list = run_git(
         root,
         &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+        GIT_READ_DEADLINE,
     )
     .map_err(|error| error.to_string())?;
 
@@ -2207,6 +2441,8 @@ pub async fn workspace_git_worktree_create(
     name: String,
 ) -> Result<String, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    require_trusted_workspace(&state, &workspace)?;
+    require_active_workspace(&state, &workspace)?;
     tauri::async_runtime::spawn_blocking(move || {
         let root = Path::new(&workspace);
         let path = worktree_path_for(root, &name)?;
@@ -2218,8 +2454,12 @@ pub async fn workspace_git_worktree_create(
             return Err("分支名称无效".to_string());
         }
         let path_text = path.to_string_lossy().into_owned();
-        run_git(root, &["worktree", "add", "-b", &branch, &path_text])
-            .map_err(|error| format!("无法创建工作树：{error}"))?;
+        run_git(
+            root,
+            &["worktree", "add", "-b", &branch, &path_text],
+            GIT_MUTATE_DEADLINE,
+        )
+        .map_err(|error| format!("无法创建工作树：{error}"))?;
         Ok(path_text)
     })
     .await
@@ -2232,10 +2472,15 @@ pub async fn workspace_git_worktrees(
     workspace: String,
 ) -> Result<Vec<String>, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace(&state, &workspace)?;
     tauri::async_runtime::spawn_blocking(move || {
-        run_git(Path::new(&workspace), &["worktree", "list", "--porcelain"])
-            .map(|output| parse_worktrees(&output))
-            .map_err(|error| error.to_string())
+        run_git(
+            Path::new(&workspace),
+            &["worktree", "list", "--porcelain"],
+            GIT_READ_DEADLINE,
+        )
+        .map(|output| parse_worktrees(&output))
+        .map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| error.to_string())?
@@ -2254,7 +2499,9 @@ pub async fn workspace_git_checkout(
     workspace: String,
     branch: String,
 ) -> Result<(), String> {
+    require_trusted_workspace(&state, &workspace)?;
     crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace(&state, &workspace)?;
     tauri::async_runtime::spawn_blocking(move || git_checkout(&workspace, &branch))
         .await
         .map_err(|error| error.to_string())?
@@ -2264,9 +2511,13 @@ fn git_checkout(workspace: &str, branch: &str) -> Result<(), String> {
     if !valid_branch_name(branch) {
         return Err("分支名称无效".to_string());
     }
-    run_git(Path::new(workspace), &["checkout", branch])
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+    run_git(
+        Path::new(workspace),
+        &["checkout", branch],
+        GIT_MUTATE_DEADLINE,
+    )
+    .map(|_| ())
+    .map_err(|error| error.to_string())
 }
 
 fn search_entries(root: &Path, query: &str, limit: usize) -> io::Result<Vec<DirEntry>> {
@@ -2329,6 +2580,7 @@ pub fn search_workspace_entries(
     limit: Option<usize>,
 ) -> Result<Vec<DirEntry>, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace(&state, &workspace)?;
     let limit = limit
         .unwrap_or(MAX_MENTION_RESULTS)
         .clamp(1, MAX_MENTION_RESULTS);
@@ -2344,6 +2596,7 @@ pub fn search_workspace_contents(
     case_sensitive: Option<bool>,
 ) -> Result<Vec<ContentMatch>, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace(&state, &workspace)?;
     let limit = limit
         .unwrap_or(MAX_CONTENT_RESULTS)
         .clamp(1, MAX_CONTENT_RESULTS);

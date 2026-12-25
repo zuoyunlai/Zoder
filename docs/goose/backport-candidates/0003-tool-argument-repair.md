@@ -1,5 +1,8 @@
 # 0003 工具参数修复（tool-argument-repair）回推候选
 
+> 基线说明（2026-12-25）：本说明的证据在 `v1.62.0` 上采集。当前固定基线已升级为 `v1.63.0`（`b36eb94`），本补丁在 v1.63.0 构建中仍按序应用成功，且在 `v1.64.0` 上也仍可应用（未出现在兼容检查失败清单内）。
+
+
 - 补丁：`patches/goose/0003-tool-argument-repair.patch`（136 行，2 个文件）
 - 上游提交：`12226d47d49606fae384e3e212c68f08ef862454`（tag `v1.62.0`）
 - 结论：**可回推**。在固定提交上 `git apply --check` 通过，受影响 crate 测试通过，无 Zoder 专属依赖。
@@ -124,7 +127,12 @@ test result: FAILED. 2130 passed; 38 failed; 0 ignored; 0 measured; 0 filtered o
 `SECRET_ENV` 命中 0 次；两个文件都是上游既有文件，未依赖任何前置 Zoder 补丁（在纯净的
 `v1.62.0` 检出上可直接应用并测试）。
 
-## 上游提案草案（issue / PR 描述草稿，尚未发布）
+## 已发布的上游 issue（2026-12-25）
+
+- issue：[#14542 safely_parse_json: recover from trailing commas, smart quotes and outer quoting in tool arguments](https://github.com/aaif-goose/goose/issues/14542)
+- 发布文本按 goose 的 feature request 模板从下方草案改写（问题/期望结果/可能方案/额外上下文），不含代码级实现细节；草案原文保留于下。
+
+### 原草案（发布前，PR 描述体）
 
 > **Title:** `safely_parse_json`: recover from trailing commas, smart quotes and outer quoting in tool arguments
 >

@@ -78,9 +78,11 @@ powershell -File scripts/test-goose-patches.ps1 -Full
 powershell -File scripts/check-patch-compat.ps1 -Pinned
 ```
 
+`test-goose-patches.ps1` 在 Windows 上若 PATH 中没有可用的 `sh`，会自动查找 Git for Windows 的 `usr\bin`（按当前 git 安装位置及常见目录）并加入当前进程 PATH；找不到时明确报错，避免 hook 测试误报失败。`presubmit.ps1` 已内置 `scripts/check-patch-weight.ps1 -FailOnRegression` 步骤，补丁数、新增行或触内层补丁增长会在预提交阶段被拦下，先更新台账/基线并评审再继续。
+
 构建脚本会：
 
-1. 把 `.build/goose` 重置到 tag `v1.62.0`；
+1. 把 `.build/goose` 重置到 tag `v1.63.0`；
 2. 按文件名顺序应用 `patches/goose/*.patch`；
 3. 用固定 features 构建；
 4. 用临时文件 + 原子替换更新 `apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe`。

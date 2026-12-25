@@ -1,5 +1,8 @@
 # 0001 Windows UTF-8 外壳（windows-utf8-shell）回推候选
 
+> 基线说明（2026-12-25）：本说明的证据在 `v1.62.0` 上采集。当前固定基线已升级为 `v1.63.0`（`b36eb94`），本补丁在 v1.63.0 构建中仍按序应用成功；**在 `v1.64.0` 上已不可直接应用**（`developer/shell.rs` 冲突），投递前需按上游最新 `main` 重新生成 diff。
+
+
 - 补丁：`patches/goose/0001-windows-utf8-shell.patch`（64 行，1 个文件）
 - 上游提交：`12226d47d49606fae384e3e212c68f08ef862454`（tag `v1.62.0`）
 - 结论：**可回推**。在固定提交上干净应用，受影响模块与整 crate 测试均无新增失败，无 Zoder 专属依赖。
@@ -101,7 +104,12 @@ test result: FAILED. 2130 passed; 38 failed; 0 ignored; 0 measured; 0 filtered o
 `SECRET_ENV` 命中 0 次；未依赖任何前置 Zoder 补丁（在纯净 `v1.62.0` 上可直接应用与测试）。
 `GOOSE_SHELL` 等命名出现在补丁上下文里，但属上游既有代码，补丁本身未引入环境变量。
 
-## 上游提案草案（issue / PR 描述草稿，尚未发布）
+## 已发布的上游 issue（2026-12-25）
+
+- issue：[#14540 Windows: developer__shell mangles non-ASCII output and file contents under the system code page](https://github.com/aaif-goose/goose/issues/14540)
+- 发布文本按 goose 的 bug report 模板从下方草案改写为问题导向（现象/复现/期望/环境/额外上下文），删去代码级实现细节；草案原文保留于下。
+
+### 原草案（发布前，PR 描述体）
 
 > **Title:** fix(shell): force UTF-8 for PowerShell and cmd on Windows
 >

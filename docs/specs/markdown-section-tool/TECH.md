@@ -4,7 +4,7 @@
 
 ## 现状代码
 
-- `patches/goose/0057-read-section-tool.patch`：在 goose `developer` 扩展中新增 `read_section`。
+- `patches/goose/0057-skill-semantics.patch`：在 goose `developer` 扩展中新增 `read_section`。
 - `crates/goose/src/agents/platform_extensions/developer/section.rs`（补丁新增）：Markdown 解析、标题选择与输出上限。
 - `crates/goose/src/agents/platform_extensions/developer/mod.rs`：工具目录、`call_tool` 分派与测试。
 - `ui/src/markdownSections.ts`：前端已有的同语义分节解析，用于 chip 和大纲。
@@ -47,7 +47,7 @@
 
 ## 回滚
 
-- 删除 `0057-read-section-tool.patch` 并重建 sidecar；旧会话不受影响，模型不再看到该工具。
+- 删除 `0057-skill-semantics.patch` 并重建 sidecar；旧会话不受影响，模型不再看到该工具。
 - 若只需要前端 chip，可保留 `ui/src/markdownSections.ts`，移除后端工具。
 
 ## 复杂度跟踪

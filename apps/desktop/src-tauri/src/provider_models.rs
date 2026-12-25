@@ -593,7 +593,9 @@ pub fn delete_model_provider(id: String, file: Option<String>) -> Result<(), Str
         // A legacy custom provider may still point at a reserved account; delete
         // its config without clearing the other module's credential.
     } else if let Err(error) = clear_key(&account) {
-        crate::log_info!("provider", "clear key for {id} failed: {error}");
+        // Audit A8-4: deleting the config anyway stranded the credential in
+        // the Windows credential manager with no UI path left to reach it.
+        return Err(format!("清除凭据失败，供应商未删除：{error}"));
     }
     std::fs::remove_file(path).map_err(|error| error.to_string())
 }

@@ -845,6 +845,7 @@ pub fn start_local_control(
     read_only: Option<bool>,
     groups: Option<Vec<String>>,
 ) -> Result<LocalControlStatus, String> {
+    crate::features::require(crate::features::LOCAL_CONTROL)?;
     let state = app.state::<LocalControlState>();
     let mut guard = state.server.lock().map_err(|error| error.to_string())?;
     if let Some(server) = guard.as_ref() {

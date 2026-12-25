@@ -10,7 +10,7 @@
 - `ui/src/useLedger.ts`：账本读取的共享钩子。
 - `ui/src/components/TaskLedger.tsx`：查看简报与生成审查包入口。
 - `ui/src/components/SubagentPanel.tsx`：子代理进度旁的账本摘要。
-- `patches/goose/0058-sdd-ledger-skill.patch`、`patches/goose/0059-plan-sdd-reference.patch`：技能文档中的简报与审查包约定。
+- `apps/desktop/src-tauri/skills/sdd.md`、`apps/desktop/src-tauri/skills/plan.md`：技能文档中的简报与审查包约定（2026-12-25 由 Zoder 随包投放，经 `skill_pack.rs` 写入 goose 配置目录 `skills/`；不再由 goose 补丁承载）。
 
 ## 方案要点
 

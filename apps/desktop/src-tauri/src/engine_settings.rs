@@ -139,7 +139,11 @@ fn read_prompt_override(path: &Path) -> Option<String> {
 pub(crate) fn read_value(content: &str, key: &str) -> String {
     let prefix = format!("{key}:");
     for line in content.lines() {
-        if let Some(rest) = line.trim_start().strip_prefix(&prefix) {
+        // Top-level keys start at column 0; `trim_start` here made a nested
+        // `  KEY:` line satisfy the read while `update_setting_content` only
+        // rewrites the top-level one, so a hand-written nested override kept
+        // winning after every save (audit A8-5).
+        if let Some(rest) = line.strip_prefix(&prefix) {
             let value = rest.trim().trim_matches('"').trim();
             if !value.is_empty() {
                 return value.to_string();

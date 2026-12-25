@@ -12,9 +12,11 @@ mod backend_presets;
 mod backend_profile;
 mod backend_runtime;
 mod bootstrap;
+mod bridge_policy;
 mod claude_agents;
 mod drafts;
 mod engine_settings;
+mod example_workspace;
 mod features;
 mod fsutil;
 mod goose;
@@ -55,12 +57,15 @@ mod session_db;
 mod sidecar_events;
 mod skill_collection;
 mod skill_files;
+mod skill_pack;
 mod skill_probe;
 mod snapshot_maintenance;
 mod snapshots;
 mod symbol_index;
+mod team_assets;
 mod terminal;
 mod terminal_backend;
+mod theme_fetch;
 mod thread_store;
 mod transcript_archive;
 mod updater;
@@ -106,7 +111,12 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         crate::log_warn!("audit", "failed to load persisted audit stats: {error}");
     }
 
-    let goose_bin = goose::resolve_goose_binary();
+    let goose_bin = goose::resolve_goose_binary()
+        .map_err(|error| {
+            platform::show_error_dialog("Zoder 启动失败", &error);
+            std::process::exit(1);
+        })
+        .unwrap_or_default();
     let pid_file = root.join("goose-sidecar.pid");
     platform::kill_stale_sidecar(&pid_file)
         .map_err(|error| format!("无法清理旧的 Zoder 后端进程：{error}"))?;
@@ -175,6 +185,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         ),
     };
 
+    let active_workspace = crate::workspace_trust::normalize_key(std::path::Path::new(&cwd));
     app.manage(BackendState {
         port: std::sync::Arc::new(std::sync::atomic::AtomicU16::new(0)),
         token,
@@ -199,6 +210,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         remote_profile_id: std::sync::RwLock::new(None),
         remote_error_type: std::sync::RwLock::new(None),
         remote_error_details: std::sync::RwLock::new(None),
+        active_workspace: std::sync::RwLock::new(Some(active_workspace)),
     });
     app.manage(broker);
 
@@ -477,7 +489,6 @@ fn main() {
             mcp_oauth::mcp_oauth_complete_paste,
             mcp_oauth::mcp_oauth_status,
             mcp_oauth::mcp_oauth_refresh,
-            mcp_oauth::mcp_oauth_ensure_token,
             mcp_oauth::mcp_oauth_sign_out,
             orchestration::orchestration_list,
             orchestration::orchestration_policy_get,
@@ -587,6 +598,11 @@ fn main() {
             skill_probe::stop_skill_probe,
             claude_agents::list_claude_agents,
             workspace::validate_workspace,
+            workspace::workspace_set_active,
+            example_workspace::prepare_example_workspace,
+            team_assets::team_assets_export,
+            team_assets::team_assets_import_plan,
+            team_assets::team_assets_import_apply,
             workspace::create_workspace,
             workspace::list_workspace_dir,
             workspace::search_workspace_files,
@@ -640,7 +656,8 @@ fn main() {
             notify::notify_turn_done,
             notify::set_window_title,
             updater::check_update,
-            updater::install_update
+            updater::install_update,
+            theme_fetch::fetch_theme_url
         ])
         .build(tauri::generate_context!());
     let app = match app {

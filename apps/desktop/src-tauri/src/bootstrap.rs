@@ -189,7 +189,12 @@ impl RealRestartHost<'_> {
     fn new(state: &BackendState) -> RealRestartHost<'_> {
         RealRestartHost {
             state,
-            goose_bin: crate::goose::resolve_goose_binary(),
+            goose_bin: crate::goose::resolve_goose_binary().unwrap_or_else(|error| {
+                crate::log_error!("backend", "no bundled engine found: {error}");
+                // The restart will fail to spawn and surface the error via
+                // `exit_detail`; there is no sidecar to run without it.
+                std::path::PathBuf::from("zoder-engine-missing")
+            }),
             child: None,
             exit_detail: None,
         }
@@ -3922,6 +3927,7 @@ mod tests {
             remote_profile_id: std::sync::RwLock::new(None),
             remote_error_type: std::sync::RwLock::new(None),
             remote_error_details: std::sync::RwLock::new(None),
+            active_workspace: std::sync::RwLock::new(None),
         }
     }
 
@@ -4258,6 +4264,11 @@ mod tests {
     #[test]
     fn multi_backend_feature_gates_preserving_select() {
         let root = temp_root("preserve-gate");
+        crate::features::set_flags(
+            &root,
+            std::collections::BTreeMap::from([(crate::features::MULTI_BACKEND.to_string(), false)]),
+        )
+        .unwrap();
         assert!(!preserve_running_backends_on_select(&root));
         crate::features::set_flags(
             &root,

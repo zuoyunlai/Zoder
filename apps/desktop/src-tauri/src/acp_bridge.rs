@@ -8,6 +8,7 @@ use rustls::pki_types::ServerName;
 use rustls::{ClientConnection, StreamOwned};
 use rustls_platform_verifier::BuilderVerifierExt;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::io::{self, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::process::{ChildStdin, ChildStdout};
@@ -27,6 +28,11 @@ const MAX_HEAD: usize = 64 * 1024;
 const TUNNEL_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(90);
+/// How long a bundled-sidecar tunnel stays open, draining server frames and
+/// discarding them, after the WebView disconnected while a server permission
+/// request was still unanswered. Within this window a reconnecting client's
+/// session/load re-sends the pending request on its own new connection.
+const SIDECAR_LINGER_TIMEOUT: Duration = Duration::from_secs(600);
 /// One NDJSON line, and one reassembled client message, may not exceed this.
 const MAX_STDIO_MESSAGE: usize = 8 * 1024 * 1024;
 /// How far a client may run ahead of a child that stopped reading its stdin.
@@ -623,6 +629,7 @@ fn pump_ws_client_frames<R: Read>(
     activity: &Mutex<Instant>,
     stop: &AtomicBool,
     transform: Option<LineTransform<'_>>,
+    defer_client_close: Option<&(dyn Fn() -> bool + Send + Sync)>,
 ) -> io::Result<()> {
     let mut frames = ClientFrames::new(reader);
     loop {
@@ -682,6 +689,14 @@ fn pump_ws_client_frames<R: Read>(
             ClientFrame::Ping(payload) => forward(0x9, &payload)?,
             ClientFrame::Pong => forward(0xa, &[])?,
             ClientFrame::Close(payload) => {
+                // A permission request is a server→client request still waiting
+                // for the browser's answer. Forwarding the Close frame would
+                // make goose fail that request and cancel the pending
+                // confirmation, so the bundled sidecar keeps the tunnel open
+                // instead and lets the reconnect's session/load re-send it.
+                if defer_client_close.is_some_and(|defer| defer()) {
+                    return Ok(());
+                }
                 let _ = forward(0x8, &payload);
                 return Ok(());
             }
@@ -752,6 +767,13 @@ fn relay_sidecar(
     let activity = Arc::new(Mutex::new(Instant::now()));
     let client_writer = Arc::new(Mutex::new(client.try_clone()?));
     let (done_tx, done_rx) = mpsc::channel();
+    // Server `session/request_permission` requests still waiting for the
+    // browser's answer (JSON-RPC ids). While non-empty, a client disconnect
+    // keeps the sidecar tunnel open so goose does not resolve the pending
+    // confirmation as cancelled; the reconnect's session/load re-sends it on
+    // its own connection (upstream `resend_pending_tool_permissions`).
+    let pending_permissions: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    let linger = Arc::new(AtomicBool::new(false));
 
     let client_reader = client.try_clone()?;
     let mut sidecar_writer = sidecar.try_clone()?;
@@ -759,11 +781,25 @@ fn relay_sidecar(
     let upstream_activity = Arc::clone(&activity);
     let upstream_done_flag = Arc::clone(&done);
     let upstream_client_writer = Arc::clone(&client_writer);
+    let upstream_pending = Arc::clone(&pending_permissions);
+    let upstream_bridge_stop = Arc::clone(&bridge_stop);
     let transform = audited_transform(credentials, audit);
+    let upstream_linger = Arc::clone(&linger);
     let to_upstream = thread::spawn(move || {
         let mut client_reader = InterruptibleStream {
             inner: client_reader,
             stop: Arc::clone(&upstream_done_flag),
+        };
+        let track_transform = |line: &str| {
+            note_client_permission_answer(line, &upstream_pending);
+            transform(line)
+        };
+        let defer_close = || {
+            upstream_pending
+                .lock()
+                .map(|pending| !pending.is_empty())
+                .unwrap_or(false)
+                && !upstream_bridge_stop.load(Ordering::SeqCst)
         };
         let _ = pump_ws_client_frames(
             &mut client_reader,
@@ -774,8 +810,22 @@ fn relay_sidecar(
             &upstream_client_writer,
             &upstream_activity,
             &upstream_done_flag,
-            Some(&transform),
+            Some(&track_transform),
+            Some(&defer_close),
         );
+        let keep_open_for_replay = !upstream_done_flag.load(Ordering::SeqCst)
+            && !upstream_bridge_stop.load(Ordering::SeqCst)
+            && upstream_pending
+                .lock()
+                .map(|pending| !pending.is_empty())
+                .unwrap_or(false);
+        if keep_open_for_replay {
+            // Do not send FIN or a Close frame upstream: leave the WebSocket
+            // open while the drain side keeps reading (and discarding) frames.
+            upstream_linger.store(true, Ordering::SeqCst);
+            let _ = upstream_done.send(());
+            return;
+        }
         let _ = sidecar_writer.shutdown(Shutdown::Write);
         upstream_done_flag.store(true, Ordering::SeqCst);
         let _ = upstream_done.send(());
@@ -786,8 +836,16 @@ fn relay_sidecar(
     let client_done_flag = Arc::clone(&done);
     let relay_writer = Arc::clone(&client_writer);
     let relay_activity = Arc::clone(&activity);
+    let server_pending = Arc::clone(&pending_permissions);
+    let server_linger = Arc::clone(&linger);
     let to_client = thread::spawn(move || {
-        let _ = relay_server_frames(upstream_reader, relay_writer, relay_activity);
+        let _ = relay_server_frames(
+            upstream_reader,
+            relay_writer,
+            relay_activity,
+            Some(server_pending),
+            Some(server_linger),
+        );
         client_done_flag.store(true, Ordering::SeqCst);
         let _ = client_done.send(());
     });
@@ -800,18 +858,38 @@ fn relay_sidecar(
         None,
         heartbeat_interval,
         heartbeat_timeout,
-        bridge_stop,
+        Arc::clone(&bridge_stop),
     );
 
     drop(done_tx);
+    let _ = done_rx.recv();
+    if linger.load(Ordering::SeqCst)
+        && !done.load(Ordering::SeqCst)
+        && !bridge_stop.load(Ordering::SeqCst)
+    {
+        // The WebView went away while a permission request was unanswered.
+        // Stop talking to the client, stop the idle watchdog from reaping the
+        // silent tunnel, and keep draining the sidecar socket. A reconnecting
+        // client loads the session on a fresh connection; goose re-sends the
+        // pending request there. Once the grace window ends (or the backend
+        // stops) the sidecar connection closes and goose cancels the request.
+        let _ = client.shutdown(Shutdown::Both);
+        done.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + SIDECAR_LINGER_TIMEOUT;
+        while Instant::now() < deadline
+            && !bridge_stop.load(Ordering::SeqCst)
+            && !to_client.is_finished()
+        {
+            thread::sleep(Duration::from_millis(50));
+        }
+        let _ = sidecar.shutdown(Shutdown::Both);
+        let _ = to_upstream.join();
+        let _ = to_client.join();
+        return Ok(());
+    }
     // Whichever side stops first, tear down both directions so the other
     // copy cannot block forever on a half-closed socket.
-    let _ = done_rx.recv();
     done.store(true, Ordering::SeqCst);
-    let _ = client.shutdown(Shutdown::Both);
-    let _ = sidecar.shutdown(Shutdown::Both);
-    let _ = to_upstream.join();
-    let _ = to_client.join();
     Ok(())
 }
 
@@ -1361,6 +1439,7 @@ fn relay_remote_plain(
             &upstream_activity,
             &upstream_done_flag,
             Some(&transform),
+            None,
         );
         let _ = remote_writer.shutdown(Shutdown::Write);
         upstream_done_flag.store(true, Ordering::SeqCst);
@@ -1376,7 +1455,7 @@ fn relay_remote_plain(
     let to_client = thread::spawn(move || {
         // A broken remote ends the tunnel; there is no second side to report it
         // to, so the result only decides nothing here, as in the sidecar path.
-        let _ = pump_raw(
+        let _ = ws_protocol::pump_server_frames_redacted(
             &mut remote_reader,
             &relay_writer,
             &relay_boundary,
@@ -1560,6 +1639,7 @@ fn pump_remote_client(
         activity,
         stop,
         Some(transform),
+        None,
     )
 }
 
@@ -1575,6 +1655,7 @@ fn pump_tls_downstream(
     client_stop: &mpsc::Receiver<io::Result<()>>,
 ) -> io::Result<()> {
     let mut buffer = [0u8; 8192];
+    let mut redactor = ws_protocol::ServerFrameRedactor::new();
     loop {
         if stop.load(Ordering::SeqCst) {
             return Ok(());
@@ -1598,18 +1679,24 @@ fn pump_tls_downstream(
         match stream.read(&mut buffer) {
             Ok(0) => return Ok(()),
             Ok(read) => {
-                let mut guard = client_writer
-                    .lock()
-                    .map_err(|_| io::Error::other("client writer poisoned"))?;
-                guard.write_all(&buffer[..read])?;
-                guard.flush()?;
-                // Tracked under the writer's lock, which the ping thread also
-                // holds before it writes: a heartbeat never lands inside this
-                // frame, however the remote split it across reads.
-                if let Ok(mut boundary) = boundary.lock() {
-                    boundary.feed(&buffer[..read]);
+                let frames = redactor.feed(&buffer[..read])?;
+                if !frames.is_empty() {
+                    let mut guard = client_writer
+                        .lock()
+                        .map_err(|_| io::Error::other("client writer poisoned"))?;
+                    for frame in &frames {
+                        guard.write_all(frame)?;
+                        // Tracked under the writer's lock, which the ping thread
+                        // also holds before it writes: a heartbeat never lands
+                        // inside this frame, however the remote split it across
+                        // reads.
+                        if let Ok(mut boundary) = boundary.lock() {
+                            boundary.feed(frame);
+                        }
+                    }
+                    guard.flush()?;
+                    drop(guard);
                 }
-                drop(guard);
                 if let Ok(mut last) = activity.lock() {
                     *last = Instant::now();
                 }
@@ -1765,6 +1852,159 @@ mod tests {
         client.write_all(&client_frame(0x1, true, b"ping")).unwrap();
         assert_eq!(read_server_frame(&mut client), b"pong");
         server.join().unwrap();
+    }
+
+    /// Regression: the bundled sidecar must not see a disconnect while a
+    /// server permission request is unanswered, otherwise the upstream maps
+    /// the failed send to `Permission::Cancel` and the pending approval is gone.
+    #[test]
+    fn keeps_the_sidecar_tunnel_open_when_a_permission_is_pending_and_the_client_leaves() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        let closed = Arc::new(AtomicBool::new(false));
+        let upstream_closed = Arc::clone(&closed);
+        let unexpected = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let unexpected_in = Arc::clone(&unexpected);
+        let server = thread::spawn(move || {
+            let (mut conn, _) = upstream.accept().unwrap();
+            let _ = read_test_head(&mut conn);
+            conn.write_all(
+                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+            )
+            .unwrap();
+            conn.write_all(&server_frame(
+                br#"{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{}}"#,
+            ))
+            .unwrap();
+            conn.flush().unwrap();
+            conn.set_read_timeout(Some(Duration::from_millis(50)))
+                .unwrap();
+            let mut buffer = [0u8; 256];
+            loop {
+                match conn.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(read) => unexpected_in
+                        .lock()
+                        .unwrap()
+                        .extend_from_slice(&buffer[..read]),
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::WouldBlock
+                                | io::ErrorKind::TimedOut
+                                | io::ErrorKind::Interrupted
+                        ) => {}
+                    Err(_) => break,
+                }
+            }
+            upstream_closed.store(true, Ordering::SeqCst);
+        });
+
+        let proxy = AcpBridge::start(
+            Arc::new(AtomicU16::new(upstream_port)),
+            "sidecar-secret".to_string(),
+        )
+        .unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        client
+            .write_all(handshake(proxy.port, &proxy.ticket).as_bytes())
+            .unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+        let frame = read_server_frame(&mut client);
+        assert!(
+            String::from_utf8_lossy(&frame).contains("request_permission"),
+            "expected the permission request to reach the client"
+        );
+
+        // The WebView leaves while the permission request is still unanswered.
+        client.write_all(&client_frame(0x8, true, b"")).unwrap();
+        client.flush().unwrap();
+        let _ = client.shutdown(Shutdown::Both);
+
+        thread::sleep(Duration::from_millis(700));
+        assert!(
+            !closed.load(Ordering::SeqCst),
+            "the sidecar tunnel was closed although a permission request was still pending"
+        );
+        assert!(
+            unexpected.lock().unwrap().is_empty(),
+            "a client Close frame or half-close leaked upstream while a permission was pending"
+        );
+
+        proxy.stop.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !closed.load(Ordering::SeqCst) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            closed.load(Ordering::SeqCst),
+            "stopping the bridge must end the lingering tunnel"
+        );
+        server.join().unwrap();
+    }
+
+    /// Without a pending permission the established behaviour is unchanged:
+    /// a client disconnect tears the sidecar tunnel down immediately.
+    #[test]
+    fn closes_the_sidecar_tunnel_on_client_disconnect_without_a_pending_permission() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        let closed = Arc::new(AtomicBool::new(false));
+        let upstream_closed = Arc::clone(&closed);
+        let server = thread::spawn(move || {
+            let (mut conn, _) = upstream.accept().unwrap();
+            let _ = read_test_head(&mut conn);
+            conn.write_all(
+                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+            )
+            .unwrap();
+            conn.flush().unwrap();
+            conn.set_read_timeout(Some(Duration::from_millis(50)))
+                .unwrap();
+            let mut buffer = [0u8; 256];
+            loop {
+                match conn.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(_) => {}
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::WouldBlock
+                                | io::ErrorKind::TimedOut
+                                | io::ErrorKind::Interrupted
+                        ) => {}
+                    Err(_) => break,
+                }
+            }
+            upstream_closed.store(true, Ordering::SeqCst);
+        });
+
+        let proxy = AcpBridge::start(
+            Arc::new(AtomicU16::new(upstream_port)),
+            "sidecar-secret".to_string(),
+        )
+        .unwrap();
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client
+            .write_all(handshake(proxy.port, &proxy.ticket).as_bytes())
+            .unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+        let _ = client.shutdown(Shutdown::Both);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !closed.load(Ordering::SeqCst) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            closed.load(Ordering::SeqCst),
+            "without a pending permission the tunnel should close on client disconnect"
+        );
+        server.join().unwrap();
+        drop(proxy);
     }
 
     #[test]
@@ -3281,6 +3521,17 @@ mod tests {
         let _ = child.wait();
     }
 
+    #[test]
+    fn rewrite_head_drops_webview_origin_and_rewrites_host_and_token() {
+        let head = "GET /acp?token=ticket HTTP/1.1\r\nHost: 127.0.0.1:4000\r\nOrigin: http://tauri.localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: acp, zoder-ticket.abc\r\n\r\n";
+        let rewritten = rewrite_head(head, 7000, "secret-token", Some("zoder-ticket.abc"));
+        assert!(rewritten.starts_with("GET /acp?token=secret-token HTTP/1.1\r\n"));
+        assert!(rewritten.contains("Host: 127.0.0.1:7000\r\n"));
+        assert!(!rewritten.to_ascii_lowercase().contains("origin:"));
+        assert!(rewritten.contains("Upgrade: websocket\r\n"));
+        assert!(rewritten.contains("Sec-WebSocket-Protocol: acp\r\n"));
+    }
+
     /// The module body without its test section, so the scans below cannot match the
     /// literals they look for inside their own assertions. Same idiom as the structural
     /// locks in `remote_ssh.rs` and `remote_fs.rs`.
@@ -4333,5 +4584,41 @@ mod tests {
         assert!(!raw.contains("sk-hidden"));
         assert!(!raw.contains("params"));
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn bridge_display_redaction_masks_tokens_and_leaves_plain_frames_alone() {
+        let plain = br#"{"jsonrpc":"2.0","method":"session/update","params":{"text":"hello"}}"#;
+        assert!(ws_protocol::transform_server_payload(plain).is_none());
+
+        let token = "ghp_1234567890abcdefghijklmnopqrstuvwxyz";
+        let line = format!(
+            r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"text":"{token}"}}}}"#
+        );
+        let redacted = ws_protocol::transform_server_payload(line.as_bytes()).expect("changed");
+        let redacted_text = String::from_utf8(redacted).unwrap();
+        assert!(!redacted_text.contains(token));
+        let parsed: serde_json::Value = serde_json::from_str(&redacted_text).unwrap();
+        assert_eq!(parsed["method"], "session/update");
+        assert!(ws_protocol::transform_server_payload(&[0xff, 0xfe]).is_none());
+    }
+
+    #[test]
+    fn frame_redactor_handles_split_frames_and_preserves_control_frames() {
+        let token = "ghp_1234567890abcdefghijklmnopqrstuvwxyz";
+        let text = format!(r#"{{"method":"session/update","text":"{token}"}}"#);
+        let mut text_frame = vec![0x81, text.len() as u8];
+        text_frame.extend_from_slice(text.as_bytes());
+        let ping = vec![0x89, 0x02, b'h', b'i'];
+        let mut input = text_frame.clone();
+        input.extend_from_slice(&ping);
+
+        let mut redactor = ws_protocol::ServerFrameRedactor::new();
+        assert!(redactor.feed(&input[..3]).unwrap().is_empty());
+        let frames = redactor.feed(&input[3..]).unwrap();
+        assert_eq!(frames.len(), 2);
+        let redacted_text = String::from_utf8_lossy(&frames[0]).to_string();
+        assert!(!redacted_text.contains(token));
+        assert_eq!(frames[1], ping);
     }
 }

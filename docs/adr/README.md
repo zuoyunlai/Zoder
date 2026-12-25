@@ -29,5 +29,7 @@ ADR 记录“为什么这样做”，以及以后怎么安全地改回去。功�
 | [0005](0005-no-bundles-catalog-signing.md) | 安装信任暂不引入 bundle、公共 catalog 与签名验证 | 已取代 |
 | [0006](0006-local-bundles-catalog.md) | 本地集合包与只读 catalog（不含签名） | 已采纳 |
 | [0007](0007-acp-backend-transport-modes.md) | 外部 ACP 后端统一走本机回环桥与可替换上游 | 提议 |
+| [0008](0008-acp-bridge-security-baseline.md) | 安全与观测基线下沉到 ACP 桥层，goose 补丁只保留进程内能力 | 已采纳 |
+| [0009](0009-backend-contract-layers.md) | 多端总控采用后端契约分层，内置 goose 以深度契约提供进程内能力 | 已采纳 |
 
 新 ADR 从 [`TEMPLATE.md`](TEMPLATE.md) 复制，编号取当前最大值加一。

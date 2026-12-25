@@ -13,8 +13,27 @@ fn wide(value: &str) -> Vec<u16> {
         .collect()
 }
 
-fn filter_buffer(label: &str) -> Vec<u16> {
-    format!("{label}\0*.html\0\0").encode_utf16().collect()
+/// Only plain ASCII extensions are accepted; anything else falls back to `html`.
+fn sanitize_extension(extension: Option<&str>) -> String {
+    let cleaned: String = extension
+        .unwrap_or("")
+        .trim()
+        .trim_start_matches('.')
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric())
+        .take(16)
+        .collect();
+    if cleaned.is_empty() {
+        "html".to_string()
+    } else {
+        cleaned.to_ascii_lowercase()
+    }
+}
+
+fn filter_buffer(label: &str, extension: &str) -> Vec<u16> {
+    format!("{label}\0*.{extension}\0\0")
+        .encode_utf16()
+        .collect()
 }
 
 fn selected_path(buffer: &[u16]) -> String {
@@ -32,6 +51,7 @@ pub fn save_file_as(
     content: String,
     title: String,
     filter_label: String,
+    extension: Option<String>,
 ) -> Result<Option<String>, String> {
     let owner = window.hwnd().map_err(|error| error.to_string())?;
     let mut file = vec![0u16; 1024];
@@ -39,9 +59,10 @@ pub fn save_file_as(
     let copy = name.len().min(file.len() - 1);
     file[..copy].copy_from_slice(&name[..copy]);
 
-    let filter = filter_buffer(&filter_label);
+    let extension_name = sanitize_extension(extension.as_deref());
+    let filter = filter_buffer(&filter_label, &extension_name);
     let title = wide(&title);
-    let extension = wide("html");
+    let extension = wide(&extension_name);
     let mut options = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: owner.0,
@@ -81,12 +102,23 @@ mod tests {
 
     #[test]
     fn filter_ends_with_double_nul() {
-        let buffer = filter_buffer("HTML 文件");
+        let buffer = filter_buffer("HTML 文件", "html");
         assert!(buffer.len() >= 3);
         assert_eq!(&buffer[buffer.len() - 2..], &[0, 0]);
         let text = String::from_utf16_lossy(&buffer);
         assert!(text.contains("HTML 文件"));
         assert!(text.contains("*.html"));
+        let json = String::from_utf16_lossy(&filter_buffer("JSON 文件", "json"));
+        assert!(json.contains("*.json"));
+    }
+
+    #[test]
+    fn sanitizes_the_extension_and_defaults_to_html() {
+        assert_eq!(sanitize_extension(None), "html");
+        assert_eq!(sanitize_extension(Some("")), "html");
+        assert_eq!(sanitize_extension(Some(".JSON")), "json");
+        assert_eq!(sanitize_extension(Some("../evil")), "evil");
+        assert_eq!(sanitize_extension(Some("a/b c")), "abc");
     }
 
     #[test]

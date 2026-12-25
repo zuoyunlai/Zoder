@@ -18,6 +18,7 @@ paths:
 | `docs/compatibility/` | 上游格式与事件的事实基线（Claude Code、ACP） |
 | `docs/evaluation/` | 评测方案、结果、运行日志 |
 | `docs/audit/` | 审计报告 |
+| `docs/product-strategy.md` | 产品定位、支柱、阶段路线、指标与取舍（不是规格，不定义行为） |
 | `参考/` | 研究 / 借鉴 / 反哺报告，已 gitignore |
 
 ## 写作

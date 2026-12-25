@@ -206,6 +206,15 @@ fn prepare_probe(
         cleanup_probe_root(paths);
         return Err(error);
     }
+    // Probes run with GOOSE_DISABLE_GLOBAL_SKILLS=1, which also hides the
+    // app-managed global skills. Put a project-level copy in the probe
+    // workspace so the methodology skills stay available, never shadowing the
+    // draft skill under test.
+    if let Err(error) = crate::skill_pack::write_probe_pack(&paths.workspace, &safe_skill_dir(name))
+    {
+        cleanup_probe_root(paths);
+        return Err(format!("无法写入探测工作区技能：{error}"));
+    }
     Ok(())
 }
 
@@ -274,8 +283,9 @@ pub fn start_skill_probe(
     if let Some(model) = request.model.as_deref() {
         extra.push(("GOOSE_MODEL", model));
     }
+    let goose_binary = resolve_goose_binary()?;
     let mut command = configure_goose_command(
-        Command::new(resolve_goose_binary()),
+        Command::new(goose_binary),
         &paths.home,
         &token,
         &state.broker_url,
@@ -325,7 +335,7 @@ pub fn start_skill_probe(
     match inserted {
         Ok(mut map) => {
             map.insert(
-                probe_id,
+                probe_id.clone(),
                 Probe {
                     child: Some(child),
                     proxy: Some(proxy),
@@ -333,6 +343,23 @@ pub fn start_skill_probe(
                 },
             );
             reservation.commit();
+            // Audit C9: PROBE_TIMEOUT_SECS used to be advisory — honoured only
+            // by the UI. If the UI never calls `stop_skill_probe` (crash,
+            // missed handler), the probe engine held one of the two slots
+            // until the app exited and new probes were refused. Reap it
+            // server-side; a UI stop before the deadline removes the entry so
+            // the reaper becomes a no-op.
+            let reaper_probe_id = probe_id;
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(PROBE_TIMEOUT_SECS));
+                let probe = probes()
+                    .lock()
+                    .ok()
+                    .and_then(|mut map| map.remove(&reaper_probe_id));
+                if let Some(probe) = probe {
+                    stop_probe(probe);
+                }
+            });
         }
         Err(error) => {
             let _ = child.kill();

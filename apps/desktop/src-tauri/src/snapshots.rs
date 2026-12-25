@@ -144,7 +144,7 @@ fn store_for(home: &Path, workspace: &str) -> Result<Store, String> {
 }
 
 fn run_git(git_dir: &Path, work_tree: &Path, args: &[&str]) -> io::Result<Output> {
-    let mut command = crate::platform::quiet_command("git");
+    let mut command = crate::platform::git_command();
     command
         .arg("--git-dir")
         .arg(git_dir)
@@ -154,23 +154,24 @@ fn run_git(git_dir: &Path, work_tree: &Path, args: &[&str]) -> io::Result<Output
             "-c",
             "core.autocrlf=false",
             "-c",
-            "core.fsmonitor=false",
-            "-c",
             "core.safecrlf=false",
             "-c",
             "core.quotepath=false",
         ])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "Zoder Snapshots")
         .env("GIT_AUTHOR_EMAIL", "snapshots@zoder.local")
         .env("GIT_COMMITTER_NAME", "Zoder Snapshots")
         .env("GIT_COMMITTER_EMAIL", "snapshots@zoder.local");
+    // Snapshots commit a whole tree, so the deadline is generous; it still
+    // bounds a hung git instead of blocking the turn forever (audit S10).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
     let output = crate::platform::run_command_capped(
         command,
         MAX_SNAPSHOT_GIT_OUTPUT,
         MAX_SNAPSHOT_GIT_STDERR,
+        deadline,
     )?;
     if output.truncated {
         return Err(io::Error::other("git 输出过大"));

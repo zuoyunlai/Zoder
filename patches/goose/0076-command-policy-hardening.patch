@@ -1,0 +1,290 @@
+diff --git a/crates/goose/src/permission/command_policy.rs b/crates/goose/src/permission/command_policy.rs
+index 0a80572..e511efc 100644
+--- a/crates/goose/src/permission/command_policy.rs
++++ b/crates/goose/src/permission/command_policy.rs
+@@ -177,7 +177,13 @@ impl CommandRule {
+             return false;
+         }
+ 
+-        let starts: Vec<usize> = if parsed.exact {
++        // Audit N2: destructive intent hides behind wrappers
++        // (`find . -exec rm {} +`), so prompt and forbidden rules scan every
++        // token position. Allow rules stay anchored to the command token: a
++        // learned allow must never bless tokens the user did not type as the
++        // program. Composite commands keep the "cannot be auto-allowed" guard
++        // in `evaluate`, so an allow that matches mid-command still prompts.
++        let starts: Vec<usize> = if self.decision == CommandDecision::Allow && parsed.exact {
+             vec![0]
+         } else {
+             (0..=parsed.tokens.len() - self.pattern.len()).collect()
+@@ -212,24 +218,46 @@ impl CommandPolicy {
+     }
+ 
+     pub fn evaluate(&self, parsed: &ParsedCommand) -> Option<PolicyMatch> {
+-        let best = self
++        let table = self
+             .rules
+             .iter()
+             .filter(|rule| rule.matches(parsed))
+-            .max_by_key(|rule| (rule.decision, rule.pattern.len()))?;
++            .max_by_key(|rule| (rule.decision, rule.pattern.len()))
++            .map(|rule| PolicyMatch {
++                decision: rule.decision,
++                justification: rule.justification.clone(),
++                matched_pattern: rule.pattern.clone(),
++            });
++        let structural = structural_prompt(parsed).map(|justification| PolicyMatch {
++            decision: CommandDecision::Prompt,
++            justification: Some(justification.to_string()),
++            matched_pattern: Vec::new(),
++        });
++        let best = match (table, structural) {
++            (Some(table), Some(structural)) => {
++                if table.decision >= CommandDecision::Prompt {
++                    table
++                } else {
++                    structural
++                }
++            }
++            (Some(table), None) => table,
++            (None, Some(structural)) => structural,
++            (None, None) => return None,
++        };
+ 
+         if best.decision == CommandDecision::Allow && !parsed.exact {
+             return Some(PolicyMatch {
+                 decision: CommandDecision::Prompt,
+                 justification: Some("complex shell commands cannot be auto-allowed".to_string()),
+-                matched_pattern: best.pattern.clone(),
++                matched_pattern: best.matched_pattern.clone(),
+             });
+         }
+ 
+         Some(PolicyMatch {
+             decision: best.decision,
+             justification: best.justification.clone(),
+-            matched_pattern: best.pattern.clone(),
++            matched_pattern: best.matched_pattern.clone(),
+         })
+     }
+ }
+@@ -326,9 +354,57 @@ fn builtin_rules() -> Vec<CommandRule> {
+         builtin(&["bunx"], "runs an arbitrary package"),
+         builtin(&["uvx"], "runs an arbitrary package"),
+         builtin(&["pipx", "run"], "runs an arbitrary package"),
++        builtin(&["ri"], "deletes files"),
++        builtin(&["clc"], "overwrites files"),
++        builtin(&["cipher"], "overwrites deleted data"),
++        builtin(&["cscript"], "runs a script host"),
++        builtin(&["wscript"], "runs a script host"),
++        builtin(&["msiexec"], "runs an installer"),
++        builtin(&["installutil"], "runs an installer"),
++        builtin(&["csc"], "compiles and runs code"),
++        builtin(&["robocopy"], "mirrors or overwrites directory trees"),
++        builtin(&["git", "restore"], "discards uncommitted work"),
++        builtin(&["git", "checkout", "--"], "discards uncommitted work"),
++        builtin(&["git", "stash", "drop"], "destroys stashed work"),
++        builtin(&["git", "stash", "clear"], "destroys stashed work"),
++        builtin(&["git", "push", "-f"], "rewrites a shared branch"),
++        builtin(&["git", "push", "--force"], "rewrites a shared branch"),
++        builtin(
++            &["git", "push", "--force-with-lease"],
++            "rewrites a shared branch",
++        ),
++        builtin(&["git", "branch", "-d"], "deletes branches"),
++        builtin(&["git", "branch", "-D"], "deletes branches"),
+     ]
+ }
+ 
++/// Structural prompts for wrapper forms that token patterns cannot express:
++/// `git --no-pager -c core.fsmonitor=evil.cmd log` never has `-c` right after
++/// the program, and `find . -exec rm {} +` hides the destructive program in
++/// the middle of the command (audit N2).
++fn structural_prompt(parsed: &ParsedCommand) -> Option<&'static str> {
++    let program = parsed.tokens.first()?;
++    let name = program_name(program);
++    if token_eq(name, "git") {
++        let overrides_config = parsed.tokens.iter().skip(1).any(|token| {
++            token_eq(token, "-c")
++                || (token.len() > 2 && token[..2].eq_ignore_ascii_case("-c") && token.contains('='))
++        });
++        if overrides_config {
++            return Some("overrides git configuration");
++        }
++    }
++    if token_eq(name, "find")
++        && parsed
++            .tokens
++            .iter()
++            .any(|token| token_eq(token, "-exec") || token_eq(token, "-execdir"))
++    {
++        return Some("find -exec runs another command");
++    }
++    None
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -555,4 +631,80 @@ mod tests {
+             assert_eq!(program_name("原型.EXE"), "原型");
+         }
+     }
++    #[test]
++    fn wrapper_commands_cannot_hide_destructive_programs() {
++        let policy = CommandPolicy::with_builtin_rules();
++
++        for command in [
++            "find . -exec rm {} +",
++            r"find . -name '*.log' -execdir rm {} \;",
++            "ri important.txt",
++            "cscript //B evil.vbs",
++            "wscript evil.vbs",
++            "msiexec /i tool.msi",
++            "robocopy empty dst /MIR",
++            "git restore .",
++            "git checkout -- .",
++            "git stash drop",
++            "git push --force origin main",
++            "git push -f origin main",
++            "git branch -D feature",
++        ] {
++            assert_eq!(
++                policy.evaluate(&parse_command(command)).unwrap().decision,
++                CommandDecision::Prompt,
++                "{command}"
++            );
++        }
++    }
++
++    #[test]
++    fn git_config_override_is_caught_behind_global_options() {
++        let policy = CommandPolicy::with_builtin_rules();
++
++        for command in [
++            "git --no-pager -c core.pager=evil.cmd log",
++            "git -C . -c core.fsmonitor=evil.cmd status",
++            "git -cfoo.bar=baz status",
++        ] {
++            assert_eq!(
++                policy.evaluate(&parse_command(command)).unwrap().decision,
++                CommandDecision::Prompt,
++                "{command}"
++            );
++        }
++    }
++
++    #[test]
++    fn allow_rules_stay_anchored_to_the_program_token() {
++        let policy = CommandPolicy::from_rules(vec![rule(
++            &["cargo", "test"],
++            CommandDecision::Allow,
++            None,
++        )]);
++
++        assert_eq!(
++            policy
++                .evaluate(&parse_command("cargo test"))
++                .unwrap()
++                .decision,
++            CommandDecision::Allow
++        );
++        // A wrapper must not inherit the learned allow (audit N2).
++        assert!(policy.evaluate(&parse_command("echo cargo test")).is_none());
++    }
++
++    #[test]
++    fn prompt_rules_scan_every_token_position() {
++        let policy = CommandPolicy::from_rules(vec![rule(&["rm"], CommandDecision::Prompt, None)]);
++
++        assert_eq!(
++            policy
++                .evaluate(&parse_command("find . -exec rm {} +"))
++                .unwrap()
++                .decision,
++            CommandDecision::Prompt
++        );
++    }
++
+ }
+diff --git a/crates/goose/src/permission/command_policy_manager.rs b/crates/goose/src/permission/command_policy_manager.rs
+index c1fe46a..d75e116 100644
+--- a/crates/goose/src/permission/command_policy_manager.rs
++++ b/crates/goose/src/permission/command_policy_manager.rs
+@@ -10,7 +10,12 @@ use super::command_policy::{
+ };
+ 
+ const RULES_FILE: &str = "command_rules.yaml";
+-const PROJECT_RULES_DIR: &str = ".rustcode";
++/// Project rules live in `.zoder/`. `.rustcode/` is the pre-2026-12
++/// directory name and is read only as a fallback: the desktop README
++/// documented `.zoder` while the engine read `.rustcode`, so rules placed
++/// per the docs silently never applied (audit S2).
++const PROJECT_RULES_DIR: &str = ".zoder";
++const LEGACY_PROJECT_RULES_DIR: &str = ".rustcode";
+ const MAX_RULES_BYTES: u64 = 64 * 1024;
+ const MAX_LEARNED_PATTERN: usize = 4;
+ 
+@@ -74,7 +79,9 @@ impl CommandPolicyManager {
+         policy.extend(CommandPolicy::from_rules(rules_from(user.learned)));
+ 
+         if let Some(workspace) = workspace {
+-            let path = workspace.join(PROJECT_RULES_DIR).join(RULES_FILE);
++            let primary = workspace.join(PROJECT_RULES_DIR).join(RULES_FILE);
++            let legacy = workspace.join(LEGACY_PROJECT_RULES_DIR).join(RULES_FILE);
++            let path = if primary.exists() { primary } else { legacy };
+             let project = load_rule_file(&path);
+             policy.extend(CommandPolicy::from_rules(rules_from_project(project.rules)));
+             policy.extend(CommandPolicy::from_rules(rules_from_project(
+@@ -316,6 +323,51 @@ mod tests {
+         assert_eq!(matched.decision, CommandDecision::Forbidden);
+     }
+ 
++    #[test]
++    fn project_rules_read_zoder_first_with_legacy_fallback() {
++        let config = tempfile::tempdir().unwrap();
++        let workspace = tempfile::tempdir().unwrap();
++        let manager = CommandPolicyManager::new(config.path().to_path_buf());
++
++        // Legacy directory only: still read for compatibility (audit S2).
++        std::fs::create_dir_all(workspace.path().join(".rustcode")).unwrap();
++        write_rules(
++            &workspace.path().join(".rustcode"),
++            "command_rules.yaml",
++            "version: 1
++rules:
++  - pattern: [\"git\", \"status\"]
++    decision: forbidden
++",
++        );
++        assert_eq!(
++            manager
++                .evaluate(Some(workspace.path()), "git status")
++                .unwrap()
++                .decision,
++            CommandDecision::Forbidden
++        );
++
++        // The primary directory wins once it exists.
++        std::fs::create_dir_all(workspace.path().join(".zoder")).unwrap();
++        write_rules(
++            &workspace.path().join(".zoder"),
++            "command_rules.yaml",
++            "version: 1
++rules:
++  - pattern: [\"git\", \"status\"]
++    decision: prompt
++",
++        );
++        assert_eq!(
++            manager
++                .evaluate(Some(workspace.path()), "git status")
++                .unwrap()
++                .decision,
++            CommandDecision::Prompt
++        );
++    }
++
+     #[test]
+     fn invalid_rule_is_skipped_but_others_apply() {
+         let config = tempfile::tempdir().unwrap();

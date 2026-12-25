@@ -135,9 +135,32 @@ pub struct BackendState {
     /// Sanitized SSH stderr for UI display (T011). Only meaningful when
     /// `remote_state` is `Error`.
     pub remote_error_details: std::sync::RwLock<Option<String>>,
+    /// Canonical root of the workspace the UI currently has open (audit S11).
+    /// Synchronized by `workspace_set_active`; local file commands compare the
+    /// renderer-supplied root against this value. `None` fails closed.
+    pub active_workspace: std::sync::RwLock<Option<String>>,
 }
 
 impl BackendState {
+    /// Records the active local workspace root. `None` clears it (for remote
+    /// scopes), which makes local file commands fail closed until a local
+    /// workspace is activated again.
+    pub fn set_active_workspace(&self, workspace: Option<String>) {
+        let normalized = workspace
+            .map(|path| crate::workspace_trust::normalize_key(std::path::Path::new(&path)));
+        *self
+            .active_workspace
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = normalized;
+    }
+
+    pub fn active_workspace(&self) -> Option<String> {
+        self.active_workspace
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
     pub fn active_backend(&self) -> ActiveBackend {
         self.active
             .read()
@@ -433,6 +456,10 @@ pub fn prepare_goose_home(root: &Path) -> io::Result<PathBuf> {
     let capabilities_path = config_dir.join("capabilities.json");
     write_capabilities(&capabilities_path)?;
     write_skill_bootstrap(&config_dir)?;
+    // Methodology skills are Zoder product content now; they are delivered as
+    // ordinary global skills under the goose config dir instead of compiled
+    // built-ins (see skill_pack.rs).
+    crate::skill_pack::sync_bundled_skills(&config_dir)?;
 
     for (file, contents) in PROVIDER_PRESETS {
         write_provider_preset(&providers_dir.join(file), contents)?;
@@ -521,12 +548,12 @@ fn write_provider_preset(path: &Path, defaults: &str) -> io::Result<()> {
     Ok(())
 }
 
-pub fn resolve_goose_binary() -> PathBuf {
+pub fn resolve_goose_binary() -> Result<PathBuf, String> {
     #[cfg(debug_assertions)]
     if let Ok(path) = std::env::var("ZODER_GOOSE_BIN") {
         let candidate = PathBuf::from(path);
         if candidate.is_file() {
-            return candidate;
+            return Ok(candidate);
         }
         crate::log_error!(
             "goose",
@@ -545,13 +572,15 @@ pub fn resolve_goose_binary() -> PathBuf {
             ] {
                 let candidate = dir.join(name);
                 if candidate.exists() {
-                    return candidate;
+                    return Ok(candidate);
                 }
             }
         }
     }
 
-    PathBuf::from("goose")
+    // Audit S5: a bare-name fallback would silently spawn an unpatched goose
+    // from PATH while still treating it as the trusted bundled engine.
+    Err("未找到 goose（内置）引擎，请重新安装 Zoder 或运行 scripts/build-goose.ps1".to_string())
 }
 
 pub fn sidecar_log_path(home: &Path) -> PathBuf {
@@ -559,7 +588,11 @@ pub fn sidecar_log_path(home: &Path) -> PathBuf {
 }
 
 fn sidecar_health_ok(port: u16, token: &str) -> bool {
-    if token.contains('\r') || token.contains('\n') {
+    // Readiness rides on an upstream route that already validates the secret
+    // (the MCP app proxy shell), so Zoder needs no `/ready` patch in goose.
+    // A random local process returning 200 on the unauthenticated `/health`
+    // cannot produce this page for the right token.
+    if token.is_empty() || token.contains(['\r', '\n', '&', '#', ' ']) {
         return false;
     }
     let address = SocketAddr::from(([127, 0, 0, 1], port));
@@ -569,7 +602,7 @@ fn sidecar_health_ok(port: u16, token: &str) -> bool {
     let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
     let request = format!(
-        "GET /ready HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Secret-Key: {token}\r\nConnection: close\r\n\r\n"
+        "GET /mcp-app-proxy?secret={token} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
     );
     if stream.write_all(request.as_bytes()).is_err() {
         return false;
@@ -590,7 +623,7 @@ fn sidecar_health_ok(port: u16, token: &str) -> bool {
     }
     let text = String::from_utf8_lossy(&response);
     let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    head.starts_with("HTTP/1.1 200") && body.contains("ok")
+    head.starts_with("HTTP/1.1 200") && body.contains("MCP App Sandbox")
 }
 
 #[cfg(test)]
@@ -693,8 +726,9 @@ pub fn spawn_goose(
         None => Stdio::null(),
     };
 
+    let goose_binary = resolve_goose_binary().map_err(io::Error::other)?;
     let mut command = configure_goose_command(
-        Command::new(resolve_goose_binary()),
+        Command::new(goose_binary),
         home,
         token,
         broker_url,
@@ -717,11 +751,17 @@ pub fn spawn_goose(
 
 #[cfg(windows)]
 fn git_shell_dirs() -> Vec<PathBuf> {
-    let mut command = crate::platform::quiet_command("git");
+    let mut command = crate::platform::git_command();
     command.arg("--exec-path");
-    let output = crate::platform::run_command_capped(command, 64 * 1024, 64 * 1024)
-        .ok()
-        .filter(|output| output.status.success());
+    let output = crate::platform::run_command_capped(
+        command,
+        64 * 1024,
+        64 * 1024,
+        // Startup path: a hung git must not block the sidecar spawn (audit S10).
+        Instant::now() + Duration::from_secs(5),
+    )
+    .ok()
+    .filter(|output| output.status.success());
     let Some(output) = output else {
         return Vec::new();
     };
@@ -1247,6 +1287,39 @@ mod tests {
     }
 
     #[test]
+    fn writes_bundled_methodology_skills_as_global_skills() {
+        let root = temp_root();
+        let home = prepare_goose_home(&root).unwrap();
+        let skills = home
+            .join("Block")
+            .join("goose")
+            .join("config")
+            .join("skills");
+        for (name, content) in crate::skill_pack::BUNDLED_SKILLS {
+            let path = skills.join(name).join("SKILL.md");
+            assert_eq!(fs::read_to_string(&path).unwrap(), content, "{name}");
+        }
+        let manifest = fs::read_to_string(skills.join(".zoder-manifest.json")).unwrap();
+        assert!(manifest.contains("\"plan\""));
+    }
+
+    #[test]
+    fn keeps_user_edited_methodology_skill_on_next_prepare() {
+        let root = temp_root();
+        let home = prepare_goose_home(&root).unwrap();
+        let plan = home
+            .join("Block")
+            .join("goose")
+            .join("config")
+            .join("skills")
+            .join("plan")
+            .join("SKILL.md");
+        fs::write(&plan, "custom plan skill").unwrap();
+        prepare_goose_home(&root).unwrap();
+        assert_eq!(fs::read_to_string(&plan).unwrap(), "custom plan skill");
+    }
+
+    #[test]
     fn writes_default_provider_and_config_once() {
         let root = temp_root();
         let home = prepare_goose_home(&root).unwrap();
@@ -1612,8 +1685,8 @@ mod tests {
                 let mut request = [0u8; 512];
                 let count = socket.read(&mut request).unwrap_or(0);
                 let text = String::from_utf8_lossy(&request[..count]);
-                let response: &[u8] = if text.contains("X-Secret-Key: test-token") {
-                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                let response: &[u8] = if text.contains("GET /mcp-app-proxy?secret=test-token ") {
+                    b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n<html><title>MCP App Sandbox</title></html>"
                 } else {
                     b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                 };
@@ -1669,6 +1742,24 @@ mod tests {
             let _ = socket.write_all(
                 b"HTTP/1.1 404 Not Found\r\nContent-Length: 3\r\nConnection: close\r\n\r\nno!",
             );
+        });
+
+        assert!(!sidecar_health_ok(port, "test-token"));
+        let _ = server.join();
+    }
+
+    #[test]
+    fn readiness_rejects_a_plain_ok_page_from_another_process() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let Ok((mut socket, _)) = listener.accept() else {
+                return;
+            };
+            let mut request = [0u8; 512];
+            let _ = socket.read(&mut request);
+            let _ = socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
         });
 
         assert!(!sidecar_health_ok(port, "test-token"));

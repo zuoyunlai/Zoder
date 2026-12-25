@@ -1,5 +1,8 @@
 # 0002 ACP 差异输出（acp-diff-output）回推候选
 
+> 基线说明（2026-12-25）：本说明的证据在 `v1.62.0` 上采集。当前固定基线已升级为 `v1.63.0`（`b36eb94`），本补丁在 v1.63.0 构建中仍按序应用成功，且在 `v1.64.0` 上也仍可应用（未出现在兼容检查失败清单内）。
+
+
 - 补丁：`patches/goose/0002-acp-diff-output.patch`（250 行，2 个文件）
 - 上游提交：`12226d47d49606fae384e3e212c68f08ef862454`（tag `v1.62.0`）
 - 结论：**可回推**（有条件）。在固定提交上干净应用，受影响模块与整 crate 测试均无新增失败；
@@ -98,7 +101,12 @@ test result: FAILED. 2130 passed; 38 failed; 0 ignored; 0 measured; 0 filtered o
 `SECRET_ENV` 仅命中 1 次 `TRUST`，出现在补丁上下文行 `TRUSTED_TOOL_UPDATE_META_KEY`（上游既有
 常量），不是补丁引入的语义。未依赖任何前置 Zoder 补丁。
 
-## 上游提案草案（issue / PR 描述草稿，尚未发布）
+## 已发布的上游 issue（2026-12-25）
+
+- issue：[#14541 ACP: emit ToolCallContent::Diff for developer__write and developer__edit results](https://github.com/aaif-goose/goose/issues/14541)
+- 发布文本按 goose 的 feature request 模板从下方草案改写（问题/期望结果/可能方案/额外上下文），不含代码级实现细节；草案原文保留于下。
+
+### 原草案（发布前，PR 描述体）
 
 > **Title:** feat(acp): emit `ToolCallContent::Diff` for `developer__write` / `developer__edit`
 >

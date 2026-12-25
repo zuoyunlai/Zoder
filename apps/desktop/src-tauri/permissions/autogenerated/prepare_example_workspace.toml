@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-prepare-example-workspace"
+description = "Enables the prepare_example_workspace command without any pre-configured scope."
+commands.allow = ["prepare_example_workspace"]
+
+[[permission]]
+identifier = "deny-prepare-example-workspace"
+description = "Denies the prepare_example_workspace command without any pre-configured scope."
+commands.deny = ["prepare_example_workspace"]

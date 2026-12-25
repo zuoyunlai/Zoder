@@ -36,7 +36,7 @@
 ## 边界与风险
 
 - [x] CHK015 安全边界写入不变量与 TECH：只读、不写文件、路径按会话工作目录解析、不开放网络？[Coverage]
-- [x] CHK016 回滚路径明确（删除 `0057-read-section-tool.patch` 并重建 sidecar，旧会话不受影响）？[Coverage]
+- [x] CHK016 回滚路径明确（删除 `0057-skill-semantics.patch` 并重建 sidecar，旧会话不受影响）？[Coverage]
 - [x] CHK017 非目标与假设写清 UTF-8 前提、超大文档需拆分、绝对路径沿用 developer 工具边界？[Coverage]
 
 ## 备注

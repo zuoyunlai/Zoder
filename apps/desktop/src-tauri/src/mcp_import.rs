@@ -619,10 +619,7 @@ pub fn import_candidates(
 }
 
 fn workspace_trusted(state: &crate::goose::BackendState, workspace: &str) -> bool {
-    matches!(
-        crate::workspace_trust::status(&state.home, workspace),
-        Ok(Some(crate::workspace_trust::TrustValue::Trusted))
-    )
+    crate::workspace_trust::is_trusted(&state.home, workspace)
 }
 
 #[tauri::command]

@@ -1,3 +1,4 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { ThemeImportResult } from "./import";
 import { normalizeTheme } from "./import";
 import { ThemeValidationError } from "./validate";
@@ -52,9 +53,31 @@ export function resolveThemeJsonUrl(input: string): string {
   return new URL(`/r/themes/${encodeURIComponent(slug)}`, url.origin).toString();
 }
 
+/**
+ * Audit C16: the release CSP blocks page-side `fetch` to theme hosts
+ * (`connect-src` only allows self and api.github.com), so "import from link"
+ * silently failed in every packaged build. The desktop runs the download in
+ * Rust (`fetch_theme_url`, HTTPS + size cap + timeout); the browser pairing
+ * page keeps the plain fetch and reports the CSP failure honestly.
+ */
+async function tauriThemeFetcher(input: RequestInfo | URL): Promise<Response> {
+  const url =
+    typeof input === "string"
+      ? input
+      : input instanceof URL
+        ? input.toString()
+        : input.url;
+  const text = await invoke<string>("fetch_theme_url", { url });
+  return new Response(text, { status: 200 });
+}
+
+export function themeFetcher(): typeof fetch {
+  return isTauri() ? tauriThemeFetcher : fetch;
+}
+
 export async function fetchThemeFromUrl(
   input: string,
-  fetcher: typeof fetch = fetch,
+  fetcher: typeof fetch = themeFetcher(),
 ): Promise<ThemeImportResult> {
   const url = resolveThemeJsonUrl(input);
 

@@ -1053,12 +1053,15 @@ fn read_ws_frame<R: Read>(reader: &mut R, expect_mask: bool) -> std::io::Result<
 }
 
 fn allowed_client_message(payload: &[u8]) -> bool {
+    // Audit C10: the read-only boundary used to treat unparsable text as
+    // allowed and binary frames fell through unfiltered; both now fail
+    // closed and the upstream decides nothing.
     match serde_json::from_slice::<serde_json::Value>(payload) {
         Ok(value) => value
             .get("method")
             .and_then(serde_json::Value::as_str)
             .is_some_and(read_only_allows),
-        Err(_) => true,
+        Err(_) => false,
     }
 }
 
@@ -1108,8 +1111,9 @@ fn filter_client_stream(
             0x0 if in_text => {
                 push_fragment(&mut message, &mut frames, frame, MAX_WS_MESSAGE)?;
             }
+            // Audit C10: binary frames and stray continuations are dropped on
+            // read-only connections instead of forwarded unfiltered.
             _ => {
-                upstream.write_all(&frame.raw)?;
                 continue;
             }
         }

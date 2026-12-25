@@ -164,7 +164,7 @@ fn edit<R>(
     change: impl FnOnce(&mut ThreadsFile) -> Result<R, String>,
 ) -> Result<(R, ThreadsFile), String> {
     let path = threads_path(root);
-    let mut output: Option<R> = None;
+    let mut output: Option<(R, ThreadsFile)> = None;
     crate::persist::with_locked_file::<ThreadsFile, Result<(), String>>(
         &path,
         MAX_THREADS_BYTES,
@@ -174,12 +174,14 @@ fn edit<R>(
                 return Err(format!("线程存储版本 {} 不受支持", file.version));
             }
             let value = change(file)?;
-            output = Some(value);
+            // Audit A8-8: snapshot inside the lock. Reload-after-release could
+            // return a file that did not contain this edit when another writer
+            // landed in between.
+            output = Some((value, file.clone()));
             Ok(())
         },
     )??;
-    let file = load(root)?;
-    Ok((output.expect("edit closure ran"), file))
+    Ok(output.expect("edit closure ran"))
 }
 
 /// Inserts or replaces a thread by id.

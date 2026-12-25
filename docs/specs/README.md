@@ -68,15 +68,27 @@
 | `companion-dock/` | 已实现 | 伴随预览 Dock 与空状态 |
 | `bundles-catalog/` | 已实现 | 带哈希的技能/配方集合包与远程 catalog |
 | `integrated-terminal/` | 已实现 | 右侧 dock 集成终端（ConPTY + xterm.js） |
-| `integrated-terminal-tabs/` | 草稿 | 集成终端多标签（独立进程、标签栏与切换回放） |
-| `external-backend/` | 草稿 | 可执行任意本机命令的 profile + 非回环明文 ws 拒绝 |
+| `integrated-terminal-tabs/` | 已实现 | 集成终端多标签（独立进程、标签栏与切换回放） |
+| `external-backend/` | 已实现 | 可执行任意本机命令的 profile + 非回环明文 ws 拒绝 |
 | `remote-workspace/` | 草稿 | 远端命令在远端用户权限内执行，Zoder 不加沙箱 |
-| `multi-backend/` | 草稿 | 多后端运行时、共享资产（Library/MCP）、Zoder MCP 协作与后端发现向导 |
+| `multi-backend/` | 已实现 | 多后端运行时、共享资产（Library/MCP）、Zoder MCP 协作与后端发现向导 |
+| `backend-contract/` | 已实现 | 后端契约分层、深度能力三态协商与补丁归属/预算 |
+| `differentiation-visibility/` | 草稿 | 差异化能力可见与首次体验（开关默认与分组、能力发现引导、保护矩阵、热生效、示例、本地指标） |
+| `collaboration-templates/` | 草稿 | 多后端三阶段协作模板（计划→执行→审查、隔离工作树、审查包、阶段结果） |
+| `team-assets/` | 草稿 | 团队资产包导出/导入（`.zoder/` 资产 + 非秘密 MCP 结构，受信任与冲突规则保护） |
 | `keyboard-shortcuts/` | 草稿 | 全局 keydown 接管 + WebView2 保留组合 |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
 
-本分支三个规格（`external-backend` / `remote-workspace` / `keyboard-shortcuts`）在功能合入后仍标「草稿」，直到 `/spec-converge <id>` 收敛并把上表状态改为「已实现」；在此之前，行为以代码与各自 `PRODUCT.md` 为准，进度以 `TASKS.md` 勾选为准。
+`remote-workspace` 与 `keyboard-shortcuts` 的功能已随版本发布，但各自保留一个诚实的未勾任务（真机输入法矩阵、真实局域网时延），收敛前状态维持「草稿」，行为以代码与各自 `PRODUCT.md` 为准。
+
+产品方向（定位、支柱、阶段路线与度量）见 [`docs/product-strategy.md`](../product-strategy.md)；它不定义行为，行为以本目录规格为准。
+
+## 功能预算与日落
+
+- 新增用户可见开关或改变开关默认值，必须在该规格 `PRODUCT.md` 的成功标准中写明可测量指标，并对应 `docs/product-strategy.md` 的四大支柱之一。
+- 每个 minor 版本复核一次开关使用率（本地指标可用后）：连续两个版本无使用证据的实验开关，实现侧提出保留、改为默认关闭或移除的建议；默认值变更与移除先改规格与发布说明。
+- 开关默认值与去留决定记录在对应版本的 `docs/superpowers/plans/` 计划「执行记录」中。
 
 ## 模板与校验
 

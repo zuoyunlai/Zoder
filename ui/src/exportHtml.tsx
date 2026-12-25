@@ -33,8 +33,19 @@ function escapeAttribute(text: string): string {
 }
 
 function markdownHtml(text: string): string {
+  // Audit C15: the exported file is opened from `file://` with no CSP, so a
+  // remote `img` in model output would beacon the recipient's IP on open.
+  // Chat attachments are embedded separately below; markdown images render
+  // as nothing in the export.
   return renderToStaticMarkup(
-    <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>,
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
+      components={{
+        img: () => null,
+      }}
+    >
+      {text}
+    </ReactMarkdown>,
   );
 }
 

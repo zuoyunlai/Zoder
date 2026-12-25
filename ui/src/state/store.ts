@@ -119,12 +119,32 @@ import {
 import { listThreads, upsertThread, type ThreadHandoff, type ZoderThread } from "../threads";
 import { isFeatureEnabled } from "../features";
 import {
+  bridgePolicyNotice,
+  type BridgePolicyNotice,
+} from "../bridgePolicyNotice";
+import {
+  recordApproval,
+  recordCollaborationTasks,
+  recordSessionCreated,
+  recordTurnCompleted,
+  recordTurnFailed,
+} from "../metrics";
+import {
   loadLastModel,
   loadLastProvider,
   saveLastModel,
   saveLastProvider,
 } from "../providers";
 import { saveBackendModels } from "../backendModels";
+import {
+  ROLE_LABEL_KEYS,
+  buildStagePrompt,
+  saveCollaborationRun,
+  truncateForHandoff,
+  type CollaborationIsolation,
+  type CollaborationRun,
+  type CollaborationTemplate,
+} from "../collaboration";
 import {
   BUNDLED_BACKEND_ID,
   forgetLastSession,
@@ -133,6 +153,7 @@ import {
   normalizeWorkspacePath,
   saveLastSession,
   saveWorkspace,
+  setActiveWorkspace,
 } from "../workspace";
 import {
   getWorkspaceTrust,
@@ -211,6 +232,7 @@ export interface SideChatState {
     kind?: string;
     details?: string;
     description?: string;
+    bridgeNotice?: BridgePolicyNotice;
   } | null;
 }
 
@@ -270,6 +292,8 @@ export interface AppState {
     threadId?: string;
     /** Child thread name when a delegated child requests approval. */
     childThreadName?: string;
+    /** Non-blocking bridge policy warning for external backends (R3-3). */
+    bridgeNotice?: BridgePolicyNotice;
   } | null;
   sideChat: SideChatState | null;
   /** Lossy cross-backend handoff preview (P3 T044); null unless user-triggered. */
@@ -305,6 +329,16 @@ export interface AppState {
   markDiscoveryWizardSeen(): void;
   retryBackend(): Promise<void>;
   switchToBundledBackend(): Promise<void>;
+  /**
+   * Applies saved provider config/key changes without exiting the app
+   * (differentiation-visibility FR-005): restarts the bundled backend and
+   * reconnects while keeping the workspace, current session and drafts. When a
+   * turn or approval is in flight, the reload is deferred until it settles.
+   */
+  reloadAfterProviderChange(): Promise<{
+    status: "applied" | "deferred" | "skipped" | "failed";
+    error?: string;
+  }>;
   /** Stops one pooled (non-active) runtime without disturbing other backends. */
   stopBackendRuntime(backendId: string): Promise<void>;
   /** Mirrors one `remote://changed` payload (FR-002) and follows it with the scope. */
@@ -351,6 +385,14 @@ export interface AppState {
   setFanoutBackends(ids: string[]): void;
   setFanoutSharedWorkspace(shared: boolean): void;
   submitFanout(backends: FanoutBackend[], text: string): Promise<FanoutLane[]>;
+  runCollaborationTemplate(input: {
+    template: CollaborationTemplate;
+    task: string;
+    backendIds: string[];
+    isolation: CollaborationIsolation;
+  }): Promise<{ run: CollaborationRun; error?: string }>;
+  cancelCollaboration(): void;
+  openCollaborationStage(backendId: string, sessionId: string): Promise<void>;
   setDelegationState(asks: DelegationAsk[], gates: DelegationGate[]): void;
   setDelegatedSessions(sessions: Record<string, string>): void;
   cancelThreadSessions(
@@ -536,6 +578,8 @@ function createState(
   const wakeInFlight = new Set<string>();
   const dispatchInFlight = new Set<string>();
   let nextNewSessionThreadId: string | null = null;
+  let collaborationAbort = false;
+  let collaborationRunning = false;
   let closedSignal: Promise<never> | null = null;
   let pendingPermissions: Array<{
     attentionId: string;
@@ -557,6 +601,9 @@ function createState(
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectAttempt = 0;
   let backendRestartAttempted = false;
+  let providerReconnectInFlight = false;
+  let providerReloadRunning = false;
+  let providerReloadTimer: ReturnType<typeof setTimeout> | null = null;
   let actionEpoch = 0;
   // Bumped by resetBackend: attempts started before a backend switch must not
   // publish their connection, bootstrap, sessions or status afterwards.
@@ -938,6 +985,104 @@ function createState(
     }
   }
 
+  function providerReloadBusy(): boolean {
+    const state = get();
+    return (
+      state.status === "streaming" ||
+      state.permission !== null ||
+      state.elicitation !== null
+    );
+  }
+
+  async function softReconnectAfterRestart(): Promise<void> {
+    cancelReconnect();
+    const scope = backendScope();
+    const stale = connections.get(scope);
+    if (stale) {
+      discardedConnections.add(stale);
+      connections.delete(scope);
+      connectingByBackend.delete(scope);
+      try {
+        stale.close();
+      } catch {
+        // The socket may already be closed by the sidecar restart.
+      }
+    }
+    connecting = null;
+    closedSignal = null;
+    const epoch = connectEpoch;
+    set({ status: "connecting", error: null });
+    try {
+      const conn = await ensureConnection();
+      const info = await conn.initialize();
+      if (epoch !== connectEpoch) return;
+      set({ status: "ready", error: null, backendInfo: info });
+      await loadSessions(conn, epoch);
+      if (epoch !== connectEpoch) return;
+      const currentId = get().currentId;
+      if (currentId) await get().openSession(currentId);
+    } catch (error) {
+      if (epoch !== connectEpoch) return;
+      const message = errorMessage(error);
+      set({ status: "error", error: message });
+      throw error;
+    }
+  }
+
+  async function applyProviderReload(): Promise<{
+    status: "applied" | "deferred" | "skipped" | "failed";
+    error?: string;
+  }> {
+    if (providerReloadRunning) return { status: "deferred" };
+    providerReloadRunning = true;
+    providerReconnectInFlight = true;
+    try {
+      const core = await import("@tauri-apps/api/core");
+      await core.invoke("restart_backend");
+      await softReconnectAfterRestart();
+      const boot = bootstrap;
+      if (boot) {
+        runtimeKey = `${boot.backendId || BUNDLED_BACKEND_ID}:${boot.backendKind || "bundled"}:${boot.generation ?? 0}:${boot.incarnation ?? "legacy"}`;
+      }
+      set({ notice: null });
+      return { status: "applied" };
+    } catch (error) {
+      const message = errorMessage(error);
+      set({ error: message, status: "error", notice: null });
+      return { status: "failed", error: message };
+    } finally {
+      providerReconnectInFlight = false;
+      providerReloadRunning = false;
+    }
+  }
+
+  async function refreshBundledAfterProviderChange(): Promise<{
+    status: "applied" | "deferred" | "skipped" | "failed";
+    error?: string;
+  }> {
+    if (!isTauri()) return { status: "skipped" };
+    if (backendScope() !== BUNDLED_BACKEND_ID) {
+      set({ notice: "配置已更新；将在下次使用 goose（内置）时生效" });
+      return { status: "skipped" };
+    }
+    if (providerReloadBusy()) {
+      set({ notice: "配置已更新；当前回合或审批结束后自动重连生效" });
+      if (providerReloadTimer === null) {
+        const tick = () => {
+          providerReloadTimer = null;
+          if (providerReloadBusy()) {
+            providerReloadTimer = setTimeout(tick, 500);
+            return;
+          }
+          void applyProviderReload();
+        };
+        providerReloadTimer = setTimeout(tick, 500);
+      }
+      return { status: "deferred" };
+    }
+    return applyProviderReload();
+  }
+
   function externalBackendKind(kind?: string): boolean {
     return kind === "stdio" || kind === "websocket" || kind === "ssh";
   }
@@ -1062,6 +1207,18 @@ function createState(
             );
           } catch (error) {
             set({ error: errorMessage(error) });
+            // Audit C3: `items` was cleared before the load; a failed reload
+            // must not leave an empty chat with only a banner. Restore the
+            // snapshot the user left behind.
+            const snapshot = takeSnapshot(sessionSnapshots, threadIdFor(currentId));
+            if (
+              get().currentId === currentId &&
+              get().items.length === 0 &&
+              snapshot &&
+              snapshot.items.length > 0
+            ) {
+              set({ items: [...snapshot.items] });
+            }
           }
           if (get().currentId === currentId && get().status !== "streaming") {
             const marker = interruptedMarker(get().items);
@@ -1130,6 +1287,7 @@ function createState(
               ? delegatedName(first.sessionId, first.backendId) ??
                 sessionLabel(first.sessionId, first.backendId)
               : undefined,
+            bridgeNotice: bridgePolicyNotice(first.request),
           }
         : null,
     });
@@ -1158,6 +1316,7 @@ function createState(
                     description: textFromToolCallContent(
                       first.request.toolCall?.content,
                     ),
+                    bridgeNotice: bridgePolicyNotice(first.request),
                   }
                 : null,
             },
@@ -1819,6 +1978,9 @@ function createState(
             effectiveScope,
           );
           set({ workspace });
+          if (isTauri()) {
+            await setActiveWorkspace(effectiveScope === "local" ? workspace : null);
+          }
           void warmSnapshots(workspace);
           if (isTauri()) void get().refreshWorkspaceTrust();
         }
@@ -2073,12 +2235,36 @@ function createState(
     if (!stale()) void syncThreadIndex();
   }
 
+  /** Records one finished turn into the local metrics snapshot (FR-008). */
+  function recordTurnMetrics(
+    backendId: string,
+    sessionId: string,
+    response: unknown,
+  ) {
+    const stopReason = (
+      response as { stopReason?: string } | undefined
+    )?.stopReason;
+    if (stopReason === "cancelled") return;
+    const turn = get().usageBySession[sessionId]?.turn;
+    recordTurnCompleted({
+      backendId,
+      totalTokens: turn?.total ?? 0,
+      costUsd: turn?.cost ?? 0,
+      costKnown: turn?.costKnown ?? false,
+    });
+  }
+
   async function promptNow(
     text: string,
     attachments: PromptAttachment[] = [],
   ) {
     cancelReconnect();
     const sessionEpoch = connectEpoch;
+    // Audit C1: every runtime map touch below must stay in the backend that
+    // owned the turn when it started. `scopedKey(sessionId)` and
+    // `backendScope()` re-read the live scope, so a backend switch mid-turn
+    // would clean up (or cancel permissions of) the *new* backend's session.
+    const turnBackendId = backendScope();
     const startWorkspace = get().workspace;
     let sessionId: string | null = get().currentId;
     let checkpoint: Promise<string | null> | null = null;
@@ -2099,7 +2285,7 @@ function createState(
         return;
       }
 
-      const activeKey = scopedKey(sessionId);
+      const activeKey = scopedKey(sessionId, turnBackendId);
       checkpoint = checkpointTurn(startWorkspace, sessionId);
       pendingCheckpoints.add(activeKey);
       const checkpointPromise = checkpoint;
@@ -2157,6 +2343,7 @@ function createState(
         : null;
       if (statusLine) blocks.unshift({ type: "text", text: statusLine });
       const response = await promptWithWatchdog(conn, sessionId, blocks);
+      recordTurnMetrics(turnBackendId, sessionId, response);
       await settleDelegationTurn(sessionId, "completed");
       const promptMessageId = (
         response as
@@ -2187,10 +2374,11 @@ function createState(
         void maybeSuggestQuestion(sessionId);
       }
     } catch (error) {
+      recordTurnFailed();
       if (sessionId) {
         void settleDelegationTurn(sessionId, "error");
-        activeRunBySession.delete(scopedKey(sessionId));
-        failedSessions.add(scopedKey(sessionId));
+        activeRunBySession.delete(scopedKey(sessionId, turnBackendId));
+        failedSessions.add(scopedKey(sessionId, turnBackendId));
       }
       if (get().currentId === sessionId) {
         patchActiveSession(sessionId, {
@@ -2204,13 +2392,13 @@ function createState(
         resolvePermissionsForSession(
           sessionId,
           { outcome: { outcome: "cancelled" } },
-          backendScope(),
+          turnBackendId,
         );
         attentionItems = removeAttentionForSession(
           attentionItems,
           sessionId,
           "done",
-          backendScope(),
+          turnBackendId,
         );
         addAttention({
           id: uniqueId("attention"),
@@ -2224,13 +2412,13 @@ function createState(
       }
     } finally {
       if (sessionId) {
-        const key = scopedKey(sessionId);
+        const key = scopedKey(sessionId, turnBackendId);
         runningSessions.delete(key);
         syncRunning();
         notifyIdle(sessionId);
       }
       if (sessionId && checkpoint) {
-        const key = scopedKey(sessionId);
+        const key = scopedKey(sessionId, turnBackendId);
         const checkpointId = await checkpoint;
         pendingCheckpoints.delete(key);
         pendingCheckpointPromises.delete(key);
@@ -2242,7 +2430,7 @@ function createState(
           await finishTurn(startWorkspace, sessionId, checkpointId);
         }
       } else if (sessionId) {
-        const key = scopedKey(sessionId);
+        const key = scopedKey(sessionId, turnBackendId);
         pendingCheckpoints.delete(key);
         pendingCheckpointPromises.delete(key);
         racedCheckpoints.delete(key);
@@ -2273,6 +2461,208 @@ function createState(
       return;
     }
     await get().enterScope(before.scope, before.workspace);
+  }
+
+  function lastAssistantOutput(items: TranscriptItem[]): string {
+    const texts: string[] = [];
+    for (const item of items) {
+      if (item.kind === "assistant" && item.text?.trim()) texts.push(item.text);
+    }
+    return texts.join("\n").trim();
+  }
+
+  async function runCollaboration(input: {
+    template: CollaborationTemplate;
+    task: string;
+    backendIds: string[];
+    isolation: CollaborationIsolation;
+  }): Promise<{ run: CollaborationRun; error?: string }> {
+    if (!isTauri()) throw new Error("当前环境不支持协作模板");
+    if (get().readOnly) throw new Error("只读连接无法启动协作模板");
+    if (collaborationRunning) throw new Error("已有协作模板正在运行");
+    const baseWorkspace = get().workspace;
+    if (!baseWorkspace) throw new Error("请先选择工作区");
+    if (get().workspaceScope !== "local") {
+      throw new Error("远程工作区暂不支持协作模板");
+    }
+    if (!input.task.trim()) throw new Error("请输入协作任务");
+    if (
+      input.template.stages.length === 0 ||
+      input.template.stages.length !== input.backendIds.length
+    ) {
+      throw new Error("协作模板阶段与后端不匹配");
+    }
+    const core = await import("@tauri-apps/api/core");
+    const code = `${Date.now().toString(36)}${Math.floor(Math.random() * 46656).toString(36)}`;
+    const runId = `collab-${code}`;
+    const parentThreadId = runId;
+    const createdAt = new Date().toISOString();
+    const run: CollaborationRun = {
+      id: runId,
+      templateName: input.template.name,
+      createdAt,
+      baseWorkspace,
+      isolation: input.isolation,
+      parentThreadId,
+      stages: input.template.stages.map((stage, index) => ({
+        role: stage.role,
+        backendId: input.backendIds[index],
+        status: "pending",
+      })),
+    };
+    collaborationAbort = false;
+    collaborationRunning = true;
+    let topError: string | undefined;
+    try {
+      const firstBackend = input.backendIds[0] ?? "";
+      if (!firstBackend) throw new Error("请为每个阶段选择后端");
+      try {
+        await upsertThread({
+          threadId: parentThreadId,
+          backendId: firstBackend,
+          workspace: baseWorkspace,
+          workspaceScope: workspaceScopeForBackend(firstBackend),
+          hostId: hostIdForBackend(firstBackend),
+          title: `协作：${input.template.name}`.slice(0, 200),
+          relation: "main",
+          createdAt,
+          updatedAt: createdAt,
+        });
+      } catch (error) {
+        logError("collaboration-parent-thread", error);
+      }
+      recordCollaborationTasks(1);
+      saveCollaborationRun(run);
+      let previousOutput = "";
+      for (let index = 0; index < input.template.stages.length; index += 1) {
+        if (collaborationAbort) {
+          for (let rest = index; rest < run.stages.length; rest += 1) {
+            if (run.stages[rest].status === "pending") {
+              run.stages[rest].status = "cancelled";
+            }
+          }
+          saveCollaborationRun(run);
+          break;
+        }
+        const stage = input.template.stages[index];
+        const result = run.stages[index];
+        result.status = "running";
+        result.startedAt = Date.now();
+        saveCollaborationRun(run);
+        try {
+          const stageBackend = stage?.backendId;
+          if (!stageBackend) throw new Error("请为每个阶段选择后端");
+          if (workspaceScopeForBackend(stageBackend) !== "local") {
+            throw new Error("远程后端暂不支持协作模板");
+          }
+          if (backendScope() !== stageBackend) {
+            await core.invoke("backend_select", { id: stageBackend });
+            await get().resetBackend();
+            if (get().status === "error" || get().error) {
+              throw new Error(get().error ?? "切换后端失败");
+            }
+          }
+          let stageWorkspace = baseWorkspace;
+          if (
+            input.isolation === "worktree" &&
+            normalizeWorkspacePath(get().workspace) !==
+              normalizeWorkspacePath(baseWorkspace)
+          ) {
+            await get().setWorkspace(baseWorkspace);
+          }
+          if (input.isolation === "worktree") {
+            const name = `collab-${code.slice(-10)}-${index}`;
+            stageWorkspace = await core.invoke<string>(
+              "workspace_git_worktree_create",
+              { workspace: baseWorkspace, name },
+            );
+            await get().setWorkspace(stageWorkspace);
+          }
+          const threadId = `${runId}-${index}`;
+          nextNewSessionThreadId = threadId;
+          try {
+            await get().newSession(undefined, undefined, stageBackend);
+          } finally {
+            nextNewSessionThreadId = null;
+          }
+          if (get().status === "error" || get().error) {
+            throw new Error(get().error ?? "阶段会话创建失败");
+          }
+          const sessionId = get().currentId;
+          if (!sessionId) throw new Error("阶段会话未创建");
+          result.threadId = threadId;
+          result.sessionId = sessionId;
+          result.workspace = stageWorkspace;
+          try {
+            await upsertThread({
+              threadId,
+              backendId: stageBackend,
+              acpSessionId: sessionId,
+              workspace: stageWorkspace,
+              workspaceScope: workspaceScopeForBackend(stageBackend),
+              hostId: hostIdForBackend(stageBackend),
+              title: `${input.template.name} · ${ROLE_LABEL_KEYS[stage.role]}`.slice(0, 200),
+              relation: "delegated",
+              parentThreadId,
+              isolation:
+                input.isolation === "worktree"
+                  ? { kind: "worktree", path: stageWorkspace }
+                  : { kind: "shared" },
+              createdAt,
+              updatedAt: new Date().toISOString(),
+            });
+          } catch (error) {
+            logError("collaboration-stage-thread", error);
+          }
+          if (stage.model) {
+            try {
+              const conn = activeConnection();
+              if (conn?.setConfigOption) {
+                await conn.setConfigOption(sessionId, "model", stage.model);
+              }
+            } catch (error) {
+              logError("collaboration-stage-model", error);
+            }
+          }
+          const prompt = buildStagePrompt(stage, input.task, previousOutput);
+          const before = get().items.length;
+          await get().send(prompt);
+          if (collaborationAbort) {
+            result.status = "cancelled";
+            result.finishedAt = Date.now();
+            for (let rest = index + 1; rest < run.stages.length; rest += 1) {
+              if (run.stages[rest].status === "pending") {
+                run.stages[rest].status = "cancelled";
+              }
+            }
+            saveCollaborationRun(run);
+            break;
+          }
+          if (get().status === "error" || get().error) {
+            throw new Error(get().error ?? "阶段执行失败");
+          }
+          const assistant =
+            lastAssistantOutput(get().items.slice(before)) ||
+            lastAssistantOutput(get().items);
+          result.output = truncateForHandoff(assistant);
+          result.tokens = get().usageBySession[sessionId]?.turn?.total ?? 0;
+          result.status = "completed";
+          result.finishedAt = Date.now();
+          previousOutput = assistant;
+          saveCollaborationRun(run);
+        } catch (error) {
+          result.status = "failed";
+          result.error = errorMessage(error);
+          result.finishedAt = Date.now();
+          topError = result.error;
+          saveCollaborationRun(run);
+          break;
+        }
+      }
+      return topError ? { run, error: topError } : { run };
+    } finally {
+      collaborationRunning = false;
+    }
   }
 
   return {
@@ -2454,16 +2844,17 @@ function createState(
         connecting = null;
         closedSignal = null;
         const effectiveScope = nextBootstrap.workspaceScope || "local";
+        const nextWorkspace = loadWorkspace(
+          nextBootstrap.cwd,
+          nextScope,
+          effectiveScope,
+        );
         set({
           status: "connecting",
           backendInfo: null,
           sessions: [],
           workspaceScope: effectiveScope,
-          workspace: loadWorkspace(
-            nextBootstrap.cwd,
-            nextScope,
-            effectiveScope,
-          ),
+          workspace: nextWorkspace,
           workspaceTrust: "unknown",
           workspaceTrustLoaded: false,
           workspaceTrustPrompt: null,
@@ -2483,7 +2874,13 @@ function createState(
           suggestion: null,
           elicitation: null,
         });
-        if (isTauri()) void get().refreshWorkspaceTrust();
+        void warmSnapshots(nextWorkspace);
+        if (isTauri()) {
+          await setActiveWorkspace(
+            effectiveScope === "local" ? nextWorkspace : null,
+          );
+          void get().refreshWorkspaceTrust();
+        }
         await get().init();
         return;
       }
@@ -2528,6 +2925,7 @@ function createState(
         suggestion: null,
         elicitation: null,
       });
+      if (isTauri()) await setActiveWorkspace(null);
       await get().init();
     },
 
@@ -2572,6 +2970,13 @@ function createState(
       // replacement: wait for the ready/error that ends the switch.
       if (status.state === "starting") return;
       if (runtimeKey === key) return;
+      // A controlled provider-config reload reconnects softly in place; the
+      // hard reset would drop the current session the reload must preserve
+      // (differentiation-visibility FR-005).
+      if (providerReconnectInFlight) {
+        runtimeKey = key;
+        return;
+      }
       runtimeKey = key;
       void get().resetBackend();
     },
@@ -2609,6 +3014,10 @@ function createState(
       } catch (error) {
         logError("backend-switch-bundled", error);
       }
+    },
+
+    reloadAfterProviderChange() {
+      return refreshBundledAfterProviderChange();
     },
 
     applyRemoteStatus(view) {
@@ -3159,6 +3568,7 @@ function createState(
           error: null,
           notice: null,
         });
+        recordSessionCreated();
         syncPermissionState();
         activeRunBySession.delete(scopedKey(created.sessionId));
         runningSessions.delete(scopedKey(created.sessionId));
@@ -3472,6 +3882,25 @@ function createState(
       set({ fanoutSharedWorkspace: shared });
     },
 
+    runCollaborationTemplate(input) {
+      return runCollaboration(input);
+    },
+
+    cancelCollaboration() {
+      collaborationAbort = true;
+      void get().cancel();
+    },
+
+    async openCollaborationStage(backendId, sessionId) {
+      if (!isTauri()) return;
+      if (backendScope() !== backendId) {
+        const core = await import("@tauri-apps/api/core");
+        await core.invoke("backend_select", { id: backendId });
+        await get().resetBackend();
+      }
+      await get().openSession(sessionId);
+    },
+
     async submitFanout(backends, text) {
       if (get().readOnly) {
         set({ error: "只读连接无法创建会话" });
@@ -3572,6 +4001,11 @@ function createState(
               status: "ready",
               error: null,
             });
+            await setActiveWorkspace(
+              workspaceScopeForBackend(last.lane.backendId) === "local"
+                ? last.workspacePath
+                : null,
+            );
           }
         } else {
           for (const lane of plan.lanes) {
@@ -3607,6 +4041,11 @@ function createState(
                 await get().resetBackend();
               }
               set({ workspace: workspacePath, error: null });
+              await setActiveWorkspace(
+                workspaceScopeForBackend(lane.backendId) === "local"
+                  ? workspacePath
+                  : null,
+              );
               nextNewSessionThreadId = lane.threadId;
               try {
                 await get().newSession();
@@ -3651,6 +4090,7 @@ function createState(
             : `已创建并发送 ${created.length} 个并行线程（各自独立 worktree）`,
           error: null,
         });
+        if (created.length > 0) recordCollaborationTasks(created.length);
         return created;
       } catch (error) {
         set({ error: errorMessage(error) });
@@ -4301,7 +4741,18 @@ function createState(
         return { usageBySession };
       });
       saveLeavingSnapshot(id);
+      // Audit C2: the binding call awaits IPC; a backend switch that lands
+      // during it resets the scope. Writing the old backend's session id into
+      // the new scope would mislabel `currentId` and load against the wrong
+      // connection, so bail out and release the in-flight guard.
+      const openEpoch = connectEpoch;
+      const openBackendId = backendScope();
       const openThreadId = isTauri() ? await ensureThreadBinding(id) : threadIdFor(id);
+      if (openEpoch !== connectEpoch || openBackendId !== backendScope()) {
+        loadingSessions.delete(key);
+        release();
+        return;
+      }
       const snapshot = takeSnapshot(sessionSnapshots, openThreadId);
       set({
         currentId: id,
@@ -4462,6 +4913,7 @@ function createState(
         }
       }
 
+      await setActiveWorkspace(path);
       saveWorkspace(path, backendScope(), get().workspaceScope);
       resolveAllPermissions({ outcome: { outcome: "cancelled" } });
       if (activeConnection()) {
@@ -4586,6 +5038,7 @@ function createState(
       // directory, with nothing left to recover from (FR-011 / AC-011). The remote
       // path is runtime state; `remoteWorkspacePath` already holds it.
       if (scope === "local") saveWorkspace(cwd, backendScope(), scope);
+      await setActiveWorkspace(scope === "local" ? cwd : null);
     },
 
     async answerWorkspaceTrust(decision) {
@@ -4747,6 +5200,7 @@ function createState(
           sessionId,
           promptContent(text, attachments),
         );
+        recordTurnMetrics(backendScope(), sessionId, response);
         if (get().currentId === sessionId) {
           if (get().status === "streaming") {
             await loadSessions(conn, sessionEpoch);
@@ -4759,6 +5213,7 @@ function createState(
         void maybeSuggestQuestion(sessionId);
         }
       } catch (error) {
+        recordTurnFailed();
         patchActiveSession(sessionId, {
           status: "error",
           error: errorMessage(error),
@@ -4817,8 +5272,12 @@ function createState(
       const [first] = pendingPermissions.splice(index, 1);
       attentionItems = removeAttentionItem(attentionItems, first.attentionId);
       publishAttention();
-      const selected = first.request.options.some(
+      const chosen = first.request.options.find(
         (option) => option.optionId === optionId,
+      );
+      const selected = Boolean(chosen);
+      recordApproval(
+        Boolean(chosen && String(chosen.kind ?? optionId).startsWith("allow")),
       );
       first.resolve(
         selected

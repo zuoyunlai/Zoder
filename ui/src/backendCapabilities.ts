@@ -15,8 +15,9 @@ import { useAppStore } from "./state/store";
  *
  * 1. Standard ACP capabilities are read from `agentCapabilities` of the
  *    `initialize` handshake; a capability that is not advertised is `off`.
- * 2. goose-only extensions (`_goose/unstable/*`) depend on
- *    `agentInfo.name === "goose"`; any other agent turns them `off`.
+ * 2. goose-only extensions (`_goose/unstable/*`) depend on the capability
+ *    marker (`agentCapabilities._meta.goose`) advertised by the handshake;
+ *    no capability is gated by the agent's display name or version.
  * 3. Rows that `initialize` cannot answer stay `unknown` until a call proves
  *    support: `modes`/`configOptions` are advertised per session response and
  *    arrive later through `recordCapabilityProbe`.

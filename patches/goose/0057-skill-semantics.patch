@@ -1,0 +1,1471 @@
+diff --git a/crates/goose/src/agents/mod.rs b/crates/goose/src/agents/mod.rs
+index 222acbc..4942179 100644
+--- a/crates/goose/src/agents/mod.rs
++++ b/crates/goose/src/agents/mod.rs
+@@ -20,6 +20,8 @@ mod schedule_tool;
+ mod services;
+ mod session_hooks;
+ mod session_runtime;
++pub(crate) mod skill_settings;
++pub(crate) mod skill_tool_policy;
+ pub mod state_machine;
+ mod state_machine_builder;
+ pub mod subagent_execution_tool;
+diff --git a/crates/goose/src/agents/platform_extensions/developer/mod.rs b/crates/goose/src/agents/platform_extensions/developer/mod.rs
+index 88a18d7..ebaa18d 100644
+--- a/crates/goose/src/agents/platform_extensions/developer/mod.rs
++++ b/crates/goose/src/agents/platform_extensions/developer/mod.rs
+@@ -1,5 +1,6 @@
+ mod edit;
+ pub mod image;
++mod section;
+ pub mod shell;
+ mod shell_output_streaming;
+ mod shell_process;
+@@ -19,6 +20,7 @@ use rmcp::model::{
+ };
+ use schemars::{schema_for, JsonSchema};
+ use serde_json::Value;
++use section::{ReadSectionParams, ReadSectionTool};
+ use shell::{shell_display_name, ShellOutput, ShellParams, ShellTool};
+ use std::sync::Arc;
+ use tokio_util::sync::CancellationToken;
+@@ -37,6 +39,7 @@ pub struct DeveloperClient {
+     shell_tool: Arc<ShellTool>,
+     edit_tools: Arc<EditTools>,
+     tree_tool: Arc<TreeTool>,
++    section_tool: Arc<ReadSectionTool>,
+     image_tool: Arc<ImageTool>,
+ }
+ 
+@@ -85,6 +88,7 @@ impl DeveloperClient {
+             shell_tool: Arc::new(ShellTool::new()?),
+             edit_tools: Arc::new(EditTools::new()),
+             tree_tool: Arc::new(TreeTool::new()),
++            section_tool: Arc::new(ReadSectionTool::new()),
+             image_tool: Arc::new(ImageTool::new()),
+         })
+     }
+@@ -173,6 +177,18 @@ impl DeveloperClient {
+                 Some(true),
+                 Some(false),
+             )),
++            Tool::new(
++                "read_section".to_string(),
++                "Read one Markdown section by heading instead of reading the whole file. Supports ATX and setext headings, skips fenced code blocks, and matches a title or a breadcrumb such as `Guide › Install`. If a heading appears more than once, pass occurrence (1-based). Sections are capped at 64 KB.".to_string(),
++                Self::schema::<ReadSectionParams>(),
++            )
++            .annotate(ToolAnnotations::from_raw(
++                Some("Read Section".to_string()),
++                Some(true),
++                Some(false),
++                Some(true),
++                Some(false),
++            )),
+             Tool::new(
+                 "read_image".to_string(),
+                 "Read IMAGE FILES ONLY (png, jpeg, gif, and webp) from a local file path or http(s) URL and return image content for inspection. To read text files, use the shell tool (for example, cat or type).".to_string(),
+@@ -235,6 +251,12 @@ impl PlatformExtension for DeveloperClient {
+                     "Error: {error}"
+                 ))])),
+             },
++            "read_section" => match Self::parse_args::<ReadSectionParams>(arguments) {
++                Ok(params) => Ok(self.section_tool.read_section_with_cwd(params, working_dir)),
++                Err(error) => Ok(CallToolResult::error(vec![visible_text(format!(
++                    "Error: {error}"
++                ))])),
++            },
+             "read_image" => match Self::parse_args::<ImageReadParams>(arguments) {
+                 Ok(params) => Ok(self
+                     .image_tool
+@@ -269,7 +291,10 @@ mod tests {
+             .map(|t| t.name.to_string())
+             .collect();
+ 
+-        assert_eq!(names, vec!["write", "edit", "shell", "tree", "read_image"]);
++        assert_eq!(
++            names,
++            vec!["write", "edit", "shell", "tree", "read_section", "read_image"]
++        );
+     }
+ 
+     #[test]
+diff --git a/crates/goose/src/agents/platform_extensions/developer/section.rs b/crates/goose/src/agents/platform_extensions/developer/section.rs
+new file mode 100644
+index 0000000..da3caba
+--- /dev/null
++++ b/crates/goose/src/agents/platform_extensions/developer/section.rs
+@@ -0,0 +1,399 @@
++use rmcp::model::{CallToolResult, ContentBlock};
++use schemars::JsonSchema;
++use serde::Deserialize;
++use std::collections::HashMap;
++use std::path::{Path, PathBuf};
++
++const MAX_MARKDOWN_BYTES: u64 = 1024 * 1024;
++const MAX_SECTION_CHARS: usize = 64 * 1024;
++
++#[derive(Debug, Deserialize, JsonSchema)]
++pub struct ReadSectionParams {
++    pub path: String,
++    pub heading: String,
++    #[serde(default)]
++    pub occurrence: Option<u32>,
++}
++
++pub struct ReadSectionTool;
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++struct Heading {
++    level: usize,
++    title: String,
++    line: usize,
++    index: usize,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++struct Section {
++    level: usize,
++    title: String,
++    line: usize,
++    end_line: usize,
++    breadcrumb: Vec<String>,
++    label: String,
++    text: String,
++}
++
++impl ReadSectionTool {
++    pub fn new() -> Self {
++        Self
++    }
++
++    pub fn read_section_with_cwd(
++        &self,
++        params: ReadSectionParams,
++        working_dir: Option<&Path>,
++    ) -> CallToolResult {
++        let path = resolve_path(&params.path, working_dir);
++        let result = read_section(&path, &params.heading, params.occurrence);
++        match result {
++            Ok(section) => {
++                let mut text = section.text;
++                if text.chars().count() > MAX_SECTION_CHARS {
++                    text = text.chars().take(MAX_SECTION_CHARS).collect::<String>();
++                    text.push_str("\n\n[section truncated]");
++                }
++                CallToolResult::success(vec![ContentBlock::text(format!(
++                    "{} › {} (lines {}-{})\n\n{}",
++                    params.path, section.label, section.line, section.end_line, text
++                ))])
++            }
++            Err(error) => CallToolResult::error(vec![ContentBlock::text(error)]),
++        }
++    }
++}
++
++fn resolve_path(path: &str, working_dir: Option<&Path>) -> PathBuf {
++    let path = PathBuf::from(path);
++    if path.is_absolute() {
++        return path;
++    }
++    working_dir
++        .map(Path::to_path_buf)
++        .or_else(|| std::env::current_dir().ok())
++        .unwrap_or_else(|| PathBuf::from("."))
++        .join(path)
++}
++
++fn read_section(path: &Path, heading: &str, occurrence: Option<u32>) -> Result<Section, String> {
++    let metadata = std::fs::metadata(path)
++        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
++    if metadata.len() > MAX_MARKDOWN_BYTES {
++        return Err(format!(
++            "Markdown file exceeds {} MB: {}",
++            MAX_MARKDOWN_BYTES / 1024 / 1024,
++            path.display()
++        ));
++    }
++    let text = std::fs::read_to_string(path)
++        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
++    let sections = parse_markdown_sections(&text);
++    select_section(sections, heading, occurrence)
++}
++
++fn select_section(
++    sections: Vec<Section>,
++    heading: &str,
++    occurrence: Option<u32>,
++) -> Result<Section, String> {
++    let query = heading.trim();
++    let matches: Vec<Section> = sections
++        .into_iter()
++        .filter(|section| {
++            section.title == query
++                || section.breadcrumb.join(" › ") == query
++                || section.breadcrumb.join(" > ") == query
++        })
++        .collect();
++
++    if matches.is_empty() {
++        return Err(format!("heading not found: {query}"));
++    }
++    if let Some(occurrence) = occurrence {
++        if occurrence == 0 {
++            return Err("occurrence is 1-based".to_string());
++        }
++        let occurrence = occurrence as usize;
++        return matches
++            .into_iter()
++            .nth(occurrence.saturating_sub(1))
++            .ok_or_else(|| format!("heading {query} does not have occurrence {occurrence}"));
++    }
++    if matches.len() > 1 {
++        let labels = matches
++            .iter()
++            .map(|section| section.label.as_str())
++            .collect::<Vec<_>>()
++            .join(", ");
++        return Err(format!(
++            "heading {query} matches {} sections ({labels}); pass occurrence (1-based)",
++            matches.len()
++        ));
++    }
++    Ok(matches.into_iter().next().expect("non-empty matches"))
++}
++
++fn parse_markdown_sections(markdown: &str) -> Vec<Section> {
++    let lines: Vec<&str> = markdown
++        .split('\n')
++        .map(|line| line.strip_suffix('\r').unwrap_or(line))
++        .collect();
++    let mut headings = Vec::new();
++    let mut fence: Option<(char, usize)> = None;
++
++    for (index, line) in lines.iter().enumerate() {
++        if let Some((marker, size)) = fence {
++            if let Some(current) = fence_marker(line) {
++                if current.0 == marker && current.1 >= size {
++                    fence = None;
++                }
++            }
++            continue;
++        }
++        if let Some(current) = fence_marker(line) {
++            fence = Some(current);
++            continue;
++        }
++        if let Some((level, title)) = atx_heading(line) {
++            headings.push(Heading {
++                level,
++                title,
++                line: index + 1,
++                index,
++            });
++            continue;
++        }
++        if let Some(level) = setext_level(line) {
++            if index > 0 {
++                let title = lines[index - 1].trim();
++                if !title.is_empty()
++                    && atx_heading(lines[index - 1]).is_none()
++                    && setext_level(lines[index - 1]).is_none()
++                    && fence_marker(lines[index - 1]).is_none()
++                    && !headings.iter().any(|heading| heading.index == index - 1)
++                {
++                    headings.push(Heading {
++                        level,
++                        title: title.to_string(),
++                        line: index,
++                        index: index - 1,
++                    });
++                }
++            }
++        }
++    }
++
++    let mut occurrences: HashMap<String, usize> = HashMap::new();
++    let mut stack: Vec<Heading> = Vec::new();
++    let mut sections = Vec::new();
++
++    for (position, heading) in headings.iter().enumerate() {
++        while stack
++            .last()
++            .is_some_and(|parent| parent.level >= heading.level)
++        {
++            stack.pop();
++        }
++        stack.push(heading.clone());
++        let breadcrumb = stack
++            .iter()
++            .map(|item| item.title.clone())
++            .collect::<Vec<_>>();
++
++        let slug = slugify(&heading.title);
++        let occurrence = occurrences.entry(slug).or_insert(0);
++        *occurrence += 1;
++
++        let mut end_line = lines.len();
++        for next in headings.iter().skip(position + 1) {
++            if next.level <= heading.level {
++                end_line = next.line - 1;
++                break;
++            }
++        }
++        while end_line > heading.line && lines[end_line - 1].trim().is_empty() {
++            end_line -= 1;
++        }
++
++        sections.push(Section {
++            level: heading.level,
++            title: heading.title.clone(),
++            line: heading.line,
++            end_line,
++            label: format!(
++                "{}{}",
++                breadcrumb.join(" › "),
++                if *occurrence > 1 {
++                    format!(" ({occurrence})")
++                } else {
++                    String::new()
++                }
++            ),
++            breadcrumb,
++            text: lines[heading.line - 1..end_line].join("\n"),
++        });
++    }
++
++    sections
++}
++
++fn slugify(title: &str) -> String {
++    let mut slug = String::new();
++    for character in title.to_lowercase().chars() {
++        if character.is_alphanumeric() {
++            slug.push(character);
++        } else if !slug.ends_with('-') {
++            slug.push('-');
++        }
++    }
++    let slug = slug.trim_matches('-');
++    if slug.is_empty() {
++        "section".to_string()
++    } else {
++        slug.to_string()
++    }
++}
++
++fn atx_heading(line: &str) -> Option<(usize, String)> {
++    let indent = line.len() - line.trim_start_matches(' ').len();
++    if indent > 3 {
++        return None;
++    }
++    let rest = &line[indent..];
++    let hashes = rest
++        .chars()
++        .take_while(|character| *character == '#')
++        .count();
++    if hashes == 0 || hashes > 6 {
++        return None;
++    }
++    let after = &rest[hashes..];
++    if !after.starts_with(' ') && !after.starts_with('\t') {
++        return None;
++    }
++    let title = after.trim().trim_end_matches('#').trim_end();
++    if title.is_empty() {
++        return None;
++    }
++    Some((hashes, title.to_string()))
++}
++
++fn setext_level(line: &str) -> Option<usize> {
++    let indent = line.len() - line.trim_start_matches(' ').len();
++    if indent > 3 {
++        return None;
++    }
++    let trimmed = line[indent..].trim_end();
++    if !trimmed.is_empty() && trimmed.chars().all(|character| character == '=') {
++        return Some(1);
++    }
++    if trimmed.chars().count() >= 3 && trimmed.chars().all(|character| character == '-') {
++        return Some(2);
++    }
++    None
++}
++
++fn fence_marker(line: &str) -> Option<(char, usize)> {
++    let indent = line.len() - line.trim_start_matches(' ').len();
++    if indent > 3 {
++        return None;
++    }
++    let rest = &line[indent..];
++    let marker = rest.chars().next()?;
++    if marker != '`' && marker != '~' {
++        return None;
++    }
++    let size = rest
++        .chars()
++        .take_while(|character| *character == marker)
++        .count();
++    (size >= 3).then_some((marker, size))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn parses_atx_setext_and_skips_fenced_headings() {
++        let markdown =
++            "# Guide\n\n```sh\n# not a heading\n```\n\n## Install\n\nsteps\n\nTitle\n===\n\nbody";
++        let sections = parse_markdown_sections(markdown);
++
++        assert_eq!(
++            sections
++                .iter()
++                .map(|section| section.title.as_str())
++                .collect::<Vec<_>>(),
++            vec!["Guide", "Install", "Title"]
++        );
++        assert_eq!(sections[1].breadcrumb, vec!["Guide", "Install"]);
++        assert_eq!(sections[1].line, 7);
++        assert_eq!(sections[1].end_line, 9);
++        assert_eq!(sections[2].line, 11);
++    }
++
++    #[test]
++    fn disambiguates_duplicate_headings() {
++        let sections = parse_markdown_sections("## Notes\n\na\n\n## Notes\n\nb");
++        let first = select_section(sections.clone(), "Notes", Some(1)).unwrap();
++        let second = select_section(sections, "Notes", Some(2)).unwrap();
++
++        assert!(first.text.ends_with('a'));
++        assert!(second.text.ends_with('b'));
++        assert!(select_section(
++            parse_markdown_sections("## Notes\n\na\n\n## Notes\n\nb"),
++            "Notes",
++            Some(0)
++        )
++        .is_err());
++    }
++
++    #[test]
++    fn selects_by_breadcrumb_and_reports_ambiguous_titles() {
++        let markdown = "# Guide\n\n## Install\n\nsteps";
++        let sections = parse_markdown_sections(markdown);
++        let selected = select_section(sections.clone(), "Guide › Install", None).unwrap();
++        assert_eq!(selected.title, "Install");
++
++        let error = select_section(
++            parse_markdown_sections("## Notes\n\na\n\n## Notes\n\nb"),
++            "Notes",
++            None,
++        )
++        .unwrap_err();
++        assert!(error.contains("pass occurrence"));
++    }
++
++    #[test]
++    fn reads_only_the_selected_section_from_a_file() {
++        let temp = tempfile::tempdir().unwrap();
++        let path = temp.path().join("README.md");
++        std::fs::write(
++            &path,
++            "# Guide\n\nintro\n\n## Install\n\nsteps\n\n## Other\n\nother",
++        )
++        .unwrap();
++
++        let tool = ReadSectionTool::new();
++        let result = tool.read_section_with_cwd(
++            ReadSectionParams {
++                path: "README.md".to_string(),
++                heading: "Install".to_string(),
++                occurrence: None,
++            },
++            Some(temp.path()),
++        );
++
++        assert_eq!(result.is_error, Some(false));
++        let text = match &result.content[0] {
++            ContentBlock::Text(text) => &text.text,
++            _ => panic!("expected text content"),
++        };
++        assert!(text.contains("## Install"));
++        assert!(text.contains("steps"));
++        assert!(!text.contains("## Other"));
++    }
++}
+diff --git a/crates/goose/src/agents/platform_extensions/summon.rs b/crates/goose/src/agents/platform_extensions/summon.rs
+index c53dd5e..f7524d2 100644
+--- a/crates/goose/src/agents/platform_extensions/summon.rs
++++ b/crates/goose/src/agents/platform_extensions/summon.rs
+@@ -399,12 +399,82 @@ fn read_agent_memory(path: &Path) -> String {
+         .to_string()
+ }
+ 
++fn agent_skill_names(properties: &HashMap<String, serde_json::Value>) -> Vec<String> {
++    match properties.get("skills") {
++        Some(serde_json::Value::String(text)) => text
++            .split(|ch: char| ch == ',' || ch.is_whitespace())
++            .map(str::trim)
++            .filter(|name| !name.is_empty())
++            .map(str::to_string)
++            .collect(),
++        Some(serde_json::Value::Array(items)) => items
++            .iter()
++            .filter_map(serde_json::Value::as_str)
++            .map(str::trim)
++            .filter(|name| !name.is_empty())
++            .map(str::to_string)
++            .collect(),
++        _ => Vec::new(),
++    }
++}
++
++fn with_agent_skills(source: &SourceEntry, working_dir: &Path) -> String {
++    let names = agent_skill_names(&source.properties);
++    if names.is_empty() {
++        return source.content.clone();
++    }
++    let available = crate::skills::list_installed_skills(Some(working_dir));
++    let mut instructions = source.content.clone();
++    for name in names {
++        if let Some(skill) = available.iter().find(|skill| skill.name == name) {
++            instructions.push_str(&format!(
++                "\n\n# Preloaded Skill: {}\n\n{}\n",
++                skill.name, skill.content
++            ));
++        }
++    }
++    instructions
++}
++
++fn agent_max_turns(properties: &HashMap<String, serde_json::Value>) -> Option<usize> {
++    properties
++        .get("maxTurns")
++        .and_then(serde_json::Value::as_u64)
++        .map(|turns| turns as usize)
++        .filter(|turns| *turns > 0)
++}
++
++fn agent_policy_properties(
++    properties: &HashMap<String, serde_json::Value>,
++) -> HashMap<String, serde_json::Value> {
++    let mut normalized = properties.clone();
++    if let Some(tools) = properties.get("tools") {
++        normalized.insert("allowed-tools".to_string(), tools.clone());
++    }
++    if let Some(tools) = properties.get("disallowedTools") {
++        normalized.insert("disallowed-tools".to_string(), tools.clone());
++    }
++    normalized
++}
++
++fn agent_permission_mode(properties: &HashMap<String, serde_json::Value>) -> Option<GooseMode> {
++    match properties
++        .get("permissionMode")
++        .and_then(serde_json::Value::as_str)?
++    {
++        "auto" | "acceptEdits" | "bypassPermissions" | "dontAsk" => Some(GooseMode::Auto),
++        "default" | "plan" | "manual" => Some(GooseMode::Approve),
++        _ => None,
++    }
++}
++
+ fn with_agent_memory(source: &SourceEntry, working_dir: &Path) -> String {
++    let base = with_agent_skills(source, working_dir);
+     let Some((path, scope)) = agent_memory_file(source, working_dir) else {
+-        return source.content.clone();
++        return base;
+     };
+     let memory = read_agent_memory(&path);
+-    let mut instructions = source.content.clone();
++    let mut instructions = base;
+     instructions.push_str(&format!("\n\n# Agent Memory ({scope})\n\n"));
+     if memory.is_empty() {
+         instructions.push_str("No notes yet. Build this memory as you work.\n");
+@@ -1043,22 +1113,23 @@ impl SummonClient {
+         let mut recipe = self
+             .build_delegate_recipe(&params, &parent.id, &parent.working_dir)
+             .await?;
+-        let agent_hooks = match &params.source {
++        let agent_source = match &params.source {
+             Some(source_name) => self
+                 .resolve_source(&parent.id, source_name, &parent.working_dir)
+                 .await
+                 .ok()
+                 .flatten()
+-                .filter(|source| source.source_type == SourceType::Agent)
+-                .and_then(|source| {
+-                    source
+-                        .properties
+-                        .get("hooks")
+-                        .cloned()
+-                        .map(|hooks| (hooks, source.path.clone()))
+-                }),
++                .filter(|source| source.source_type == SourceType::Agent),
+             None => None,
+         };
++        let agent_hooks = agent_source.as_ref().and_then(|source| {
++            source
++                .properties
++                .get("hooks")
++                .cloned()
++                .map(|hooks| (hooks, source.path.clone()))
++        });
++        let agent_properties = agent_source.map(|source| source.properties);
+         let subagent_config = self
+             .resolve_subagent_config(&params, &recipe, parent)
+             .await
+@@ -1072,7 +1143,10 @@ impl SummonClient {
+                 )
+             })?;
+ 
+-        let max_turns = subagent_config.max_turns;
++        let max_turns = agent_properties
++            .as_ref()
++            .and_then(agent_max_turns)
++            .unwrap_or(subagent_config.max_turns);
+         recipe
+             .settings
+             .get_or_insert(Settings {
+@@ -1121,17 +1195,26 @@ impl SummonClient {
+             .prompt
+             .clone()
+             .unwrap_or_else(|| "Begin.".to_string());
+-        self.context
+-            .session_manager
+-            .update(&child.id)
++        let mut update = self.context.session_manager.update(&child.id);
++        update = update
+             .recipe(Some(recipe))
+             .provider_name(&subagent_config.provider_name)
+             .model_config(subagent_config.model_config)
+-            .extension_data(extension_data)
++            .extension_data(extension_data);
++        if let Some(mode) = agent_properties.as_ref().and_then(agent_permission_mode) {
++            update = update.goose_mode(mode);
++        }
++        update
+             .apply()
+             .await
+             .map_err(|e| format!("Failed to save delegate configuration: {e}"))?;
+ 
++        if let Some(properties) = &agent_properties {
++            let normalized = agent_policy_properties(properties);
++            crate::agents::skill_tool_policy::register_skill(&child.id, &normalized);
++            crate::agents::skill_settings::register_skill(&child.id, &normalized);
++        }
++
+         self.context
+             .session_manager
+             .add_message(
+@@ -1350,7 +1433,7 @@ impl SummonClient {
+             goose_model: Some(m),
+             goose_provider: params.provider.clone(),
+             temperature: params.temperature,
+-            max_turns: None,
++            max_turns: agent_max_turns(&source.properties),
+         });
+ 
+         let mut builder = Recipe::builder()
+@@ -3255,4 +3338,71 @@ Body";
+         assert!(instructions.contains("prefer tests"));
+         assert!(instructions.contains("update"));
+     }
++
++    #[test]
++    fn agent_frontmatter_fields_drive_recipe_and_policy() {
++        let properties: HashMap<String, serde_json::Value> = serde_json::from_value(
++            serde_json::json!({
++                "skills": ["alpha", "beta"],
++                "maxTurns": 7,
++                "tools": "Read, Grep",
++                "disallowedTools": ["Bash"],
++                "permissionMode": "plan"
++            }),
++        )
++        .unwrap();
++
++        assert_eq!(agent_skill_names(&properties), vec!["alpha", "beta"]);
++        assert_eq!(agent_max_turns(&properties), Some(7));
++        let normalized = agent_policy_properties(&properties);
++        assert_eq!(
++            normalized.get("allowed-tools"),
++            Some(&serde_json::json!("Read, Grep"))
++        );
++        assert_eq!(
++            normalized.get("disallowed-tools"),
++            Some(&serde_json::json!(["Bash"]))
++        );
++        assert_eq!(agent_permission_mode(&properties), Some(GooseMode::Approve));
++    }
++
++    #[test]
++    fn preloads_agent_skills_from_workspace() {
++        let tmp = TempDir::new().unwrap();
++        let skill_dir = tmp.path().join(".agents/skills/alpha");
++        fs::create_dir_all(&skill_dir).unwrap();
++        fs::write(
++            skill_dir.join("SKILL.md"),
++            "---
++name: alpha
++description: A
++---
++ALPHA_BODY",
++        )
++        .unwrap();
++
++        let source = SourceEntry {
++            source_type: SourceType::Agent,
++            name: "reviewer".to_string(),
++            description: "Reviews".to_string(),
++            content: "BASE_INSTRUCTIONS".to_string(),
++            path: tmp
++                .path()
++                .join(".claude/agents/reviewer.md")
++                .to_string_lossy()
++                .to_string(),
++            global: false,
++            writable: true,
++            supporting_files: Vec::new(),
++            properties: serde_json::from_value(serde_json::json!({
++                "skills": ["alpha"]
++            }))
++            .unwrap(),
++        };
++
++        let instructions = with_agent_skills(&source, tmp.path());
++        assert!(instructions.contains("BASE_INSTRUCTIONS"));
++        assert!(instructions.contains("Preloaded Skill: alpha"));
++        assert!(instructions.contains("ALPHA_BODY"));
++    }
+ }
+diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
+index 874841e..1f1abe1 100644
+--- a/crates/goose/src/agents/services.rs
++++ b/crates/goose/src/agents/services.rs
+@@ -1093,6 +1093,8 @@ impl StateMachineServices {
+     /// real session deletion and subagent end call this.
+     pub(crate) fn clear_session_hook_rules(&self, session_id: &str) {
+         self.hook_manager.clear_session_rules(session_id);
++        crate::agents::skill_tool_policy::clear(session_id);
++        crate::agents::skill_settings::clear(session_id);
+     }
+ 
+     async fn release(&self, session_id: &str) {
+diff --git a/crates/goose/src/agents/skill_settings.rs b/crates/goose/src/agents/skill_settings.rs
+new file mode 100644
+index 0000000..9eb486a
+--- /dev/null
++++ b/crates/goose/src/agents/skill_settings.rs
+@@ -0,0 +1,116 @@
++//! Per-session model and reasoning-effort overrides declared by loaded skills.
++//!
++//! A skill's `model` and `effort` fields apply once the skill is loaded and
++//! stay for the rest of the session, matching the lifetime of skill hooks and
++//! tool restrictions.
++
++use std::collections::HashMap;
++use std::str::FromStr;
++use std::sync::{Mutex, OnceLock};
++
++use oi_kit_providers::thinking::ThinkingEffort;
++use serde_json::Value;
++
++#[derive(Default, Clone)]
++struct Settings {
++    model: Option<String>,
++    effort: Option<String>,
++}
++
++fn registry() -> &'static Mutex<HashMap<String, Settings>> {
++    static REGISTRY: OnceLock<Mutex<HashMap<String, Settings>>> = OnceLock::new();
++    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
++}
++
++fn read_string(properties: &HashMap<String, Value>, key: &str) -> Option<String> {
++    properties
++        .get(key)
++        .and_then(Value::as_str)
++        .map(str::trim)
++        .filter(|value| !value.is_empty())
++        .map(str::to_string)
++}
++
++pub(crate) fn register_skill(session_id: &str, properties: &HashMap<String, Value>) {
++    let model = read_string(properties, "model").filter(|value| value != "inherit");
++    let effort = read_string(properties, "effort").filter(|value| value != "inherit");
++    if model.is_none() && effort.is_none() {
++        return;
++    }
++    let mut registry = registry().lock().expect("skill settings poisoned");
++    let settings = registry.entry(session_id.to_string()).or_default();
++    if let Some(model) = model {
++        settings.model = Some(model);
++    }
++    if let Some(effort) = effort {
++        settings.effort = Some(effort);
++    }
++}
++
++pub(crate) fn model_override(session_id: &str) -> Option<String> {
++    registry()
++        .lock()
++        .expect("skill settings poisoned")
++        .get(session_id)
++        .and_then(|settings| settings.model.clone())
++}
++
++pub(crate) fn effort(session_id: &str) -> Option<ThinkingEffort> {
++    let raw = registry()
++        .lock()
++        .expect("skill settings poisoned")
++        .get(session_id)
++        .and_then(|settings| settings.effort.clone())?;
++    ThinkingEffort::from_str(&raw).ok()
++}
++
++pub(crate) fn clear(session_id: &str) {
++    registry()
++        .lock()
++        .expect("skill settings poisoned")
++        .remove(session_id);
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use serde_json::json;
++
++    fn properties(value: Value) -> HashMap<String, Value> {
++        serde_json::from_value(value).unwrap()
++    }
++
++    #[test]
++    fn registers_model_and_effort() {
++        clear("s1");
++        register_skill(
++            "s1",
++            &properties(json!({ "model": "haiku", "effort": "xhigh" })),
++        );
++        assert_eq!(model_override("s1").as_deref(), Some("haiku"));
++        assert_eq!(effort("s1"), Some(ThinkingEffort::Max));
++        clear("s1");
++    }
++
++    #[test]
++    fn ignores_inherit_and_invalid_effort() {
++        clear("s2");
++        register_skill(
++            "s2",
++            &properties(json!({ "model": "inherit", "effort": "extreme" })),
++        );
++        assert_eq!(model_override("s2"), None);
++        assert_eq!(effort("s2"), None);
++
++        clear("s2");
++        register_skill("s2", &properties(json!({ "effort": "high" })));
++        assert_eq!(effort("s2"), Some(ThinkingEffort::High));
++        clear("s2");
++    }
++
++    #[test]
++    fn unknown_sessions_have_no_overrides() {
++        assert_eq!(model_override("missing"), None);
++        assert_eq!(effort("missing"), None);
++    }
++}
+diff --git a/crates/goose/src/agents/skill_tool_policy.rs b/crates/goose/src/agents/skill_tool_policy.rs
+new file mode 100644
+index 0000000..8f26dda
+--- /dev/null
++++ b/crates/goose/src/agents/skill_tool_policy.rs
+@@ -0,0 +1,204 @@
++//! Session-scoped tool restrictions declared by loaded skills.
++//!
++//! `allowed-tools` and `disallowed-tools` in a skill's frontmatter apply after
++//! the skill is loaded and stay for the rest of the session, mirroring how
++//! skill frontmatter hooks behave. Multiple loaded skills union their rules;
++//! a deny always wins.
++
++use std::collections::{HashMap, HashSet};
++use std::sync::{Mutex, OnceLock};
++
++use serde_json::Value;
++
++#[derive(Default, Clone)]
++struct Policy {
++    allowed: HashSet<String>,
++    disallowed: HashSet<String>,
++}
++
++fn registry() -> &'static Mutex<HashMap<String, Policy>> {
++    static REGISTRY: OnceLock<Mutex<HashMap<String, Policy>>> = OnceLock::new();
++    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
++}
++
++fn split_list(value: &str) -> Vec<String> {
++    let mut parts = Vec::new();
++    let mut current = String::new();
++    let mut depth = 0usize;
++    for ch in value.chars() {
++        match ch {
++            '(' => {
++                depth += 1;
++                current.push(ch);
++            }
++            ')' => {
++                depth = depth.saturating_sub(1);
++                current.push(ch);
++            }
++            ',' | ' ' | '\t' | '\n' if depth == 0 => {
++                if !current.trim().is_empty() {
++                    parts.push(current.trim().to_string());
++                }
++                current.clear();
++            }
++            _ => current.push(ch),
++        }
++    }
++    if !current.trim().is_empty() {
++        parts.push(current.trim().to_string());
++    }
++    parts
++}
++
++fn property_list(value: Option<&Value>) -> Vec<String> {
++    match value {
++        Some(Value::String(text)) => split_list(text),
++        Some(Value::Array(items)) => items
++            .iter()
++            .filter_map(|item| item.as_str())
++            .flat_map(split_list)
++            .collect(),
++        _ => Vec::new(),
++    }
++}
++
++/// Maps a Claude tool name or a Goose tool name onto a comparable short name.
++fn canonical_tool(name: &str) -> String {
++    let short = name.rsplit("__").next().unwrap_or(name);
++    let short = short.split('(').next().unwrap_or(short).trim();
++    let lower = short.to_ascii_lowercase();
++    match lower.as_str() {
++        "read" | "view" | "read_file" | "read_text_file" => "read".to_string(),
++        "write" | "write_file" => "write".to_string(),
++        "edit" | "edit_file" | "str_replace" | "apply_patch" => "edit".to_string(),
++        "bash" | "shell" | "run_command" | "command" | "terminal" => "bash".to_string(),
++        "glob" | "find_files" => "glob".to_string(),
++        "grep" | "search" | "search_files" => "grep".to_string(),
++        "ls" | "list_dir" | "list_directory" => "ls".to_string(),
++        "task" | "delegate" | "subagent" | "agent" => "task".to_string(),
++        "websearch" | "web_search" => "websearch".to_string(),
++        "webfetch" | "web_fetch" | "fetch" | "fetch_url" => "webfetch".to_string(),
++        _ => lower,
++    }
++}
++
++fn canonical_pattern(entry: &str) -> Option<String> {
++    let base = entry.split('(').next()?.trim();
++    if base.is_empty() {
++        return None;
++    }
++    let wildcard = base.ends_with('*');
++    let base = base.trim_end_matches('*');
++    let canonical = canonical_tool(base);
++    Some(if wildcard {
++        format!("{canonical}*")
++    } else {
++        canonical
++    })
++}
++
++fn matches(pattern: &str, name: &str) -> bool {
++    match pattern.strip_suffix('*') {
++        Some(prefix) => name.starts_with(prefix),
++        None => name == pattern,
++    }
++}
++
++fn parse_patterns(properties: &HashMap<String, Value>, key: &str) -> HashSet<String> {
++    property_list(properties.get(key))
++        .into_iter()
++        .filter_map(|entry| canonical_pattern(&entry))
++        .collect()
++}
++
++pub(crate) fn register_skill(session_id: &str, properties: &HashMap<String, Value>) {
++    let allowed = parse_patterns(properties, "allowed-tools");
++    let disallowed = parse_patterns(properties, "disallowed-tools");
++    if allowed.is_empty() && disallowed.is_empty() {
++        return;
++    }
++    let mut registry = registry().lock().expect("skill tool policy poisoned");
++    let policy = registry.entry(session_id.to_string()).or_default();
++    policy.allowed.extend(allowed);
++    policy.disallowed.extend(disallowed);
++}
++
++pub(crate) fn allows(session_id: &str, tool_name: &str) -> bool {
++    let policy = registry()
++        .lock()
++        .expect("skill tool policy poisoned")
++        .get(session_id)
++        .cloned();
++    let Some(policy) = policy else {
++        return true;
++    };
++    let name = canonical_tool(tool_name);
++    if policy.disallowed.iter().any(|pattern| matches(pattern, &name)) {
++        return false;
++    }
++    policy.allowed.is_empty() || policy.allowed.iter().any(|pattern| matches(pattern, &name))
++}
++
++pub(crate) fn filter(session_id: &str, tools: &mut Vec<rmcp::model::Tool>) {
++    tools.retain(|tool| allows(session_id, tool.name.as_ref()));
++}
++
++pub(crate) fn clear(session_id: &str) {
++    registry()
++        .lock()
++        .expect("skill tool policy poisoned")
++        .remove(session_id);
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use serde_json::json;
++
++    fn properties(value: Value) -> HashMap<String, Value> {
++        serde_json::from_value(value).unwrap()
++    }
++
++    #[test]
++    fn canonicalises_claude_and_goose_tool_names() {
++        assert_eq!(canonical_tool("Bash(git status:*)"), "bash");
++        assert_eq!(canonical_tool("developer__shell"), "bash");
++        assert_eq!(canonical_tool("mcp__github__create_issue"), "create_issue");
++        assert_eq!(canonical_tool("read_file"), "read");
++    }
++
++    #[test]
++    fn unions_rules_and_deny_wins() {
++        clear("s1");
++        register_skill(
++            "s1",
++            &properties(json!({
++                "allowed-tools": "Read Bash(git:*)",
++                "disallowed-tools": ["grep"]
++            })),
++        );
++        assert!(allows("s1", "read_file"));
++        assert!(allows("s1", "developer__shell"));
++        assert!(!allows("s1", "grep"));
++        assert!(!allows("s1", "write_file"));
++
++        register_skill("s1", &properties(json!({ "allowed-tools": ["Write"] })));
++        assert!(allows("s1", "write_file"));
++        assert!(!allows("s1", "grep"));
++        clear("s1");
++    }
++
++    #[test]
++    fn disallow_only_policy_keeps_everything_else() {
++        clear("s2");
++        register_skill("s2", &properties(json!({ "disallowed-tools": "Bash" })));
++        assert!(!allows("s2", "shell"));
++        assert!(allows("s2", "read_file"));
++        clear("s2");
++    }
++
++    #[test]
++    fn unknown_sessions_are_unrestricted() {
++        assert!(allows("missing", "anything"));
++    }
++}
+diff --git a/crates/goose/src/agents/state_machine/ops_llm.rs b/crates/goose/src/agents/state_machine/ops_llm.rs
+index 31bb807..869fd73 100644
+--- a/crates/goose/src/agents/state_machine/ops_llm.rs
++++ b/crates/goose/src/agents/state_machine/ops_llm.rs
+@@ -18,6 +18,26 @@ use crate::agents::state_machine::GooseEffect;
+ 
+ pub(super) use oi_kit_agent::inference::chat_span;
+ 
++fn effective_model_config(
++    provider_name: &str,
++    session_id: &str,
++    base: &ModelConfig,
++) -> ModelConfig {
++    let Some(model) = crate::agents::skill_settings::model_override(session_id) else {
++        return base.clone();
++    };
++    if model == base.model_name {
++        return base.clone();
++    }
++    let canonical = ModelConfig::new(&model).with_canonical_limits(provider_name);
++    let mut next = base.clone();
++    next.model_name = model;
++    next.context_limit = Some(canonical.context_limit());
++    next.max_tokens = canonical.max_tokens;
++    next.reasoning = canonical.reasoning;
++    next
++}
++
+ pub struct GooseInferenceProvider {
+     inner: Arc<dyn Provider>,
+ }
+@@ -117,18 +137,20 @@ impl Provider for GooseInferenceProvider {
+         messages: &[Message],
+         tools: &[rmcp::model::Tool],
+     ) -> Result<MessageStream, ProviderError> {
++        let session_id = crate::session_context::current_session_id().unwrap_or_default();
++        let model_config =
++            effective_model_config(self.inner.get_name(), &session_id, model_config);
+         let (tools, toolshim_tools, system_prompt) =
+             crate::agents::reply_parts::prepare_tools_for_provider(
+                 tools.to_vec(),
+                 system.to_string(),
+-                model_config,
++                &model_config,
+             );
+         let advertised_tools = tools
+             .iter()
+             .chain(toolshim_tools.iter())
+             .cloned()
+             .collect::<Vec<_>>();
+-        let session_id = crate::session_context::current_session_id().unwrap_or_default();
+         let stream = crate::agents::reply_parts::stream_response_from_provider(
+             self.inner.clone(),
+             model_config.clone(),
+diff --git a/crates/goose/src/agents/state_machine/ops_skills.rs b/crates/goose/src/agents/state_machine/ops_skills.rs
+index 5e4d8d2..a932913 100644
+--- a/crates/goose/src/agents/state_machine/ops_skills.rs
++++ b/crates/goose/src/agents/state_machine/ops_skills.rs
+@@ -1,11 +1,16 @@
+ use std::path::Path;
++use std::sync::Arc;
+ 
+-use anyhow::Result;
++use anyhow::{anyhow, Result};
+ use async_trait::async_trait;
+ use goose_acp_types::custom_requests::SourceEntry;
+-use oi_kit_agent::skills::SkillSource;
++use oi_kit_agent::skills::{skill_content_with_args, SkillSource};
+ 
+-use crate::session::Session;
++use crate::agents::services::StateMachineServices;
++use crate::agents::subagent_handler::ForegroundSubagentRunner;
++use crate::conversation::message::Message;
++use crate::recipe::{Recipe, Settings};
++use crate::session::{Session, SessionType};
+ 
+ pub(crate) const NO_SKILLS_HELP: &str = "No skills installed.\n\n\
+     Skills are loaded from SKILL.md files in:\n  \
+@@ -13,7 +18,100 @@ pub(crate) const NO_SKILLS_HELP: &str = "No skills installed.\n\n\
+     - ~/.agents/plugins/*/skills/ (installed plugins)\n  \
+     - .agents/skills/ (in current project)\n";
+ 
+-pub(crate) struct GooseSkillSource;
++pub(crate) struct GooseSkillSource {
++    services: Option<Arc<StateMachineServices>>,
++}
++
++impl GooseSkillSource {
++    pub(crate) fn new(services: Arc<StateMachineServices>) -> Self {
++        Self {
++            services: Some(services),
++        }
++    }
++
++    #[cfg(test)]
++    fn without_services() -> Self {
++        Self { services: None }
++    }
++
++    async fn fork_skill(
++        &self,
++        session: &Session,
++        skill: &SourceEntry,
++        args: Option<&str>,
++    ) -> Result<String> {
++        let services = self
++            .services
++            .as_ref()
++            .ok_or_else(|| anyhow!("Forked skills need a running agent"))?;
++        let content = skill_content_with_args(skill, args)?;
++        let provider_name = session
++            .provider_name
++            .clone()
++            .ok_or_else(|| anyhow!("Session has no provider to fork the skill with"))?;
++        let mut model_config = session
++            .model_config
++            .clone()
++            .ok_or_else(|| anyhow!("Session has no model to fork the skill with"))?;
++        if let Some(model) = skill.properties.get("model").and_then(|value| value.as_str()) {
++            let canonical =
++                oi_kit_providers::model::ModelConfig::new(model).with_canonical_limits(&provider_name);
++            model_config.model_name = model.to_string();
++            model_config.context_limit = Some(canonical.context_limit());
++            model_config.max_tokens = canonical.max_tokens;
++            model_config.reasoning = canonical.reasoning;
++        }
++        let max_turns = skill
++            .properties
++            .get("maxTurns")
++            .and_then(|value| value.as_u64())
++            .map(|turns| turns as usize)
++            .filter(|turns| *turns > 0)
++            .unwrap_or(20);
++        let settings = Settings {
++            goose_provider: Some(provider_name.clone()),
++            goose_model: Some(model_config.model_name.clone()),
++            temperature: None,
++            max_turns: Some(max_turns),
++        };
++        let recipe = Recipe::builder()
++            .version("1.0.0")
++            .title(format!("Skill: {}", skill.name))
++            .description(skill.description.clone())
++            .instructions(&content)
++            .prompt("Execute this skill and return the result.")
++            .settings(settings)
++            .build()
++            .map_err(|error| anyhow!("Failed to build the forked skill recipe: {error}"))?;
++        let child = services
++            .session_manager
++            .create_session(
++                session.working_dir.clone(),
++                format!("Skill: {}", skill.name),
++                SessionType::SubAgent,
++                session.goose_mode,
++            )
++            .await?;
++        services
++            .session_manager
++            .update(&child.id)
++            .parent_session_id(Some(session.id.clone()))
++            .recipe(Some(recipe))
++            .provider_name(&provider_name)
++            .model_config(model_config)
++            .extension_data(session.extension_data.clone())
++            .apply()
++            .await?;
++        services
++            .session_manager
++            .add_message(&child.id, &Message::user().with_text(content))
++            .await?;
++        let runner = ForegroundSubagentRunner::new(services.clone());
++        runner
++            .run_to_output(child, tokio_util::sync::CancellationToken::new())
++            .await
++    }
++}
+ 
+ #[async_trait]
+ impl SkillSource<Session> for GooseSkillSource {
+@@ -41,6 +139,15 @@ impl SkillSource<Session> for GooseSkillSource {
+             &name,
+         )?)
+     }
++
++    async fn run_forked(
++        &self,
++        session: &Session,
++        skill: &SourceEntry,
++        args: Option<&str>,
++    ) -> Result<String> {
++        self.fork_skill(session, skill, args).await
++    }
+ }
+ 
+ #[cfg(test)]
+@@ -71,7 +178,7 @@ mod tests {
+         let file = skill_dir.join("nested/guide.md");
+         std::fs::write(&file, "Nested guidance.").unwrap();
+ 
+-        let content = GooseSkillSource
++        let content = GooseSkillSource::without_services()
+             .read_supporting_file(&skill_at(&skill_dir, &file), Path::new("nested/guide.md"))
+             .await
+             .unwrap();
+@@ -90,7 +197,7 @@ mod tests {
+         std::os::unix::fs::symlink(root.join("real-skills"), root.join("linked-skills")).unwrap();
+         let linked_skill_dir = root.join("linked-skills/test-skill");
+ 
+-        let content = GooseSkillSource
++        let content = GooseSkillSource::without_services()
+             .read_supporting_file(
+                 &skill_at(
+                     &linked_skill_dir,
+diff --git a/crates/goose/src/agents/state_machine/ops_toolcalling.rs b/crates/goose/src/agents/state_machine/ops_toolcalling.rs
+index 1435d24..0b7ab6f 100644
+--- a/crates/goose/src/agents/state_machine/ops_toolcalling.rs
++++ b/crates/goose/src/agents/state_machine/ops_toolcalling.rs
+@@ -237,6 +237,7 @@ impl ExtensionSource<Session, ExtensionConfig> for GooseExtensions {
+             tools
+                 .retain(|tool| !self.deferral.defers(tool) || enabled.contains(tool.name.as_ref()));
+         }
++        crate::agents::skill_tool_policy::filter(&session.id, &mut tools);
+         Ok(tools)
+     }
+ 
+diff --git a/crates/goose/src/agents/state_machine/session.rs b/crates/goose/src/agents/state_machine/session.rs
+index b069909..1987408 100644
+--- a/crates/goose/src/agents/state_machine/session.rs
++++ b/crates/goose/src/agents/state_machine/session.rs
+@@ -39,6 +39,7 @@ impl MachineSession for Session {
+         self.conversation
+             .as_ref()
+             .and_then(current_turn_effort)
++            .or_else(|| crate::agents::skill_settings::effort(&self.id))
+             .or_else(|| {
+                 self.model_config
+                     .as_ref()
+diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
+index 5d87377..30507d1 100644
+--- a/crates/goose/src/agents/state_machine/tool_hooks.rs
++++ b/crates/goose/src/agents/state_machine/tool_hooks.rs
+@@ -136,6 +136,8 @@ async fn register_skill_hooks_by_name(hook_manager: &HookManager, session: &Sess
+     let Some(skill) = skills.into_iter().find(|skill| skill.name == name) else {
+         return;
+     };
++    crate::agents::skill_tool_policy::register_skill(&session.id, &skill.properties);
++    crate::agents::skill_settings::register_skill(&session.id, &skill.properties);
+     let skill_md = std::path::Path::new(&skill.path).join("SKILL.md");
+     let Ok(raw) = std::fs::read_to_string(&skill_md) else {
+         return;
+diff --git a/crates/goose/src/agents/state_machine_builder.rs b/crates/goose/src/agents/state_machine_builder.rs
+index 9dde040..490f162 100644
+--- a/crates/goose/src/agents/state_machine_builder.rs
++++ b/crates/goose/src/agents/state_machine_builder.rs
+@@ -133,7 +133,8 @@ pub(crate) fn build_state_machine(
+     let deferral = Arc::new(ToolDeferral::new(defer_tools, always_load_tools));
+ 
+     let skills: Arc<dyn Operation<Session, GooseEffect> + '_> = Arc::new(
+-        SkillOperation::new(Arc::new(GooseSkillSource)).with_no_skills_help(NO_SKILLS_HELP),
++        SkillOperation::new(Arc::new(GooseSkillSource::new(services.clone())))
++            .with_no_skills_help(NO_SKILLS_HELP),
+     );
+     // Compaction precedes everything that reacts to an assistant reply, so it
+     // harvests the in-band summary before tool execution, steering, or turn-end
+diff --git a/crates/goose/src/agents/tool_snapshot.rs b/crates/goose/src/agents/tool_snapshot.rs
+index c6b4bf0..5c1a9d0 100644
+--- a/crates/goose/src/agents/tool_snapshot.rs
++++ b/crates/goose/src/agents/tool_snapshot.rs
+@@ -243,6 +243,16 @@ impl ToolSnapshot {
+         cancellation_token: CancellationToken,
+         services: &Arc<StateMachineServices>,
+     ) -> Result<ToolCallResult, ErrorData> {
++        if !crate::agents::skill_tool_policy::allows(self.scope_id(), tool_call.name.as_ref()) {
++            return Err(ErrorData::new(
++                ErrorCode::INVALID_REQUEST,
++                format!(
++                    "Tool '{}' is not allowed by the loaded skill",
++                    tool_call.name
++                ),
++                None,
++            ));
++        }
+         let catalog = self.platform_catalog().await;
+         let item = catalog
+             .iter()
+diff --git a/crates/oi-kit-agent/src/skills/operation.rs b/crates/oi-kit-agent/src/skills/operation.rs
+index d178683..e4366e9 100644
+--- a/crates/oi-kit-agent/src/skills/operation.rs
++++ b/crates/oi-kit-agent/src/skills/operation.rs
+@@ -26,6 +26,14 @@ use crate::tool_call_state::pending_tool_requests;
+ 
+ pub const LOAD_SKILL_TOOL_NAME: &str = "load_skill";
+ 
++fn is_forked(skill: &SourceEntry) -> bool {
++    skill
++        .properties
++        .get("context")
++        .and_then(|value| value.as_str())
++        .is_some_and(|value| value.trim().eq_ignore_ascii_case("fork"))
++}
++
+ fn property_bool(skill: &SourceEntry, key: &str) -> Option<bool> {
+     match skill.properties.get(key)? {
+         serde_json::Value::Bool(flag) => Some(*flag),
+@@ -172,6 +180,17 @@ pub trait SkillSource<S>: MaybeSend + MaybeSync {
+         skill: &SourceEntry,
+         relative_path: &Path,
+     ) -> Result<String>;
++
++    /// Runs a skill whose frontmatter sets `context: fork` in an isolated
++    /// subagent and returns its final output.
++    async fn run_forked(
++        &self,
++        _session: &S,
++        _skill: &SourceEntry,
++        _args: Option<&str>,
++    ) -> Result<String> {
++        Err(anyhow!("This host does not support forked skills"))
++    }
+ }
+ 
+ pub struct SkillOperation<'a, S> {
+@@ -225,6 +244,12 @@ impl<'a, S> SkillOperation<'a, S> {
+         let skills = self.source.skills(session).await?;
+ 
+         if let Some(skill) = skills.iter().find(|skill| skill.name == name) {
++            if is_forked(skill) {
++                return self
++                    .source
++                    .run_forked(session, skill, params.args.as_deref())
++                    .await;
++            }
+             let content = skill_content_with_args(skill, params.args.as_deref())
+                 .map_err(|error| anyhow!("Failed to parse skill arguments: {error}"))?;
+             return Ok(loaded_skill_context(skill, &content));
+@@ -421,6 +446,7 @@ where
+                 })
+             },
+         )];
++        let source = self.source.clone();
+         for skill in skills {
+             if !user_invocable(&skill) {
+                 continue;
+@@ -433,10 +459,23 @@ where
+                 .and_then(|value| value.as_str())
+                 .filter(|hint| !hint.is_empty())
+                 .map(str::to_string);
++            let run_source = source.clone();
+             let mut command = Command::new(name, description, move |call| {
+-                let result =
+-                    run_skill_command(&skill, call.arguments, call.conversation, call.emit);
+-                Box::pin(async move { result })
++                let skill = skill.clone();
++                let source = run_source.clone();
++                Box::pin(async move {
++                    if is_forked(&skill) {
++                        let text = match source
++                            .run_forked(call.session, &skill, Some(call.arguments))
++                            .await
++                        {
++                            Ok(output) => output,
++                            Err(error) => format!("Skill /{}: {error}", skill.name),
++                        };
++                        return command_response(call.conversation, text, call.emit);
++                    }
++                    run_skill_command(&skill, call.arguments, call.conversation, call.emit)
++                })
+             });
+             command.input_hint = input_hint;
+             commands.push(command);
+@@ -558,4 +597,11 @@ mod tests {
+         assert!(glob_matches("*.md", "README.md"));
+         assert!(glob_matches("src/*.ts", "src/main.ts"));
+     }
++
++    #[test]
++    fn detects_fork_context() {
++        assert!(is_forked(&skill(serde_json::json!({ "context": "fork" }))));
++        assert!(!is_forked(&skill(serde_json::json!({ "context": "inline" }))));
++        assert!(!is_forked(&skill(serde_json::json!({}))));
++    }
+ }

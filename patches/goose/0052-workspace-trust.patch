@@ -752,18 +752,33 @@ index 3020fd6..9a63096 100644
          let outcome = hook_manager
              .emit_blocking_with_outcome_with_executor(HookEvent::Stop, context, Some(&executor))
 diff --git a/crates/goose/src/agents/state_machine/ops_subdirectory_hints.rs b/crates/goose/src/agents/state_machine/ops_subdirectory_hints.rs
-index 2b4e141..3a217a1 100644
+index 9196de5..4c0b634 100644
 --- a/crates/goose/src/agents/state_machine/ops_subdirectory_hints.rs
 +++ b/crates/goose/src/agents/state_machine/ops_subdirectory_hints.rs
-@@ -22,7 +22,7 @@ impl Operation<Session, GooseEffect> for SubdirectoryHintOperation {
-         session: &Session,
-         conversation: &Conversation,
-     ) -> Result<Vec<(String, String)>> {
--        let mut hints = SubdirectoryHintTracker::new();
-+        let mut hints = SubdirectoryHintTracker::new_with_snapshot(session.trust_snapshot());
-         for message in conversation
-             .messages()
-             .iter()
+@@ -10,7 +10,7 @@ use rmcp::model::{Annotations, ContentBlock, Role, TextContent};
+ use crate::agents::state_machine::{GooseEffect, Operation};
+ use crate::conversation::message::{Message, MessageContent};
+ use crate::conversation::Conversation;
+-use crate::hints::{hint_files_for_tool_call, read_subdirectory_hints};
++use crate::hints::{hint_files_for_tool_call_with_snapshot, read_subdirectory_hints};
+ use crate::session::Session;
+ use crate::utils::sanitize_unicode_tags;
+ 
+@@ -50,9 +50,11 @@ impl Operation<Session, GooseEffect> for SubdirectoryHintOperation {
+             .filter(|request| answered.contains(request.id.as_str()))
+         {
+             if let Ok(tool_call) = &request.tool_call {
+-                for file in
+-                    hint_files_for_tool_call(tool_call.arguments.as_ref(), &session.working_dir)
+-                {
++                for file in hint_files_for_tool_call_with_snapshot(
++                    tool_call.arguments.as_ref(),
++                    &session.working_dir,
++                    &session.trust_snapshot(),
++                ) {
+                     if !files.contains(&file) {
+                         files.push(file);
+                     }
 diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
 index 86e78ce..5d87377 100644
 --- a/crates/goose/src/agents/state_machine/tool_hooks.rs
@@ -1153,7 +1168,7 @@ index cbc363f..349ce9e 100644
  
          // --- what the session has ---
 diff --git a/crates/goose/src/hints/load_hints.rs b/crates/goose/src/hints/load_hints.rs
-index 87e61b4..508d949 100644
+index c71a8d5..a31164d 100644
 --- a/crates/goose/src/hints/load_hints.rs
 +++ b/crates/goose/src/hints/load_hints.rs
 @@ -6,6 +6,7 @@ use std::{
@@ -1164,61 +1179,35 @@ index 87e61b4..508d949 100644
  
  pub const GOOSE_HINTS_FILENAME: &str = ".goosehints";
  pub const AGENTS_MD_FILENAME: &str = "AGENTS.md";
-@@ -23,19 +24,34 @@ pub fn get_context_filenames() -> Vec<String> {
-         })
- }
- 
--#[derive(Default)]
- pub struct SubdirectoryHintTracker {
-     loaded_dirs: HashSet<PathBuf>,
-     pending_dirs: Vec<PathBuf>,
-     hints_filenames: Vec<String>,
-+    snapshot: TrustSnapshot,
+@@ -27,6 +28,17 @@ pub fn hint_files_for_tool_call(
+     arguments: Option<&serde_json::Map<String, serde_json::Value>>,
+     working_dir: &Path,
+ ) -> Vec<PathBuf> {
++    hint_files_for_tool_call_with_snapshot(arguments, working_dir, &TrustSnapshot::unrestricted())
 +}
 +
-+impl Default for SubdirectoryHintTracker {
-+    fn default() -> Self {
-+        Self::new()
++pub fn hint_files_for_tool_call_with_snapshot(
++    arguments: Option<&serde_json::Map<String, serde_json::Value>>,
++    working_dir: &Path,
++    snapshot: &TrustSnapshot,
++) -> Vec<PathBuf> {
++    if !snapshot.trusted {
++        return Vec::new();
 +    }
- }
- 
- impl SubdirectoryHintTracker {
-+    /// A tracker that trusts every directory, matching standalone goose.
-     pub fn new() -> Self {
-+        Self::new_with_snapshot(TrustSnapshot {
-+            trusted: true,
-+            root: None,
-+        })
-+    }
-+
-+    pub fn new_with_snapshot(snapshot: TrustSnapshot) -> Self {
-         Self {
-             loaded_dirs: HashSet::new(),
-             pending_dirs: Vec::new(),
-             hints_filenames: get_context_filenames(),
-+            snapshot,
-         }
-     }
- 
-@@ -71,7 +87,7 @@ impl SubdirectoryHintTracker {
- 
-     pub fn load_new_hints(&mut self, working_dir: &Path) -> Vec<(String, String)> {
-         let pending = std::mem::take(&mut self.pending_dirs);
--        if pending.is_empty() {
-+        if pending.is_empty() || !self.snapshot.trusted {
-             return Vec::new();
-         }
- 
-@@ -84,7 +100,7 @@ impl SubdirectoryHintTracker {
-             let Ok(dir) = dir.canonicalize() else {
-                 continue;
-             };
--            if !dir.starts_with(&working_dir) || dir == working_dir {
-+            if !dir.starts_with(&working_dir) || dir == working_dir || !self.snapshot.allows(&dir) {
-                 continue;
-             }
-             if self.loaded_dirs.contains(&dir) {
-@@ -233,6 +249,25 @@ pub fn load_hint_files(
+     let (Some(arguments), Ok(working_dir)) = (arguments, working_dir.canonicalize()) else {
+         return Vec::new();
+     };
+@@ -66,6 +78,9 @@ pub fn hint_files_for_tool_call(
+             .collect();
+         directories.reverse();
+         for directory in directories {
++            if !snapshot.allows(directory) {
++                continue;
++            }
+             for hints_filename in &hints_filenames {
+                 let Ok(file) = directory.join(hints_filename).canonicalize() else {
+                     continue;
+@@ -161,6 +176,25 @@ pub fn load_hint_files(
      cwd: &Path,
      hints_filenames: &[String],
      ignore_patterns: &Gitignore,
@@ -1244,7 +1233,7 @@ index 87e61b4..508d949 100644
  ) -> String {
      let mut global_hints_contents = Vec::with_capacity(hints_filenames.len());
      let mut local_hints_contents = Vec::with_capacity(hints_filenames.len());
-@@ -273,6 +308,9 @@ pub fn load_hint_files(
+@@ -192,6 +226,9 @@ pub fn load_hint_files(
      let import_boundary = git_root.unwrap_or(cwd);
  
      for directory in &local_directories {
@@ -1254,7 +1243,7 @@ index 87e61b4..508d949 100644
          for hints_filename in hints_filenames {
              let hints_path = directory.join(hints_filename);
              if hints_path.is_file() {
-@@ -313,6 +351,7 @@ pub fn load_hint_files(
+@@ -246,6 +283,7 @@ fn global_hint_paths(hints_filenames: &[String]) -> Vec<PathBuf> {
  #[cfg(test)]
  mod tests {
      use super::*;
@@ -1262,7 +1251,7 @@ index 87e61b4..508d949 100644
      use ignore::gitignore::GitignoreBuilder;
      use std::fs;
      use tempfile::TempDir;
-@@ -323,6 +362,92 @@ mod tests {
+@@ -256,6 +294,92 @@ mod tests {
          builder.build().expect("failed to build gitignore")
      }
  
@@ -1355,6 +1344,77 @@ index 87e61b4..508d949 100644
      #[test]
      fn test_goosehints_when_present() {
          let dir = TempDir::new().unwrap();
+@@ -802,6 +926,56 @@ End of hints"#;
+ 
+         assert!(hint_files(serde_json::json!({ "path": "future/file.rs" }), &project).is_empty());
+     }
++
++    #[test]
++    fn untrusted_snapshot_skips_subdirectory_hints() {
++        let (_temp_dir, project) = project_with_hints(&["nested"]);
++        let args = serde_json::json!({ "path": "nested/foo.rs" });
++        let snapshot = TrustSnapshot {
++            trusted: false,
++            root: None,
++        };
++
++        assert!(
++            hint_files_for_tool_call_with_snapshot(args.as_object(), &project, &snapshot)
++                .is_empty()
++        );
++    }
++
++    #[test]
++    fn trusted_snapshot_allows_subdirectory_hints() {
++        let (_temp_dir, project) = project_with_hints(&["nested", "other"]);
++        let nested = project.join("nested").join(GOOSE_HINTS_FILENAME);
++        let args = serde_json::json!({ "path": "nested/foo.rs" });
++        let snapshot = TrustSnapshot::trusted_at(&project);
++
++        assert_eq!(
++            hint_files_for_tool_call_with_snapshot(args.as_object(), &project, &snapshot),
++            [nested]
++        );
++    }
++
++    #[test]
++    fn trusted_subdirectory_snapshot_filters_sibling_hints() {
++        let (_temp_dir, project) = project_with_hints(&["allowed", "blocked"]);
++        let allowed = project.join("allowed").join(GOOSE_HINTS_FILENAME);
++        let snapshot = TrustSnapshot::trusted_at(&project.join("allowed"));
++
++        assert_eq!(
++            hint_files_for_tool_call_with_snapshot(
++                serde_json::json!({ "path": "allowed/file.rs" }).as_object(),
++                &project,
++                &snapshot
++            ),
++            [allowed]
++        );
++        assert!(hint_files_for_tool_call_with_snapshot(
++            serde_json::json!({ "path": "blocked/file.rs" }).as_object(),
++            &project,
++            &snapshot
++        )
++        .is_empty());
++    }
+ }
+ 
+ #[cfg(test)]
+diff --git a/crates/goose/src/hints/mod.rs b/crates/goose/src/hints/mod.rs
+index 47c7d5b..60b7efe 100644
+--- a/crates/goose/src/hints/mod.rs
++++ b/crates/goose/src/hints/mod.rs
+@@ -2,6 +2,7 @@ mod import_files;
+ pub mod load_hints;
+ 
+ pub use load_hints::{
+-    build_gitignore, get_context_filenames, hint_files_for_tool_call, load_hint_files,
+-    read_subdirectory_hints, AGENTS_MD_FILENAME, GOOSE_HINTS_FILENAME,
++    build_gitignore, get_context_filenames, hint_files_for_tool_call,
++    hint_files_for_tool_call_with_snapshot, load_hint_files, read_subdirectory_hints,
++    AGENTS_MD_FILENAME, GOOSE_HINTS_FILENAME,
+ };
 diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
 index 9e8b264..e161f4d 100644
 --- a/crates/goose/src/hooks/mod.rs
@@ -3479,7 +3539,7 @@ index 7584566..5884bdb 100644
          let tmp = TempDir::new().unwrap();
 diff --git a/crates/goose/src/workspace_trust.rs b/crates/goose/src/workspace_trust.rs
 new file mode 100644
-index 0000000..65b3294
+index 0000000..c87592c
 --- /dev/null
 +++ b/crates/goose/src/workspace_trust.rs
 @@ -0,0 +1,352 @@

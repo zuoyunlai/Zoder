@@ -1418,6 +1418,12 @@ export function BackendSettings(): ReactElement {
         <p className="text-xs text-muted-foreground">{t("正在加载…")}</p>
       ) : null}
 
+      {/* FR-019: the two entry points are deliberately different — set-default
+          writes the file for new threads, switching moves the live connection.
+          Say so once, here, where both buttons live. */}
+      <p className="mb-2 text-xs text-muted-foreground">
+        {t("「设为默认后端」只决定新建线程使用哪个后端，不会切换当前连接；切换当前连接请使用卡片上的切换按钮或输入框里的后端下拉。")}
+      </p>
       <ul className="space-y-2">
         <li className="rounded-md border border-border bg-background/60 p-3">
           <div className="flex items-start justify-between gap-2">

@@ -765,6 +765,21 @@ fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("缺少参数：{key}"))
 }
 
+/// Wake/answer bodies are worker-controlled content; cap what can be injected
+/// into a parent thread's context (audit S7/S9).
+const MAX_WAKE_RESULT_CHARS: usize = 2_000;
+const MAX_BODY_CHARS: usize = 2_000;
+const MAX_SPEC_CHARS: usize = 4_000;
+
+fn truncate_chars(value: &str, max_chars: usize) -> String {
+    if value.chars().count() <= max_chars {
+        return value.to_string();
+    }
+    let mut truncated: String = value.chars().take(max_chars).collect();
+    truncated.push('\u{2026}');
+    truncated
+}
+
 fn opt_str(args: &Value, key: &str) -> Option<String> {
     args.get(key)
         .and_then(Value::as_str)
@@ -920,6 +935,9 @@ fn tool_delegate_task(
     let task_id = arg_str(args, "taskId")?;
     let dispatch_id = arg_str(args, "dispatchId")?;
     let spec = arg_str(args, "spec")?;
+    if spec.chars().count() > MAX_SPEC_CHARS {
+        return Err("任务描述过长".to_string());
+    }
     let backend_id = arg_str(args, "backendId")?;
     let target = context
         .targets
@@ -965,18 +983,14 @@ fn tool_delegate_task(
         return Err(format!("超过委派深度上限（{}）", context.limits.max_depth));
     }
     let file = crate::orchestration::load(&context.root)?;
+    // Audit S8: only dispatched work occupies a concurrency slot. Pending and
+    // ready tasks never persist after the delegation became transactional, so
+    // counting them would only re-charge the parent for orphaned history.
     let active = file
         .tasks
         .iter()
         .filter(|task| task.parent_thread_id.as_deref() == Some(caller_thread))
-        .filter(|task| {
-            matches!(
-                task.status,
-                crate::orchestration::TaskStatus::Pending
-                    | crate::orchestration::TaskStatus::Ready
-                    | crate::orchestration::TaskStatus::Dispatched
-            )
-        })
+        .filter(|task| task.status == crate::orchestration::TaskStatus::Dispatched)
         .count();
     if active >= context.limits.max_concurrency {
         return Err(format!(
@@ -998,14 +1012,6 @@ fn tool_delegate_task(
             return Err(format!("同步等待预算不能超过 {MAX_SYNC_BUDGET_SECS} 秒"));
         }
     }
-    crate::orchestration::create_task(
-        &context.root,
-        task_id,
-        spec,
-        Some(caller_thread.to_string()),
-        &context.now_iso,
-    )?;
-    crate::orchestration::mark_ready(&context.root, task_id, &context.now_iso)?;
     let child_thread_id =
         opt_str(args, "childThreadId").unwrap_or_else(|| format!("{task_id}-child"));
     let requested = json!({
@@ -1020,10 +1026,14 @@ fn tool_delegate_task(
     });
     let idempotency_key =
         opt_str(args, "idempotencyKey").unwrap_or_else(|| format!("{task_id}:{dispatch_id}"));
-    crate::orchestration::dispatch_task(
+    // Audit S8: one persisted mutation. A failed dispatch no longer leaves a
+    // permanent `ready` orphan behind.
+    crate::orchestration::create_dispatched_task(
         &context.root,
-        dispatch_id,
         task_id,
+        spec,
+        Some(caller_thread.to_string()),
+        dispatch_id,
         target.backend_id.as_str(),
         &child_thread_id,
         &idempotency_key,
@@ -1138,7 +1148,9 @@ fn tool_worker_done(
         "failed" => crate::orchestration::DispatchOutcome::Failed,
         _ => return Err("outcome 只能是 succeeded 或 failed".to_string()),
     };
-    let result = opt_str(args, "result");
+    // Worker output is stored and replayed; cap it at the source so neither
+    // the task record nor the wake can grow without bound (audit S9).
+    let result = opt_str(args, "result").map(|value| truncate_chars(&value, MAX_WAKE_RESULT_CHARS));
     let task = crate::orchestration::complete_dispatch(
         &context.root,
         task_id,
@@ -1155,8 +1167,11 @@ fn tool_worker_done(
         "delivery": delivery,
     });
     if delivery == "prompt" || delivery == "queued" {
+        // Audit S7: worker output is untrusted content, not system text. The
+        // wake names its source, quotes the result and caps its size instead of
+        // presenting it with a `[system]` authority marker and no limit.
         let wake = format!(
-            "[system] 子线程 {} 已完成委派任务 {}（{}）\n结果：{}",
+            "委派任务回报（来源：子线程 {}，任务 {}，结果 {}）\n> {}",
             scope.thread_id.as_deref().unwrap_or(""),
             task_id,
             if outcome == crate::orchestration::DispatchOutcome::Succeeded {
@@ -1164,7 +1179,7 @@ fn tool_worker_done(
             } else {
                 "failed"
             },
-            result.unwrap_or_default()
+            truncate_chars(&result.unwrap_or_default(), MAX_WAKE_RESULT_CHARS)
         );
         let message_id = format!("wake-{task_id}-{dispatch_id}");
         let _ = crate::orchestration::record_message(
@@ -1196,7 +1211,7 @@ fn tool_task_ask(
     let dispatch_id = arg_str(args, "dispatchId")?;
     let task_id = arg_str(args, "taskId")?;
     let message_id = arg_str(args, "messageId")?;
-    let body = arg_str(args, "body")?;
+    let body = truncate_chars(arg_str(args, "body")?, MAX_BODY_CHARS);
     authorize_worker(&context.root, scope, task_id, dispatch_id)?;
     crate::orchestration::record_message(
         &context.root,
@@ -1407,7 +1422,7 @@ pub fn call_tool(
         "thread_send" => {
             let thread_id = arg_str(args, "threadId")?;
             let message_id = arg_str(args, "messageId")?;
-            let body = arg_str(args, "body")?;
+            let body = truncate_chars(arg_str(args, "body")?, MAX_BODY_CHARS);
             let thread = authorize_thread(context, scope, thread_id)?;
             if thread.backend_id != scope.backend_id && !cross_backend_allowed(context, scope) {
                 return Err("线程不存在或无权访问".to_string());
@@ -2971,7 +2986,10 @@ mod tests {
         .unwrap();
         assert_eq!(done["status"], "completed");
         assert_eq!(done["delivery"], "prompt");
-        assert!(done["wakePrompt"].as_str().unwrap().contains("[system]"));
+        assert!(done["wakePrompt"]
+            .as_str()
+            .unwrap()
+            .contains("委派任务回报"));
         assert!(done["wakePrompt"].as_str().unwrap().contains("all good"));
         let wake_file = crate::orchestration::load(&root).unwrap();
         let wake = wake_file
@@ -3201,7 +3219,7 @@ mod tests {
         assert!(done["result"]["structuredContent"]["wakePrompt"]
             .as_str()
             .unwrap()
-            .contains("[system]"));
+            .contains("委派任务回报"));
         let persisted_wake = crate::orchestration::pending_wakes(&root, Some("p1"))
             .unwrap()
             .into_iter()

@@ -28,8 +28,11 @@ export interface LibraryRemoveOutcome {
   retainedModified: number;
 }
 
-export function listLibrarySkills(workspace: string): Promise<string[]> {
-  return invoke<string[]>("library_list", { workspace });
+export async function listLibrarySkills(workspace: string): Promise<string[]> {
+  const listed = await invoke<unknown>("library_list", { workspace });
+  return Array.isArray(listed)
+    ? listed.filter((item): item is string => typeof item === "string")
+    : [];
 }
 
 export function planLibrarySkill(
@@ -61,15 +64,22 @@ export interface LibraryProjectionBinding {
   state: "on" | "off";
 }
 
-export function listLibraryBindings(workspace: string): Promise<LibraryProjectionBinding[]> {
-  return invoke<LibraryProjectionBinding[]>("library_bindings_list", { workspace });
+export async function listLibraryBindings(
+  workspace: string,
+): Promise<LibraryProjectionBinding[]> {
+  const listed = await invoke<unknown>("library_bindings_list", { workspace });
+  return Array.isArray(listed) ? (listed as LibraryProjectionBinding[]) : [];
 }
 
-export function setLibraryBinding(
+export async function setLibraryBinding(
   workspace: string,
   binding: LibraryProjectionBinding,
 ): Promise<LibraryProjectionBinding[]> {
-  return invoke<LibraryProjectionBinding[]>("library_binding_set", { workspace, binding });
+  const saved = await invoke<unknown>("library_binding_set", {
+    workspace,
+    binding,
+  });
+  return Array.isArray(saved) ? (saved as LibraryProjectionBinding[]) : [];
 }
 
 export function copyLibrarySkillRemote(

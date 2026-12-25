@@ -117,6 +117,23 @@ pub fn status(goose_home: &Path, workspace: &str) -> Result<Option<TrustValue>, 
     Ok(matching_entry(goose_home, workspace).map(|(_, trust)| trust))
 }
 
+/// The single trust predicate for host-side entries that load or execute
+/// workspace-controlled content. Missing, corrupt or oversized registries fall
+/// back to untrusted (fail closed).
+pub fn is_trusted(goose_home: &Path, workspace: &str) -> bool {
+    matches!(status(goose_home, workspace), Ok(Some(TrustValue::Trusted)))
+}
+
+/// Fail-closed gate for trust-controlled entries. Callers must invoke this
+/// before any filesystem, process or network side effect.
+pub fn require_trusted(goose_home: &Path, workspace: &str, action: &str) -> Result<(), String> {
+    if is_trusted(goose_home, workspace) {
+        Ok(())
+    } else {
+        Err(format!("工作区未被信任，拒绝{action}"))
+    }
+}
+
 fn backup_corrupt(goose_home: &Path, registry: &Path) -> Result<(), String> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -544,5 +561,111 @@ mod tests {
             .expect("list is readable locally")
             .iter()
             .any(|entry| entry.path == normalize_key(Path::new(remote))));
+    }
+
+    #[test]
+    fn require_trusted_fails_closed_for_missing_and_untrusted() {
+        let dir = tempdir();
+        assert!(!is_trusted(&dir, r"C:\work\demo"));
+        assert!(require_trusted(&dir, r"C:\work\demo", "执行工作区内容").is_err());
+
+        set(&dir, r"C:\work\demo", false).unwrap();
+        assert!(!is_trusted(&dir, r"C:\work\demo"));
+        assert!(require_trusted(&dir, r"C:\work\demo", "执行工作区内容").is_err());
+
+        set(&dir, r"C:\work\demo", true).unwrap();
+        assert!(is_trusted(&dir, r"C:\work\demo"));
+        assert!(require_trusted(&dir, r"C:\work\demo", "执行工作区内容").is_ok());
+    }
+
+    /// One command's body, signature to its closing brace. `tauri::State` cannot
+    /// be built in a unit test, so trust gates are pinned structurally: the
+    /// guard must appear before the first side-effecting action.
+    fn command_body(source: &str, signature: &str) -> String {
+        let start = source
+            .find(signature)
+            .unwrap_or_else(|| panic!("no {signature} in the source"));
+        let rest = &source[start..];
+        let end = rest.find("\n}").unwrap_or(rest.len());
+        rest[..end].to_string()
+    }
+
+    #[test]
+    fn trusted_entries_guard_before_side_effects() {
+        let workspace = include_str!("workspace.rs").replace("\r\n", "\n");
+        let library = include_str!("library.rs").replace("\r\n", "\n");
+        let lsp = include_str!("lsp.rs").replace("\r\n", "\n");
+        let html = include_str!("html_preview.rs").replace("\r\n", "\n");
+        let mcp_import = include_str!("mcp_import.rs").replace("\r\n", "\n");
+
+        let guarded = [
+            (
+                "workspace_git_checkout",
+                command_body(&workspace, "pub async fn workspace_git_checkout("),
+                "require_trusted_workspace",
+                "spawn_blocking",
+            ),
+            (
+                "workspace_git_worktree_create",
+                command_body(&workspace, "pub async fn workspace_git_worktree_create("),
+                "require_trusted_workspace",
+                "spawn_blocking",
+            ),
+            (
+                "library_remove",
+                command_body(&library, "pub fn library_remove("),
+                "require_trusted_workspace",
+                "remove_skill",
+            ),
+            (
+                "library_plan",
+                command_body(&library, "pub fn library_plan("),
+                "workspace_trusted",
+                "plan_update",
+            ),
+            (
+                "library_apply",
+                command_body(&library, "pub fn library_apply("),
+                "workspace_trusted",
+                "apply_plan",
+            ),
+            (
+                "zoder_stub_sync",
+                command_body(&library, "pub fn zoder_stub_sync("),
+                "workspace_trusted",
+                "sync_zoder_stub",
+            ),
+            (
+                "lsp_diagnostics",
+                command_body(&lsp, "pub async fn lsp_diagnostics("),
+                "diagnostics_trusted",
+                "spawn_blocking",
+            ),
+            (
+                "prepare_workspace_html",
+                command_body(&html, "pub fn prepare_workspace_html("),
+                "workspace_trust::require_trusted",
+                "resolve_html_path",
+            ),
+            (
+                "mcp_import_scan",
+                command_body(&mcp_import, "pub fn mcp_import_scan("),
+                "workspace_trusted",
+                "scan_workspace_configs",
+            ),
+        ];
+
+        for (name, body, guard, action) in guarded {
+            let guard_at = body
+                .find(guard)
+                .unwrap_or_else(|| panic!("{name} lost its workspace-trust guard"));
+            let action_at = body
+                .find(action)
+                .unwrap_or_else(|| panic!("{name} no longer calls {action}"));
+            assert!(
+                guard_at < action_at,
+                "{name} reads workspace trust only after {action} has already run"
+            );
+        }
     }
 }

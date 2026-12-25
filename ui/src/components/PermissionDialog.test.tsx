@@ -94,6 +94,22 @@ describe("PermissionDialog", () => {
     expect(await screen.findByText("已复制")).toBeInTheDocument();
   });
 
+  it("shows the bridge policy warning for high-risk external requests", () => {
+    render(
+      <PermissionDialog
+        permission={{
+          ...permission,
+          bridgeNotice: { reason: "destructive-command", matched: "rm" },
+        }}
+        onAllow={() => {}}
+        onReject={() => {}}
+      />,
+    );
+    const note = screen.getByRole("note");
+    expect(note).toHaveTextContent("桥层提示：该请求命中高危命令模式（rm）");
+    expect(note).toHaveTextContent("外部后端不继承 Zoder 命令策略");
+  });
+
   it("localizes raw option ids sent by the agent", () => {
     render(
       <PermissionDialog

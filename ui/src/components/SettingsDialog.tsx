@@ -3,7 +3,7 @@ import { errorText } from "../errors";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../platform/policy";
-import { BookOpen, Bot, Cable, CalendarClock, Check, Copy, Cpu, FileText, FolderLock, FolderOpen, GraduationCap, History, Info, Keyboard, Languages, LayoutGrid, ListChecks, Lock, MessageSquare, Package, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Users, Webhook, X } from "lucide-react";
+import { BarChart3, BookOpen, Bot, Cable, CalendarClock, Check, Copy, Cpu, FileText, FolderLock, FolderOpen, GraduationCap, History, Info, Keyboard, Languages, LayoutGrid, ListChecks, Lock, MessageSquare, Package, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Users, Webhook, X } from "lucide-react";
 import { Activity } from "lucide-react";
 import { useT } from "../i18n";
 import { createVersionedStorage } from "../settings/schema";
@@ -32,6 +32,9 @@ import { FeatureSettings } from "./settings/FeatureSettings";
 import { PrivacySettings } from "./settings/PrivacySettings";
 import { LogSettings } from "./settings/LogSettings";
 import { DiagnosticsSettings } from "./settings/DiagnosticsSettings";
+import { MetricsPanel } from "./settings/MetricsPanel";
+import { CollaborationSettings } from "./settings/CollaborationSettings";
+import { TeamAssetsSettings } from "./settings/TeamAssetsSettings";
 import { SnapshotSettings } from "./settings/SnapshotSettings";
 import { GeneralSettings } from "./settings/GeneralSettings";
 import { HooksSettings } from "./settings/HooksSettings";
@@ -65,6 +68,9 @@ export type Section =
   | "privacy"
   | "logs"
   | "diagnostics"
+  | "metrics"
+  | "collaboration"
+  | "team-assets"
   | "snapshots"
   | "workspace"
   | "chat"
@@ -151,6 +157,12 @@ const SECTIONS = [
     keywords: ["子代理", "agent", "代理定义", ".claude/agents"],
   },
   {
+    id: "collaboration",
+    label: "协作模板",
+    icon: Users,
+    keywords: ["协作", "模板", "plan", "execute", "review", "多阶段"],
+  },
+  {
     id: "agent",
     label: "Agent",
     icon: Bot,
@@ -189,6 +201,12 @@ const SECTIONS = [
     keywords: ["集合包", "bundle", "catalog", "导入", "导出"],
   },
   {
+    id: "team-assets",
+    label: "团队资产",
+    icon: Package,
+    keywords: ["团队", "资产", "导出", "导入", "MCP", "技能", "命令规则"],
+  },
+  {
     id: "mcp",
     label: "MCP 服务器",
     icon: Server,
@@ -218,6 +236,12 @@ const SECTIONS = [
     label: "诊断",
     icon: Activity,
     keywords: ["诊断", "报告", "排障", "支持", "diagnostics"],
+  },
+  {
+    id: "metrics",
+    label: "本地指标",
+    icon: BarChart3,
+    keywords: ["指标", "用量", "成本", "统计", "metrics", "usage"],
   },
   {
     id: "snapshots",
@@ -277,6 +301,7 @@ export function SettingsDialog({
   const externalBackends = useFeature("ExternalBackend");
   const terminalBackend = useFeature("TerminalBackend");
   const remoteWorkspace = useFeature("RemoteWorkspace");
+  const multiBackend = useFeature("MultiBackend");
   const [section, setSection] = useState<Section>("models");
   const [navQuery, setNavQuery] = useState("");
   const contentRef = useRef<HTMLDivElement>(null);
@@ -327,6 +352,7 @@ export function SettingsDialog({
   const hiddenSections = new Set<string>();
   if (!externalBackends && !terminalBackend) hiddenSections.add("backends");
   if (!remoteWorkspace) hiddenSections.add("remote-workspace");
+  if (!multiBackend) hiddenSections.add("collaboration");
   const sections = SECTIONS.filter((item) => !hiddenSections.has(item.id));
   const activeSection: Section =
     hiddenSections.has(section) ? "features" : section;
@@ -411,6 +437,11 @@ export function SettingsDialog({
             {activeSection === "privacy" ? <PrivacySettings /> : null}
             {activeSection === "logs" ? <LogSettings /> : null}
             {activeSection === "diagnostics" ? <DiagnosticsSettings /> : null}
+            {activeSection === "metrics" ? <MetricsPanel /> : null}
+            {activeSection === "collaboration" ? (
+              <CollaborationSettings />
+            ) : null}
+            {activeSection === "team-assets" ? <TeamAssetsSettings /> : null}
             {activeSection === "snapshots" ? <SnapshotSettings /> : null}
             {activeSection === "workspace" ? <WorkspaceTrustSettings /> : null}
             {activeSection === "chat" ? (
@@ -769,7 +800,7 @@ function AboutSettings() {
           </button>
         </div>
         <p>{t("Provider Key 保存在 Windows 凭据管理器。")}</p>
-        <p>{t("Key 变更后需要重启应用生效。")}</p>
+        <p>{t("保存后自动重连内置后端生效。")}</p>
       </div>
       <div className="flex flex-wrap gap-4 text-sm">
         <a
@@ -787,6 +818,14 @@ function AboutSettings() {
           className="text-sky-600 underline underline-offset-2 dark:text-sky-400"
         >
           {t("版本发布")}
+        </a>
+        <a
+          href="https://github.com/zuoyunlai/Zoder/issues/new/choose"
+          target="_blank"
+          rel="noreferrer"
+          className="text-sky-600 underline underline-offset-2 dark:text-sky-400"
+        >
+          {t("反馈问题")}
         </a>
       </div>
     </div>

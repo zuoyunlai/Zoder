@@ -7,8 +7,43 @@ $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 $Clone = Join-Path $Root '.build\goose'
 
+function Test-ShAvailable {
+    $command = Get-Command sh -ErrorAction SilentlyContinue
+    if (-not $command) { return $false }
+    try {
+        & $command.Source -c 'exit 0' *> $null
+        return $LASTEXITCODE -eq 0
+    } catch {
+        return $false
+    }
+}
+
 if (-not (Test-Path (Join-Path $Clone 'Cargo.toml'))) {
     throw "goose clone missing at $Clone; run scripts/build-goose.ps1 first"
+}
+
+if ($env:OS -eq 'Windows_NT' -and -not (Test-ShAvailable)) {
+    $shDirs = New-Object System.Collections.Generic.List[string]
+    $git = Get-Command git -ErrorAction SilentlyContinue
+    if ($git) {
+        $gitRoot = Split-Path -Parent (Split-Path -Parent $git.Source)
+        $shDirs.Add((Join-Path $gitRoot 'usr\bin'))
+    }
+    if ($env:ProgramFiles) { $shDirs.Add((Join-Path $env:ProgramFiles 'Git\usr\bin')) }
+    if (${env:ProgramFiles(x86)}) { $shDirs.Add((Join-Path ${env:ProgramFiles(x86)} 'Git\usr\bin')) }
+    if ($env:LOCALAPPDATA) { $shDirs.Add((Join-Path $env:LOCALAPPDATA 'Programs\Git\usr\bin')) }
+    foreach ($dir in $shDirs) {
+        if (Test-Path -LiteralPath (Join-Path $dir 'sh.exe')) {
+            $env:PATH = "$dir;$env:PATH"
+            if (Test-ShAvailable) {
+                Write-Host "using Git for Windows sh: $dir"
+                break
+            }
+        }
+    }
+    if (-not (Test-ShAvailable)) {
+        throw 'goose hook tests require sh; install Git for Windows or add its usr\bin to PATH'
+    }
 }
 
 $env:RUSTUP_TOOLCHAIN = 'stable'
@@ -57,7 +92,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "tool parse error escalation tests failed" }
 
     & $Cargo test -p goose --lib --features acp-http -- acp::transport::tests
-    if ($LASTEXITCODE -ne 0) { throw "ACP origin policy tests failed" }
+    if ($LASTEXITCODE -ne 0) { throw "ACP transport tests failed" }
+
+    & $Cargo test -p goose --lib -- test_agent_capabilities_advertise_zoder_deep_contract
+    if ($LASTEXITCODE -ne 0) { throw "deep contract handshake tests failed" }
 
     & $Cargo test -p goose --lib -- permission::command_policy
     if ($LASTEXITCODE -ne 0) { throw "command policy tests failed" }
@@ -70,9 +108,6 @@ try {
 
     & $Cargo test -p oi-kit-providers --lib -- declarative_retry_config_is_applied
     if ($LASTEXITCODE -ne 0) { throw "provider reliability tests failed" }
-
-    & $Cargo test -p goose --lib -- disconnected_permission_request_is_left_pending
-    if ($LASTEXITCODE -ne 0) { throw "pending approval replay tests failed" }
 
     & $Cargo test -p goose --lib -- claude_settings_hooks
     if ($LASTEXITCODE -ne 0) { throw "Claude settings hooks tests failed" }

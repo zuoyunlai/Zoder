@@ -48,7 +48,8 @@
 ## 不变量
 
 - 生效条目由 sidecar 决定；前端只展示，不改变加载顺序。
-- 内置技能路径以 `builtin://` 开头。
+- 内置技能（goose 编译内置）路径以 `builtin://` 开头。
+- Zoder 随应用投放的方法论技能（`brainstorm`、`debug`、`plan`、`tdd`、`verify`、`sdd`、`companion`）不编译进 goose，而是写入应用托管的 goose 配置目录 `skills/<name>/SKILL.md`，按 goose 的全局技能目录被发现，因此归入**全局**层（可编辑、可删除），并可被用户在 `~/.agents/skills` 的同名技能覆盖。
 - 插件路径包含 `.agents/plugins`、`.goose/plugins` 或 `.claude/plugins`。
 
 ## 假设
@@ -61,3 +62,11 @@
 - 技能来源层分类（项目 `.agents/skills` / 全局 / 插件 / 内置）仍由内置 sidecar 的技能列表决定，本规格不改变加载优先级。
 - 跨后端共享技能由 `docs/specs/multi-backend/` 的 Zoder Library（FR-012）承担：规范技能位于 `.zoder/library/skills/<name>/SKILL.md`，只向已核实目录 `.agents/skills` 与 `.claude/skills` 投影，默认复制、junction 可选并在 manifest 记录；`SharedLibrary` 开关关闭时不显示 Library 面板且不自动投影。
 - Library 的更新计划/备份/未改动副本判定与 stub 技能（仅授予 Zoder MCP 的后端）不改变既有四层优先级；技能设置页仍展示生效条目的层归属。
+
+## 修订（2026-12-25，内容型内置技能改由 Zoder 投放）
+
+- **背景**：Zoder 的 7 个方法论技能原先由 goose 补丁（0054/0056/0058/0059/0064）作为编译内置技能提供，改一句文案就要重建 sidecar，且与上游的内置技能目录耦合。ADR 0009 与 `docs/specs/backend-contract/TECH.md` 的减负路径要求把内容型内置技能改由 Zoder 管理目录投放。
+- **行为变化**：这 7 个技能改由 Zoder 在准备 goose home 时写入 `<goose 配置目录>/skills/<name>/SKILL.md`，并随技能探测写入探测工作区的 `.agents/skills`（保证 `GOOSE_DISABLE_GLOBAL_SKILLS=1` 的探测仍能看到方法论技能）。它们从「内置」层变为「全局」层：列表徽标显示全局，用户可在技能设置里编辑或删除。
+- **语义边界**：goose 编译内置的技能（`goose-doc-guide` 等）仍是内置层，路径仍以 `builtin://` 开头；「项目 → 插件 → 全局 → 内置」的优先级与说明文字不变（这两类技能现在都是全局层，遵循全局层的加载顺序：`~/.agents/skills` 先于应用配置目录的 `skills`）。
+- **托管规则**：Zoder 只覆盖「上一次由 Zoder 写入且之后未被用户改动」的文件（用配置目录中 `skills/.zoder-manifest.json` 记录每个文件的 sha256）；用户改动过或自行创建的同名技能不会被覆盖。升级时未被改动过的内置内容会自动更新到新版本；被用户改过的保留用户版本。
+- **验收补充**：AC-007：准备 goose home 后应用配置目录 `skills/<name>/SKILL.md` 存在且内容等于随包版本；AC-008：用户改动后的同名技能在再次准备后保持不变；AC-009：技能探测工作区的 `.agents/skills` 含 7 个随包方法论技能，且不与探测草稿重名冲突。

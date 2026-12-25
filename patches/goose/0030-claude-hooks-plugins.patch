@@ -1,0 +1,1261 @@
+diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
+index 8481bff..9e8b264 100644
+--- a/crates/goose/src/hooks/mod.rs
++++ b/crates/goose/src/hooks/mod.rs
+@@ -24,7 +24,8 @@
+ //! context on stdin and SHOULD exit 0 on success.
+ 
+ use std::collections::HashMap;
+-use std::path::{Path, PathBuf};
++use std::hash::{Hash, Hasher};
++use std::path::{Component, Path, PathBuf};
+ use std::process::Stdio;
+ use std::sync::Arc;
+ use std::time::Duration;
+@@ -47,6 +48,10 @@ const COMMAND_FAILED_REASON: &str = "the hook command failed to run";
+ const SERIALIZATION_FAILED_REASON: &str = "the hook payload could not be serialized";
+ const STDIN_DELIVERY_FAILED_REASON: &str = "the hook did not receive the request payload";
+ 
++/// Placeholder kept in Claude plugin hook strings until the session's working
++/// directory is known.
++const CLAUDE_PROJECT_DIR_SENTINEL: &str = "\u{1f}CLAUDE_PROJECT_DIR\u{1f}";
++
+ /// Lifecycle events a hook can subscribe to.
+ ///
+ /// The variant names match the event names used in `hooks.json`. Unknown
+@@ -141,6 +146,9 @@ struct RawHookRule {
+ #[derive(Debug, Deserialize)]
+ struct RawCommandAction {
+     command: String,
++    /// Windows-specific command line used instead of `command`.
++    #[serde(default)]
++    powershell: Option<String>,
+     #[serde(default)]
+     shell: Option<String>,
+     #[serde(default)]
+@@ -338,6 +346,8 @@ pub(crate) struct LoadedRule {
+     /// Loaded from the user's global `~/.claude/settings.json`; its project
+     /// directory is rebound to the session's working directory.
+     claude_global: bool,
++    /// Claude plugin key (`name@marketplace`) this rule came from.
++    claude_plugin_key: Option<String>,
+ }
+ 
+ #[derive(Debug, Clone)]
+@@ -490,6 +500,71 @@ impl LoadedAction {
+             }
+         }
+     }
++
++    /// Fills the deferred `${CLAUDE_PROJECT_DIR}` placeholder used by Claude
++    /// plugin hooks with the session's project directory.
++    fn replace_project_dir_placeholder(&mut self, project_dir: &Path) {
++        let dir = hook_path(project_dir);
++        self.for_each_string(|value| {
++            if value.contains(CLAUDE_PROJECT_DIR_SENTINEL) {
++                *value = value.replace(CLAUDE_PROJECT_DIR_SENTINEL, &dir);
++            }
++        });
++    }
++
++    fn for_each_string(&mut self, mut edit: impl FnMut(&mut String)) {
++        match self {
++            LoadedAction::Command {
++                command,
++                args,
++                condition,
++                ..
++            } => {
++                edit(command);
++                for arg in args {
++                    edit(arg);
++                }
++                if let Some(condition) = condition {
++                    edit(condition);
++                }
++            }
++            LoadedAction::Http {
++                url,
++                headers,
++                condition,
++                ..
++            } => {
++                edit(url);
++                for (_, value) in headers {
++                    edit(value);
++                }
++                if let Some(condition) = condition {
++                    edit(condition);
++                }
++            }
++            LoadedAction::McpTool { condition, .. } => {
++                if let Some(condition) = condition {
++                    edit(condition);
++                }
++            }
++            LoadedAction::Prompt {
++                prompt, condition, ..
++            } => {
++                edit(prompt);
++                if let Some(condition) = condition {
++                    edit(condition);
++                }
++            }
++            LoadedAction::Agent {
++                prompt, condition, ..
++            } => {
++                edit(prompt);
++                if let Some(condition) = condition {
++                    edit(condition);
++                }
++            }
++        }
++    }
+ }
+ 
+ /// Context passed to a hook as JSON on stdin.
+@@ -770,14 +845,35 @@ pub struct HookManager {
+     /// Rules contributed by loaded skills or agent frontmatter, scoped to one
+     /// session for the rest of its life.
+     session_rules: Arc<std::sync::RwLock<HashMap<String, HashMap<HookEvent, Vec<LoadedRule>>>>>,
++    home: Option<PathBuf>,
++    /// Per-project Claude plugin rules, keyed by project directory and
++    /// invalidated when the project's Claude settings change.
++    project_plugin_cache: Arc<
++        std::sync::Mutex<
++            HashMap<
++                PathBuf,
++                (
++                    u64,
++                    Arc<HashMap<HookEvent, Vec<LoadedRule>>>,
++                ),
++            >,
++        >,
++    >,
+ }
+ 
+ impl HookManager {
+-    /// Build a manager by scanning all enabled plugins for `hooks/hooks.json`
+-    /// and Claude Code settings files for compatible command hooks.
++    /// Build a manager by scanning all enabled plugins for `hooks/hooks.json`,
++    /// Claude Code settings files, and hooks shipped by enabled Claude plugins.
+     pub fn load(project_root: Option<&Path>) -> Self {
++        // Unit tests must not pick up the developer's real Claude plugins.
++        let home = if cfg!(test) { None } else { dirs::home_dir() };
++        Self::load_with_home(project_root, home.as_deref())
++    }
++
++    fn load_with_home(project_root: Option<&Path>, home: Option<&Path>) -> Self {
+         let plugins = discover_enabled_plugins(project_root);
+         let mut manager = Self::from_plugins(plugins);
++        manager.home = home.map(Path::to_path_buf);
+ 
+         let claude_rules = load_claude_hooks(project_root);
+         if !claude_rules.is_empty() {
+@@ -792,6 +888,19 @@ impl HookManager {
+             );
+         }
+ 
++        let plugin_rules = load_claude_plugin_hooks(home, project_root);
++        if !plugin_rules.is_empty() {
++            let mut rules = (*manager.rules).clone();
++            for (event, loaded) in plugin_rules {
++                rules.entry(event).or_default().extend(loaded);
++            }
++            manager.rules = Arc::new(rules);
++            info!(
++                events = ?manager.rules.keys().map(|e| e.name()).collect::<Vec<_>>(),
++                "Loaded Claude plugin hooks",
++            );
++        }
++
+         manager
+     }
+ 
+@@ -813,29 +922,70 @@ impl HookManager {
+                 );
+             }
+         }
++        // Claude plugin hooks are project-specific: a project can enable or
++        // disable plugins for its own sessions.
++        for loaded in rules.values_mut() {
++            loaded.retain(|rule| rule.claude_plugin_key.is_none());
++        }
++        let plugin_rules = self.project_plugin_rules(project_dir);
++        for (event, loaded) in plugin_rules.iter() {
++            rules
++                .entry(*event)
++                .or_default()
++                .extend(loaded.iter().cloned());
++        }
+         // Global settings hooks were expanded against the sidecar's start
+         // directory; rebind them to the project this session actually uses.
++        // Claude plugin hooks defer the project directory as a placeholder.
+         for rule in rules.values_mut().flatten() {
+             if !rule.claude_global {
+                 continue;
+             }
+-            let Some(old) = rule.project_dir.clone() else {
+-                continue;
+-            };
+-            if old == project_dir {
+-                continue;
+-            }
+-            for action in &mut rule.actions {
+-                action.rebind_project_dir(&old, project_dir);
++            match rule.project_dir.clone() {
++                Some(old) if old == project_dir => {}
++                Some(old) => {
++                    for action in &mut rule.actions {
++                        action.rebind_project_dir(&old, project_dir);
++                    }
++                    rule.project_dir = Some(project_dir.to_path_buf());
++                }
++                None => {
++                    for action in &mut rule.actions {
++                        action.replace_project_dir_placeholder(project_dir);
++                    }
++                    rule.project_dir = Some(project_dir.to_path_buf());
++                }
+             }
+-            rule.project_dir = Some(project_dir.to_path_buf());
+         }
+         HookManager {
+             rules: Arc::new(rules),
+             session_rules: Arc::clone(&self.session_rules),
++            home: self.home.clone(),
++            project_plugin_cache: Arc::clone(&self.project_plugin_cache),
+         }
+     }
+ 
++    /// Claude plugin hooks effective for one project, cached until the
++    /// project's Claude settings change.
++    fn project_plugin_rules(&self, project_dir: &Path) -> Arc<HashMap<HookEvent, Vec<LoadedRule>>> {
++        let key = project_dir
++            .canonicalize()
++            .unwrap_or_else(|_| project_dir.to_path_buf());
++        let stamp = project_plugin_cache_stamp(self.home.as_deref(), &key);
++        if let Ok(cache) = self.project_plugin_cache.lock() {
++            if let Some((cached_stamp, rules)) = cache.get(&key) {
++                if *cached_stamp == stamp {
++                    return Arc::clone(rules);
++                }
++            }
++        }
++        let rules = Arc::new(load_claude_plugin_hooks(self.home.as_deref(), Some(&key)));
++        if let Ok(mut cache) = self.project_plugin_cache.lock() {
++            cache.insert(key, (stamp, Arc::clone(&rules)));
++        }
++        rules
++    }
++
+     /// Merges the rules registered for one session (for example by a loaded
+     /// skill or an agent's frontmatter) with the project rules.
+     pub fn for_session(&self, project_dir: &Path, session_id: &str) -> HookManager {
+@@ -864,6 +1014,8 @@ impl HookManager {
+         HookManager {
+             rules: Arc::new(rules),
+             session_rules: Arc::clone(&self.session_rules),
++            home: manager.home.clone(),
++            project_plugin_cache: Arc::clone(&self.project_plugin_cache),
+         }
+     }
+ 
+@@ -945,6 +1097,8 @@ impl HookManager {
+         Self {
+             rules: Arc::new(rules),
+             session_rules: Default::default(),
++            home: None,
++            project_plugin_cache: Default::default(),
+         }
+     }
+ 
+@@ -1283,14 +1437,22 @@ impl HookManager {
+             }
+         }
+ 
+-        let runs = futures::future::join_all(actions.into_iter().map(|(rule, action)| async move {
+-            let label = action.label();
+-            let result = self
+-                .run_action(HookEvent::SessionEnd, session_id, rule, action, payload, executor)
+-                .await;
+-            (rule, label, result)
+-        }))
+-        .await;
++        let runs =
++            futures::future::join_all(actions.into_iter().map(|(rule, action)| async move {
++                let label = action.label();
++                let result = self
++                    .run_action(
++                        HookEvent::SessionEnd,
++                        session_id,
++                        rule,
++                        action,
++                        payload,
++                        executor,
++                    )
++                    .await;
++                (rule, label, result)
++            }))
++            .await;
+         for (rule, label, result) in runs {
+             match result {
+                 Ok(run) if !run.success => warn!(
+@@ -1961,6 +2123,42 @@ fn expand_claude_project_dir(command: &str, project_dir: &Path) -> String {
+         .replace("$CLAUDE_PROJECT_DIR", &dir)
+ }
+ 
++fn expand_claude_plugin_root(value: &str, plugin_root: &Path) -> String {
++    let dir = hook_path(plugin_root);
++    value
++        .replace("${CLAUDE_PLUGIN_ROOT}", &dir)
++        .replace("$CLAUDE_PLUGIN_ROOT", &dir)
++}
++
++fn defer_claude_project_dir(value: &str) -> String {
++    value
++        .replace("${CLAUDE_PROJECT_DIR}", CLAUDE_PROJECT_DIR_SENTINEL)
++        .replace("$CLAUDE_PROJECT_DIR", CLAUDE_PROJECT_DIR_SENTINEL)
++}
++
++fn prepare_plugin_hook_string(value: String, plugin_root: &Path) -> String {
++    expand_claude_plugin_root(&defer_claude_project_dir(&value), plugin_root)
++}
++
++fn prepare_plugin_hooks_value(value: &mut Value, plugin_root: &Path) {
++    match value {
++        Value::String(text) => {
++            *text = prepare_plugin_hook_string(std::mem::take(text), plugin_root);
++        }
++        Value::Array(items) => {
++            for item in items {
++                prepare_plugin_hooks_value(item, plugin_root);
++            }
++        }
++        Value::Object(map) => {
++            for item in map.values_mut() {
++                prepare_plugin_hooks_value(item, plugin_root);
++            }
++        }
++        Value::Null | Value::Bool(_) | Value::Number(_) => {}
++    }
++}
++
+ fn load_condition(condition: Option<String>, root: &Path, claude: bool) -> Option<String> {
+     condition
+         .map(|value| {
+@@ -2173,6 +2371,275 @@ fn load_claude_hooks(project_root: Option<&Path>) -> HashMap<HookEvent, Vec<Load
+     load_claude_hook_paths(claude_settings_paths(project_root))
+ }
+ 
++#[derive(Debug, Default, Deserialize)]
++struct InstalledPluginsFile {
++    #[serde(default)]
++    plugins: HashMap<String, Vec<InstalledPlugin>>,
++}
++
++#[derive(Debug, Deserialize)]
++struct InstalledPlugin {
++    #[serde(default, rename = "installPath")]
++    install_path: String,
++    #[serde(default, rename = "lastUpdated")]
++    last_updated: Option<String>,
++}
++
++fn collect_plugin_names(value: &Value, key: &str, out: &mut std::collections::HashSet<String>) {
++    match value.get(key) {
++        Some(Value::Object(map)) => {
++            for (name, enabled) in map {
++                if enabled.as_bool().unwrap_or(false) {
++                    out.insert(name.clone());
++                }
++            }
++        }
++        Some(Value::Array(items)) => {
++            for item in items {
++                if let Some(name) = item.as_str() {
++                    out.insert(name.to_string());
++                }
++            }
++        }
++        _ => {}
++    }
++}
++
++fn collect_plugin_values(
++    value: &Value,
++    key: &str,
++    out: &mut HashMap<String, bool>,
++) {
++    match value.get(key) {
++        Some(Value::Object(map)) => {
++            for (name, enabled) in map {
++                if let Some(enabled) = enabled.as_bool() {
++                    out.insert(name.clone(), enabled);
++                }
++            }
++        }
++        Some(Value::Array(items)) => {
++            for item in items {
++                if let Some(name) = item.as_str() {
++                    out.insert(name.to_string(), true);
++                }
++            }
++        }
++        _ => {}
++    }
++}
++
++fn enabled_claude_plugins(home: &Path, project_root: Option<&Path>) -> Vec<String> {
++    let mut values: HashMap<String, bool> = HashMap::new();
++    let mut disabled = std::collections::HashSet::new();
++    let mut paths = vec![home.join(".claude").join("settings.json")];
++    if let Some(root) = project_root {
++        paths.push(root.join(".claude").join("settings.json"));
++        paths.push(root.join(".claude").join("settings.local.json"));
++    }
++    for path in paths {
++        let Ok(text) = std::fs::read_to_string(&path) else {
++            continue;
++        };
++        let Ok(value) = serde_json::from_str::<Value>(&text) else {
++            continue;
++        };
++        collect_plugin_values(&value, "enabledPlugins", &mut values);
++        collect_plugin_names(&value, "disabledPlugins", &mut disabled);
++    }
++    let mut names: Vec<String> = values
++        .into_iter()
++        .filter(|(name, enabled)| *enabled && !disabled.contains(name))
++        .map(|(name, _)| name)
++        .collect();
++    names.sort();
++    names
++}
++
++fn newest_child(dir: &Path) -> Option<PathBuf> {
++    let entries = std::fs::read_dir(dir).ok()?;
++    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
++    for entry in entries.flatten() {
++        let path = entry.path();
++        if !path.is_dir() {
++            continue;
++        }
++        let modified = entry
++            .metadata()
++            .and_then(|metadata| metadata.modified())
++            .unwrap_or(std::time::UNIX_EPOCH);
++        if best
++            .as_ref()
++            .is_none_or(|(best_time, _)| modified > *best_time)
++        {
++            best = Some((modified, path));
++        }
++    }
++    best.map(|(_, path)| path)
++}
++
++fn valid_plugin_key_part(part: &str) -> bool {
++    if part.is_empty() {
++        return false;
++    }
++    let mut components = Path::new(part).components();
++    matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
++}
++
++fn plugin_key_parts(key: &str) -> Option<(&str, &str)> {
++    let (name, marketplace) = key.split_once('@').unwrap_or((key, ""));
++    if !valid_plugin_key_part(name)
++        || (!marketplace.is_empty() && !valid_plugin_key_part(marketplace))
++    {
++        return None;
++    }
++    Some((name, marketplace))
++}
++
++fn cached_plugin_root(home: &Path, key: &str) -> Option<PathBuf> {
++    let (name, marketplace) = plugin_key_parts(key)?;
++    let cache_root = home.join(".claude").join("plugins").join("cache");
++    let cache = cache_root.canonicalize().ok()?;
++    let mut candidates = Vec::new();
++    if !marketplace.is_empty() {
++        candidates.push(cache_root.join(marketplace).join(name));
++    }
++    if let Ok(entries) = std::fs::read_dir(&cache_root) {
++        for entry in entries.flatten() {
++            candidates.push(entry.path().join(name));
++        }
++    }
++    for candidate in candidates {
++        let Ok(canonical_candidate) = candidate.canonicalize() else {
++            continue;
++        };
++        if !canonical_candidate.is_dir() || !canonical_candidate.starts_with(&cache) {
++            continue;
++        }
++        if let Some(version) = newest_child(&candidate) {
++            if let Ok(canonical_version) = version.canonicalize() {
++                if canonical_version.starts_with(&cache) {
++                    return Some(version);
++                }
++            }
++            continue;
++        }
++        return Some(candidate);
++    }
++    None
++}
++
++fn claude_plugin_installs(home: &Path) -> HashMap<String, PathBuf> {
++    let path = home
++        .join(".claude")
++        .join("plugins")
++        .join("installed_plugins.json");
++    let Ok(text) = std::fs::read_to_string(&path) else {
++        return HashMap::new();
++    };
++    let Ok(file) = serde_json::from_str::<InstalledPluginsFile>(&text) else {
++        warn!(path = %path.display(), "Failed to parse Claude installed plugins");
++        return HashMap::new();
++    };
++    file.plugins
++        .into_iter()
++        .filter_map(|(key, installs)| {
++            let best = installs
++                .into_iter()
++                .max_by(|left, right| left.last_updated.cmp(&right.last_updated))?;
++            if best.install_path.is_empty() {
++                return None;
++            }
++            let root = PathBuf::from(best.install_path);
++            root.is_dir().then_some((key, root))
++        })
++        .collect()
++}
++
++fn load_plugin_hooks_file(
++    path: &Path,
++    plugin_root: &Path,
++    source_name: &str,
++) -> Result<HashMap<HookEvent, Vec<LoadedRule>>> {
++    let text =
++        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
++    let mut value: Value =
++        serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
++    prepare_plugin_hooks_value(&mut value, plugin_root);
++    let parsed: HooksFile = serde_json::from_value(value)
++        .with_context(|| format!("reading Claude plugin hooks in {}", path.display()))?;
++    let mut rules = parse_hook_map(
++        parsed.hooks,
++        source_name,
++        plugin_root,
++        path,
++        CLAUDE_HOOK_TIMEOUT_SECS,
++        true,
++    )?;
++    // The project directory is only known per session; leave the placeholder
++    // for `for_project` and mark the rules for rebinding.
++    for loaded in rules.values_mut() {
++        for rule in loaded {
++            rule.claude_global = true;
++            rule.project_dir = None;
++        }
++    }
++    Ok(rules)
++}
++
++fn load_claude_plugin_hooks(
++    home: Option<&Path>,
++    project_root: Option<&Path>,
++) -> HashMap<HookEvent, Vec<LoadedRule>> {
++    let Some(home) = home else {
++        return HashMap::new();
++    };
++    let enabled = enabled_claude_plugins(home, project_root);
++    if enabled.is_empty() {
++        return HashMap::new();
++    }
++    let installed = claude_plugin_installs(home);
++    let mut out: HashMap<HookEvent, Vec<LoadedRule>> = HashMap::new();
++    for key in enabled {
++        if plugin_key_parts(&key).is_none() {
++            warn!(plugin = %key, "Ignoring Claude plugin with an unsafe key");
++            continue;
++        }
++        let root = installed
++            .get(&key)
++            .cloned()
++            .or_else(|| cached_plugin_root(home, &key));
++        let Some(root) = root else {
++            warn!(plugin = %key, "Enabled Claude plugin is not installed; skipping its hooks");
++            continue;
++        };
++        let hooks_path = root.join("hooks").join("hooks.json");
++        if !hooks_path.is_file() {
++            continue;
++        }
++        let name = key.split('@').next().unwrap_or(&key).to_string();
++        match load_plugin_hooks_file(&hooks_path, &root, &format!("claude-plugin:{name}")) {
++            Ok(mut loaded) => {
++                for rules in loaded.values_mut() {
++                    for rule in rules {
++                        rule.claude_plugin_key = Some(key.clone());
++                    }
++                }
++                for (event, rules) in loaded {
++                    out.entry(event).or_default().extend(rules);
++                }
++            }
++            Err(error) => warn!(
++                plugin = %key,
++                path = %hooks_path.display(),
++                error = %error,
++                "Failed to load Claude plugin hooks; skipping",
++            ),
++        }
++    }
++    out
++}
++
+ fn action_fingerprint(action: &LoadedAction) -> String {
+     match action {
+         LoadedAction::Command {
+@@ -2238,6 +2705,45 @@ fn load_project_claude_hooks(root: &Path) -> HashMap<HookEvent, Vec<LoadedRule>>
+     )
+ }
+ 
++fn hash_cache_file(
++    hasher: &mut std::collections::hash_map::DefaultHasher,
++    path: &Path,
++) {
++    match std::fs::read(path) {
++        Ok(bytes) => bytes.hash(hasher),
++        Err(_) => path.hash(hasher),
++    }
++}
++
++fn project_plugin_cache_stamp(home: Option<&Path>, project_dir: &Path) -> u64 {
++    let mut hasher = std::collections::hash_map::DefaultHasher::new();
++    for relative in [".claude/settings.json", ".claude/settings.local.json"] {
++        hash_cache_file(&mut hasher, &project_dir.join(relative));
++    }
++    let Some(home) = home else {
++        return hasher.finish();
++    };
++    for relative in [
++        ".claude/settings.json",
++        ".claude/settings.local.json",
++        ".claude/plugins/installed_plugins.json",
++    ] {
++        hash_cache_file(&mut hasher, &home.join(relative));
++    }
++    let installed = claude_plugin_installs(home);
++    for key in enabled_claude_plugins(home, Some(project_dir)) {
++        if let Some(root) = installed
++            .get(&key)
++            .cloned()
++            .or_else(|| cached_plugin_root(home, &key))
++        {
++            root.hash(&mut hasher);
++            hash_cache_file(&mut hasher, &root.join("hooks").join("hooks.json"));
++        }
++    }
++    hasher.finish()
++}
++
+ fn load_claude_hook_paths(
+     paths: Vec<(PathBuf, PathBuf, bool)>,
+ ) -> HashMap<HookEvent, Vec<LoadedRule>> {
+@@ -2467,11 +2973,26 @@ fn parse_hook_map(
+                 } else {
+                     OnFailure::Allow
+                 };
+-                let command = if claude_matcher_semantics {
+-                    expand_claude_project_dir(&action.command, root)
++                let use_powershell = cfg!(windows)
++                    && action
++                        .powershell
++                        .as_deref()
++                        .is_some_and(|value| !value.trim().is_empty());
++                let raw_command = if use_powershell {
++                    action.powershell.unwrap_or_default()
+                 } else {
+                     action.command
+                 };
++                let raw_shell = if use_powershell {
++                    Some("powershell".to_string())
++                } else {
++                    action.shell
++                };
++                let command = if claude_matcher_semantics {
++                    expand_claude_project_dir(&raw_command, root)
++                } else {
++                    raw_command
++                };
+                 let args = if claude_matcher_semantics {
+                     action
+                         .args
+@@ -2481,7 +3002,7 @@ fn parse_hook_map(
+                 } else {
+                     action.args
+                 };
+-                let shell = normalize_hook_shell(action.shell.as_deref());
++                let shell = normalize_hook_shell(raw_shell.as_deref());
+                 actions.push(LoadedAction::Command {
+                     command,
+                     shell,
+@@ -2508,6 +3029,7 @@ fn parse_hook_map(
+                 status_message,
+                 claude_matcher_semantics,
+                 claude_global: false,
++                claude_plugin_key: None,
+             });
+         }
+     }
+@@ -2550,6 +3072,7 @@ async fn run_command_hook_inner(
+         let mut process = Command::new(&command);
+         process.args(args);
+         process.env("PLUGIN_ROOT", plugin_root);
++        process.env("CLAUDE_PLUGIN_ROOT", plugin_root);
+         if let Some(project_dir) = project_dir {
+             process.env("CLAUDE_PROJECT_DIR", hook_path(project_dir));
+         }
+@@ -2855,7 +3378,8 @@ fn powershell_hook_command(
+             "-Command",
+             command,
+         ])
+-        .env("PLUGIN_ROOT", plugin_root);
++        .env("PLUGIN_ROOT", plugin_root)
++        .env("CLAUDE_PLUGIN_ROOT", plugin_root);
+     if let Some(project_dir) = project_dir {
+         process.env("CLAUDE_PROJECT_DIR", hook_path(project_dir));
+     }
+@@ -2889,7 +3413,8 @@ async fn hook_command(
+     process
+         .arg("-c")
+         .arg(command)
+-        .env("PLUGIN_ROOT", plugin_root);
++        .env("PLUGIN_ROOT", plugin_root)
++        .env("CLAUDE_PLUGIN_ROOT", plugin_root);
+     if let Some(project_dir) = project_dir {
+         process.env("CLAUDE_PROJECT_DIR", hook_path(project_dir));
+     }
+@@ -2924,6 +3449,10 @@ pub(crate) async fn flatpak_hook_command(
+     let mut process =
+         crate::agents::platform_extensions::developer::shell::flatpak_spawn_command().await;
+     process.arg(format!("--env=PLUGIN_ROOT={}", plugin_root.display()));
++    process.arg(format!(
++        "--env=CLAUDE_PLUGIN_ROOT={}",
++        plugin_root.display()
++    ));
+     if let Some(project_dir) = project_dir {
+         process.arg(format!(
+             "--env=CLAUDE_PROJECT_DIR={}",
+@@ -2935,7 +3464,11 @@ pub(crate) async fn flatpak_hook_command(
+ }
+ 
+ fn expand_plugin_root(command: &str, plugin_root: &Path) -> String {
+-    command.replace("${PLUGIN_ROOT}", &hook_path(plugin_root))
++    let dir = hook_path(plugin_root);
++    command
++        .replace("${PLUGIN_ROOT}", &dir)
++        .replace("${CLAUDE_PLUGIN_ROOT}", &dir)
++        .replace("$CLAUDE_PLUGIN_ROOT", &dir)
+ }
+ 
+ #[cfg(test)]
+@@ -4593,6 +5126,467 @@ mod tests {
+         assert_eq!(allowed.decision, HookDecision::Allow);
+     }
+ 
++    #[test]
++    fn loads_hooks_from_enabled_claude_plugins() {
++        let home = tempfile::tempdir().unwrap();
++        let project = tempfile::tempdir().unwrap();
++        let plugin = home.path().join("plugin");
++        std::fs::create_dir_all(plugin.join("hooks")).unwrap();
++        std::fs::write(
++            plugin.join("hooks").join("hooks.json"),
++            serde_json::json!({
++                "hooks": {
++                    "PreToolUse": [{
++                        "matcher": "Bash",
++                        "hooks": [{
++                            "type": "command",
++                            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/guard.sh\" \"${CLAUDE_PROJECT_DIR}\""
++                        }]
++                    }]
++                }
++            })
++            .to_string(),
++        )
++        .unwrap();
++        std::fs::create_dir_all(home.path().join(".claude").join("plugins")).unwrap();
++        std::fs::write(
++            home.path().join(".claude").join("settings.json"),
++            serde_json::json!({
++                "enabledPlugins": { "demo@market": true }
++            })
++            .to_string(),
++        )
++        .unwrap();
++        std::fs::write(
++            home.path()
++                .join(".claude")
++                .join("plugins")
++                .join("installed_plugins.json"),
++            serde_json::json!({
++                "version": 2,
++                "plugins": {
++                    "demo@market": [{
++                        "scope": "user",
++                        "installPath": plugin.to_string_lossy(),
++                        "version": "1.0.0",
++                        "lastUpdated": "2026-12-01T00:00:00Z"
++                    }]
++                }
++            })
++            .to_string(),
++        )
++        .unwrap();
++
++        let manager = HookManager::load_with_home(Some(project.path()), Some(home.path()));
++        let rules = manager
++            .rules
++            .get(&HookEvent::PreToolUse)
++            .expect("plugin rule");
++        assert!(rules
++            .iter()
++            .any(|rule| { rule.plugin_name == "claude-plugin:demo" && rule.claude_global }));
++
++        let bound = manager.for_project(project.path());
++        let rule = bound
++            .rules
++            .get(&HookEvent::PreToolUse)
++            .and_then(|rules| {
++                rules
++                    .iter()
++                    .find(|rule| rule.plugin_name == "claude-plugin:demo")
++            })
++            .expect("bound plugin rule");
++        let LoadedAction::Command { command, .. } = &rule.actions[0] else {
++            panic!("expected command action");
++        };
++        let plugin_text = hook_path(&plugin);
++        let project_text = hook_path(project.path());
++        assert!(
++            command.contains(&plugin_text),
++            "missing plugin root: {command}"
++        );
++        assert!(
++            command.contains(&project_text),
++            "missing project dir: {command}"
++        );
++        assert!(!command.contains(CLAUDE_PROJECT_DIR_SENTINEL));
++    }
++
++    #[cfg(windows)]
++    #[tokio::test]
++    async fn executes_enabled_claude_plugin_hooks() {
++        let home = tempfile::tempdir().unwrap();
++        let project = tempfile::tempdir().unwrap();
++        let plugin = home.path().join("plugin");
++        std::fs::create_dir_all(plugin.join("hooks")).unwrap();
++        let marker = home.path().join("plugin-marker.txt");
++        std::fs::write(
++            plugin.join("marker.ps1"),
++            format!(
++                "Set-Content -LiteralPath '{}' -Value $env:CLAUDE_PROJECT_DIR",
++                hook_path(&marker)
++            ),
++        )
++        .unwrap();
++        std::fs::write(
++            plugin.join("hooks").join("hooks.json"),
++            serde_json::json!({
++                "hooks": {
++                    "SessionStart": [{
++                        "hooks": [{
++                            "type": "command",
++                            "command": "powershell",
++                            "args": [
++                                "-NoProfile",
++                                "-ExecutionPolicy",
++                                "Bypass",
++                                "-File",
++                                "${CLAUDE_PLUGIN_ROOT}/marker.ps1"
++                            ]
++                        }]
++                    }]
++                }
++            })
++            .to_string(),
++        )
++        .unwrap();
++        std::fs::create_dir_all(home.path().join(".claude").join("plugins")).unwrap();
++        std::fs::write(
++            home.path().join(".claude").join("settings.json"),
++            serde_json::json!({"enabledPlugins": {"demo@market": true}}).to_string(),
++        )
++        .unwrap();
++        std::fs::write(
++            home.path()
++                .join(".claude")
++                .join("plugins")
++                .join("installed_plugins.json"),
++            serde_json::json!({
++                "version": 2,
++                "plugins": {
++                    "demo@market": [{
++                        "scope": "user",
++                        "installPath": plugin.to_string_lossy(),
++                        "version": "1.0.0",
++                        "lastUpdated": "2026-12-01T00:00:00Z"
++                    }]
++                }
++            })
++            .to_string(),
++        )
++        .unwrap();
++
++        let manager = HookManager::load_with_home(Some(project.path()), Some(home.path()));
++        let bound = manager.for_project(project.path());
++        bound
++            .emit(
++                HookEvent::SessionStart,
++                HookContext::new(HookEvent::SessionStart, "s")
++                    .with_working_dir(project.path().to_string_lossy()),
++            )
++            .await;
++
++        let content = std::fs::read_to_string(&marker).expect("plugin hook ran");
++        assert!(content.contains(&hook_path(project.path())));
++    }
++
++    fn install_test_plugin(home: &Path, hooks: Value) -> PathBuf {
++        let plugin = home.join("plugin");
++        std::fs::create_dir_all(plugin.join("hooks")).unwrap();
++        std::fs::write(
++            plugin.join("hooks").join("hooks.json"),
++            serde_json::json!({ "hooks": hooks }).to_string(),
++        )
++        .unwrap();
++        std::fs::create_dir_all(home.join(".claude").join("plugins")).unwrap();
++        std::fs::write(
++            home.join(".claude")
++                .join("plugins")
++                .join("installed_plugins.json"),
++            serde_json::json!({
++                "version": 2,
++                "plugins": {
++                    "demo@market": [{
++                        "scope": "user",
++                        "installPath": plugin.to_string_lossy(),
++                        "version": "1.0.0",
++                        "lastUpdated": "2026-12-01T00:00:00Z"
++                    }]
++                }
++            })
++            .to_string(),
++        )
++        .unwrap();
++        plugin
++    }
++
++    fn write_plugin_claude_settings(dir: &Path, file: &str, value: Value) {
++        std::fs::create_dir_all(dir.join(".claude")).unwrap();
++        std::fs::write(dir.join(".claude").join(file), value.to_string()).unwrap();
++    }
++
++    #[test]
++    fn project_settings_can_enable_a_claude_plugin() {
++        let home = tempfile::tempdir().unwrap();
++        let project = tempfile::tempdir().unwrap();
++        install_test_plugin(
++            home.path(),
++            serde_json::json!({
++                "SessionStart": [{
++                    "hooks": [{"type": "command", "command": "true"}]
++                }]
++            }),
++        );
++        write_plugin_claude_settings(home.path(), "settings.json", serde_json::json!({}));
++        write_plugin_claude_settings(
++            project.path(),
++            "settings.json",
++            serde_json::json!({"enabledPlugins": {"demo@market": true}}),
++        );
++
++        let manager = HookManager::load_with_home(None, Some(home.path()));
++        assert!(!manager
++            .rules
++            .get(&HookEvent::SessionStart)
++            .is_some_and(|rules| rules.iter().any(|rule| rule.claude_plugin_key.is_some())));
++
++        let bound = manager.for_project(project.path());
++        let rules = bound.rules.get(&HookEvent::SessionStart).expect("rule");
++        assert!(rules
++            .iter()
++            .any(|rule| rule.claude_plugin_key.as_deref() == Some("demo@market")));
++    }
++
++    #[test]
++    fn project_settings_can_disable_a_user_claude_plugin() {
++        let home = tempfile::tempdir().unwrap();
++        let project = tempfile::tempdir().unwrap();
++        install_test_plugin(
++            home.path(),
++            serde_json::json!({
++                "SessionStart": [{
++                    "hooks": [{"type": "command", "command": "true"}]
++                }]
++            }),
++        );
++        write_plugin_claude_settings(
++            home.path(),
++            "settings.json",
++            serde_json::json!({"enabledPlugins": {"demo@market": true}}),
++        );
++        write_plugin_claude_settings(
++            project.path(),
++            "settings.local.json",
++            serde_json::json!({"disabledPlugins": ["demo@market"]}),
++        );
++
++        let manager = HookManager::load_with_home(None, Some(home.path()));
++        assert!(manager
++            .rules
++            .get(&HookEvent::SessionStart)
++            .is_some_and(|rules| rules.iter().any(|rule| rule.claude_plugin_key.is_some())));
++
++        let bound = manager.for_project(project.path());
++        assert!(!bound
++            .rules
++            .get(&HookEvent::SessionStart)
++            .is_some_and(|rules| rules.iter().any(|rule| rule.claude_plugin_key.is_some())));
++    }
++
++    #[test]
++    fn project_false_disables_a_user_enabled_plugin() {
++        let home = tempfile::tempdir().unwrap();
++        let project = tempfile::tempdir().unwrap();
++        install_test_plugin(
++            home.path(),
++            serde_json::json!({
++                "SessionStart": [{
++                    "hooks": [{"type": "command", "command": "true"}]
++                }]
++            }),
++        );
++        write_plugin_claude_settings(
++            home.path(),
++            "settings.json",
++            serde_json::json!({"enabledPlugins": {"demo@market": true}}),
++        );
++        write_plugin_claude_settings(
++            project.path(),
++            "settings.local.json",
++            serde_json::json!({"enabledPlugins": {"demo@market": false}}),
++        );
++
++        let manager = HookManager::load_with_home(None, Some(home.path()));
++        let bound = manager.for_project(project.path());
++        assert!(!bound
++            .rules
++            .get(&HookEvent::SessionStart)
++            .is_some_and(|rules| rules.iter().any(|rule| rule.claude_plugin_key.is_some())));
++    }
++
++    #[test]
++    fn project_plugin_cache_tracks_user_settings_changes() {
++        let home = tempfile::tempdir().unwrap();
++        let project = tempfile::tempdir().unwrap();
++        install_test_plugin(
++            home.path(),
++            serde_json::json!({
++                "SessionStart": [{
++                    "hooks": [{"type": "command", "command": "true"}]
++                }]
++            }),
++        );
++        write_plugin_claude_settings(
++            home.path(),
++            "settings.json",
++            serde_json::json!({"enabledPlugins": {"demo@market": true}}),
++        );
++
++        let manager = HookManager::load_with_home(None, Some(home.path()));
++        let first = manager.for_project(project.path());
++        assert!(first
++            .rules
++            .get(&HookEvent::SessionStart)
++            .is_some_and(|rules| rules.iter().any(|rule| rule.claude_plugin_key.is_some())));
++
++        write_plugin_claude_settings(
++            home.path(),
++            "settings.json",
++            serde_json::json!({"enabledPlugins": {"demo@market": false}}),
++        );
++        let second = manager.for_project(project.path());
++        assert!(!second
++            .rules
++            .get(&HookEvent::SessionStart)
++            .is_some_and(|rules| rules.iter().any(|rule| rule.claude_plugin_key.is_some())));
++    }
++
++    #[test]
++    fn rejects_plugin_keys_that_escape_the_cache() {
++        let home = tempfile::tempdir().unwrap();
++        let cache = home
++            .path()
++            .join(".claude")
++            .join("plugins")
++            .join("cache");
++        std::fs::create_dir_all(cache.join("m")).unwrap();
++        let outside = home
++            .path()
++            .join(".claude")
++            .join("plugins")
++            .join("outside")
++            .join("demo")
++            .join("1.0.0")
++            .join("hooks");
++        std::fs::create_dir_all(&outside).unwrap();
++        std::fs::write(outside.join("hooks.json"), "{}").unwrap();
++
++        assert!(cached_plugin_root(home.path(), "demo@../outside").is_none());
++        assert!(cached_plugin_root(home.path(), "..@m").is_none());
++        #[cfg(windows)]
++        assert!(cached_plugin_root(home.path(), "C:\\payload@m").is_none());
++
++        #[cfg(unix)]
++        {
++            use std::os::unix::fs::symlink;
++            let market = cache.join("market");
++            std::fs::create_dir_all(&market).unwrap();
++            symlink(
++                home.path()
++                    .join(".claude")
++                    .join("plugins")
++                    .join("outside")
++                    .join("demo"),
++                market.join("evil"),
++            )
++            .unwrap();
++            assert!(cached_plugin_root(home.path(), "evil@market").is_none());
++        }
++    }
++
++    #[test]
++    fn cache_stamp_changes_with_the_resolved_plugin_root() {
++        let home = tempfile::tempdir().unwrap();
++        let project = tempfile::tempdir().unwrap();
++        write_plugin_claude_settings(
++            home.path(),
++            "settings.json",
++            serde_json::json!({"enabledPlugins": {"demo@market": true}}),
++        );
++        let cache = home
++            .path()
++            .join(".claude")
++            .join("plugins")
++            .join("cache")
++            .join("market")
++            .join("demo");
++        for version in ["1.0.0", "2.0.0"] {
++            let hooks = cache.join(version).join("hooks");
++            std::fs::create_dir_all(&hooks).unwrap();
++            std::fs::write(hooks.join("hooks.json"), "{\"hooks\":{}}").unwrap();
++            std::thread::sleep(std::time::Duration::from_millis(20));
++        }
++
++        let latest = project_plugin_cache_stamp(Some(home.path()), project.path());
++        std::fs::remove_dir_all(cache.join("2.0.0")).unwrap();
++        let previous = project_plugin_cache_stamp(Some(home.path()), project.path());
++        assert_ne!(latest, previous);
++    }
++
++    #[test]
++    fn resolves_a_plugin_from_the_cache_by_key() {
++        let home = tempfile::tempdir().unwrap();
++        let version = home
++            .path()
++            .join(".claude")
++            .join("plugins")
++            .join("cache")
++            .join("market")
++            .join("demo")
++            .join("1.0.0");
++        std::fs::create_dir_all(version.join("hooks")).unwrap();
++        std::fs::write(version.join("hooks").join("hooks.json"), "{}").unwrap();
++
++        let root = cached_plugin_root(home.path(), "demo@market").expect("plugin root");
++        let canonical_cache = home
++            .path()
++            .join(".claude")
++            .join("plugins")
++            .join("cache")
++            .canonicalize()
++            .unwrap();
++        assert!(root.canonicalize().unwrap().starts_with(&canonical_cache));
++        #[cfg(windows)]
++        assert!(!root.to_string_lossy().starts_with(r"\\?\"));
++    }
++
++    #[test]
++    fn claude_enabled_plugins_accept_arrays_and_disabled() {
++        let home = tempfile::tempdir().unwrap();
++        let project = tempfile::tempdir().unwrap();
++        std::fs::create_dir_all(home.path().join(".claude")).unwrap();
++        std::fs::write(
++            home.path().join(".claude").join("settings.json"),
++            serde_json::json!({
++                "enabledPlugins": ["a@one", "b@two"],
++                "disabledPlugins": ["b@two"]
++            })
++            .to_string(),
++        )
++        .unwrap();
++        std::fs::create_dir_all(project.path().join(".claude")).unwrap();
++        std::fs::write(
++            project.path().join(".claude").join("settings.local.json"),
++            serde_json::json!({
++                "enabledPlugins": { "c@three": true, "d@four": false }
++            })
++            .to_string(),
++        )
++        .unwrap();
++        let enabled = enabled_claude_plugins(home.path(), Some(project.path()));
++        assert_eq!(enabled, vec!["a@one".to_string(), "c@three".to_string()]);
++    }
++
+     #[test]
+     fn global_hook_project_dir_is_rebound_per_project() {
+         let global = Path::new("G:/global");
+@@ -4615,12 +5609,15 @@ mod tests {
+             status_message: None,
+             claude_matcher_semantics: true,
+             claude_global: true,
++            claude_plugin_key: None,
+         };
+         let mut rules = HashMap::new();
+         rules.insert(HookEvent::PreToolUse, vec![rule]);
+         let manager = HookManager {
+             rules: Arc::new(rules),
+             session_rules: Default::default(),
++            home: None,
++            project_plugin_cache: Default::default(),
+         };
+ 
+         let bound = manager.for_project(project);
+@@ -4656,9 +5653,7 @@ mod tests {
+         .expect("frontmatter rules");
+         manager.add_session_rules("s1", rules);
+ 
+-        let context = || {
+-            HookContext::new(HookEvent::PreToolUse, "s1").with_tool("shell", None)
+-        };
++        let context = || HookContext::new(HookEvent::PreToolUse, "s1").with_tool("shell", None);
+         let scoped = manager.for_session(Path::new("."), "s1");
+         assert!(scoped.has_hooks(HookEvent::PreToolUse));
+         let outcome = scoped
