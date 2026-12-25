@@ -1,9 +1,13 @@
 # 内置智能体后端 fork 补丁
 
-本目录保存针对 `aaif-goose/goose` tag `v1.62.0`（commit `12226d4`）的补丁。
+本目录保存针对 `aaif-goose/goose` tag `v1.63.0`（commit `b36eb94`）的补丁。
 
 0013–0015 于 2026-12-06 按 v1.62.0 的 `services.rs` 变更重做（扩展禁用字段与
 `with_config` → `build` 重构）。
+
+2026-12-24 基线由 v1.62.0 升至 v1.63.0：0052 的 workspace trust 过滤按 v1.63
+重构后的子目录 hints 链路适配（hint_files_for_tool_call_with_snapshot），其余
+补丁顺序应用通过；v1.64.0 预检为 37/77 可应用，暂不跟进。
 
 ## 补丁一览
 

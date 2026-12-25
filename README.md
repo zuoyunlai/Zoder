@@ -48,7 +48,7 @@ Zoder 是一个通过 ACP 连接智能体后端的桌面智能体：预装并默
 
 - Node.js ≥ 20.19
 - Rust stable（`cargo` 在 PATH 中）
-- 构建内置 sidecar 需要 goose v1.62.0 源码（`scripts/build-goose.ps1` 会自动拉取到 `.build/goose`）
+- 构建内置 sidecar 需要 goose v1.63.0 源码（`scripts/build-goose.ps1` 会自动拉取到 `.build/goose`）
 - Playwright 端到端测试使用本机 Chrome（`channel: "chrome"`）
 
 ## 准备 sidecar
@@ -56,7 +56,7 @@ Zoder 是一个通过 ACP 连接智能体后端的桌面智能体：预装并默
 Tauri 构建要求 goose（内置）后端二进制 `apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe` 存在（已 gitignore）。任选一种：
 
 - 用 `powershell -File scripts/build-goose.ps1` 构建打过补丁的 goose（内置）后端（推荐，M2 起）；
-- 把 goose 1.62.0 的 `goose.exe` 复制并重命名为该路径；
+- 把 goose 1.63.0 的 `goose.exe` 复制并重命名为该路径；
 - 或开发时设置环境变量 `ZODER_GOOSE_BIN` 指向 goose（内置）后端可执行文件。
 
 ### 构建打过补丁的 goose（内置）后端
@@ -65,7 +65,7 @@ Tauri 构建要求 goose（内置）后端二进制 `apps/desktop/src-tauri/bina
 powershell -File scripts/build-goose.ps1
 ```
 
-脚本会把 goose（内置）后端源码（`.build/goose`）重置到 tag `v1.62.0`、应用 `patches/goose/*.patch`、用 features（`acp-http,rustls-tls,system-keyring,bundled-mcp,scheduler,tree-sitter,platform-apps,chat-recall,code-mode`）构建，并以唯一临时文件加锁的方式替换 sidecar 二进制；同一时间只允许一个构建实例运行。不要提交 `.build/`。
+脚本会把 goose（内置）后端源码（`.build/goose`）重置到 tag `v1.63.0`、应用 `patches/goose/*.patch`、用 features（`acp-http,rustls-tls,system-keyring,bundled-mcp,scheduler,tree-sitter,platform-apps,chat-recall,code-mode`）构建，并以唯一临时文件加锁的方式替换 sidecar 二进制；同一时间只允许一个构建实例运行。不要提交 `.build/`。
 
 ## 国产 provider 预置
 

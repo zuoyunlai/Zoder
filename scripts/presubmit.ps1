@@ -49,6 +49,9 @@ Step 'behavior copy eval tests' { & node --test scripts/behavior-copy-eval.test.
 Step 'session recovery tests' { & node --test scripts/recover-sessions-db-pages.test.mjs }
 Step 'zoderctl events tests' { & node --test scripts/zoderctl-events.test.mjs }
 Step 'release workflow tests' { & node --test scripts/release-workflow.test.mjs }
+Step 'patch weight gate' {
+    & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-patch-weight.ps1 -FailOnRegression
+}
 Step 'rustfmt' { & $Cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check }
 Step 'clippy' {
     & $Cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings

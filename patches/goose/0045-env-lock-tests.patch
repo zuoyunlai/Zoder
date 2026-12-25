@@ -1,7 +1,8 @@
 diff --git a/crates/goose/src/acp/server/apps.rs b/crates/goose/src/acp/server/apps.rs
+index 76dee6c..cf37f33 100644
 --- a/crates/goose/src/acp/server/apps.rs
 +++ b/crates/goose/src/acp/server/apps.rs
-@@ -259,9 +259,9 @@
+@@ -259,9 +259,9 @@ mod tests {
          F: FnOnce(),
      {
          let root = TempDir::new().unwrap();
@@ -14,9 +15,10 @@ diff --git a/crates/goose/src/acp/server/apps.rs b/crates/goose/src/acp/server/a
  
      #[test]
 diff --git a/crates/goose/src/goose_apps/cache.rs b/crates/goose/src/goose_apps/cache.rs
+index c13131b..34f0c6c 100644
 --- a/crates/goose/src/goose_apps/cache.rs
 +++ b/crates/goose/src/goose_apps/cache.rs
-@@ -262,9 +262,9 @@
+@@ -262,9 +262,9 @@ mod tests {
          F: FnOnce(),
      {
          let root = TempDir::new().unwrap();
@@ -29,9 +31,10 @@ diff --git a/crates/goose/src/goose_apps/cache.rs b/crates/goose/src/goose_apps/
  
      #[test]
 diff --git a/crates/goose/src/hints/load_hints.rs b/crates/goose/src/hints/load_hints.rs
+index e7b9c16..f7c7260 100644
 --- a/crates/goose/src/hints/load_hints.rs
 +++ b/crates/goose/src/hints/load_hints.rs
-@@ -338,7 +338,8 @@
+@@ -271,7 +271,8 @@ mod tests {
      #[serial_test::serial]
      fn test_global_agents_md_in_agents_home() {
          let root = TempDir::new().unwrap();
@@ -41,7 +44,7 @@ diff --git a/crates/goose/src/hints/load_hints.rs b/crates/goose/src/hints/load_
  
          let agents_home = root.path().join(".agents");
          fs::create_dir_all(&agents_home).unwrap();
-@@ -359,8 +360,6 @@
+@@ -292,8 +293,6 @@ mod tests {
              &gitignore,
          );
  
@@ -50,7 +53,7 @@ diff --git a/crates/goose/src/hints/load_hints.rs b/crates/goose/src/hints/load_
          assert!(hints.contains("Global Hints"));
          assert!(hints.contains("Global agents home instructions"));
      }
-@@ -369,7 +368,8 @@
+@@ -302,7 +301,8 @@ mod tests {
      #[serial_test::serial]
      fn test_global_agents_md_imports_not_filtered_by_project_gitignore() {
          let root = TempDir::new().unwrap();
@@ -60,7 +63,7 @@ diff --git a/crates/goose/src/hints/load_hints.rs b/crates/goose/src/hints/load_
  
          let agents_home = root.path().join(".agents");
          fs::create_dir_all(&agents_home).unwrap();
-@@ -394,8 +394,6 @@
+@@ -327,8 +327,6 @@ mod tests {
              &gitignore,
          );
  
@@ -69,7 +72,7 @@ diff --git a/crates/goose/src/hints/load_hints.rs b/crates/goose/src/hints/load_
          assert!(hints.contains("Imported policy content"));
      }
  
-@@ -403,7 +401,8 @@
+@@ -336,7 +334,8 @@ mod tests {
      #[serial_test::serial]
      fn test_global_agents_md_skipped_when_not_in_context_file_names() {
          let root = TempDir::new().unwrap();
@@ -79,12 +82,31 @@ diff --git a/crates/goose/src/hints/load_hints.rs b/crates/goose/src/hints/load_
  
          let agents_home = root.path().join(".agents");
          fs::create_dir_all(&agents_home).unwrap();
-@@ -420,8 +419,6 @@
-             &[GOOSE_HINTS_FILENAME.to_string()],
+@@ -354,8 +353,6 @@ mod tests {
              &gitignore,
          );
--
--        std::env::remove_var("GOOSE_PATH_ROOT");
  
+-        std::env::remove_var("GOOSE_PATH_ROOT");
+-
          assert!(!hints.contains("Global agents home instructions"));
+     }
+ 
+@@ -749,7 +746,8 @@ End of hints"#;
+     #[serial_test::serial]
+     fn hint_files_exclude_global_hints_inside_working_directory() {
+         let root = TempDir::new().unwrap();
+-        std::env::set_var("GOOSE_PATH_ROOT", root.path());
++        let root_path = root.path().display().to_string();
++        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root_path.as_str()))]);
+ 
+         let config_dir = root.path().join("config");
+         let nested = config_dir.join("nested");
+@@ -766,8 +764,6 @@ End of hints"#;
+             root.path(),
+         );
+ 
+-        std::env::remove_var("GOOSE_PATH_ROOT");
+-
+         assert!(initial_hints.contains("global instructions"));
+         assert!(files.is_empty());
      }
