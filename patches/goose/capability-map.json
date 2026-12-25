@@ -270,6 +270,11 @@
       "capabilityId": "skill-agent-semantics",
       "maintenance": null,
       "upstreamStatus": "not-submitted"
+    },
+    "0079-v164-build-fixes.patch": {
+      "capabilityId": "model-reliability",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
     }
   }
 }

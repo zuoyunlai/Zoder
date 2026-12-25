@@ -1,4 +1,244 @@
+diff --git a/crates/goose/src/acp/response_builder.rs b/crates/goose/src/acp/response_builder.rs
+index 288deaa..849ed63 100644
+--- a/crates/goose/src/acp/response_builder.rs
++++ b/crates/goose/src/acp/response_builder.rs
+@@ -46,6 +46,8 @@ struct SessionMeta<'a> {
+     model_id: Option<&'a str>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     last_message_snippet: Option<&'a str>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    parent_session_id: Option<&'a str>,
+ }
+ 
+ impl<'a> From<&'a Session> for SessionMeta<'a> {
+@@ -65,6 +67,7 @@ impl<'a> From<&'a Session> for SessionMeta<'a> {
+                 .as_ref()
+                 .map(|mc| mc.model_name.as_str()),
+             last_message_snippet: session.last_message_snippet.as_deref(),
++            parent_session_id: session.parent_session_id.as_deref(),
+         }
+     }
+ }
+@@ -563,6 +566,23 @@ mod tests {
+     use oi_kit_providers::thinking::ThinkingEffortOption;
+     use test_case::test_case;
+ 
++    #[test]
++    fn session_meta_includes_parent_session_id() {
++        let mut session = Session::default();
++        session.parent_session_id = Some("parent-1".to_string());
++        let meta = session_meta(&session);
++        assert_eq!(
++            meta.get("parentSessionId"),
++            Some(&serde_json::json!("parent-1"))
++        );
++    }
++
++    #[test]
++    fn session_meta_omits_absent_parent_session_id() {
++        let meta = session_meta(&Session::default());
++        assert!(meta.get("parentSessionId").is_none());
++    }
++
+     fn model_selection(current: &str, models: &[&str]) -> ModelSelection {
+         ModelSelection {
+             current_model_id: current.to_string(),
+diff --git a/crates/goose/src/acp/server.rs b/crates/goose/src/acp/server.rs
+index 1075008..ad88bdb 100644
+--- a/crates/goose/src/acp/server.rs
++++ b/crates/goose/src/acp/server.rs
+@@ -788,6 +788,21 @@ fn prompt_stop_reason(was_cancelled: bool, output_token_limit_reached: bool) ->
+     }
+ }
+ 
++fn assign_prompt_message_id(message: Message) -> (Message, Option<String>) {
++    let message = message.with_generated_id_if_missing();
++    let message_id = message.id.clone();
++    (message, message_id)
++}
++
++fn prompt_response_meta(message_id: &str) -> Meta {
++    let mut meta = Meta::new();
++    meta.insert(
++        "goose".to_string(),
++        serde_json::json!({ "promptMessageId": message_id }),
++    );
++    meta
++}
++
+ #[derive(Clone)]
+ struct SessionTarget {
+     session_id: String,
+@@ -2320,7 +2335,8 @@ impl AcpConnection {
+             return Err(error);
+         }
+ 
+-        let user_message = Self::convert_acp_prompt_to_message(&args.prompt);
++        let (user_message, prompt_message_id) =
++            assign_prompt_message_id(Self::convert_acp_prompt_to_message(&args.prompt));
+         // Without a valid client traceparent, start a new trace instead of adopting the
+         // ambient span, which every prompt on the connection shares. The client's trace
+         // context must stay attached while the turn's spans and tool calls are polled.
+@@ -2364,6 +2380,9 @@ impl AcpConnection {
+             prompt_stop_reason(outcome.was_cancelled, outcome.output_token_limit_reached);
+ 
+         let mut response = PromptResponse::new(stop_reason);
++        if let Some(message_id) = &prompt_message_id {
++            response = response.meta(prompt_response_meta(message_id));
++        }
+         if let Some(usage) = build_prompt_usage(&session) {
+             response = response.usage(usage);
+         }
+@@ -2751,6 +2770,22 @@ mod tests {
+     use tempfile::NamedTempFile;
+     use test_case::test_case;
+ 
++    #[test]
++    fn prompt_message_id_is_assigned_and_reported_in_meta() {
++        let (message, message_id) = assign_prompt_message_id(Message::user().with_text("hi"));
++        let message_id = message_id.expect("with_generated_id_if_missing assigns an id");
++        assert_eq!(message.id.as_deref(), Some(message_id.as_str()));
++        assert!(message_id.starts_with("msg_"));
++
++        let meta = prompt_response_meta(&message_id);
++        assert_eq!(
++            meta.get("goose")
++                .and_then(|goose| goose.get("promptMessageId"))
++                .and_then(|value| value.as_str()),
++            Some(message_id.as_str())
++        );
++    }
++
+     #[derive(Debug)]
+     struct AsyncEffortProvider {
+         updates: tokio::sync::watch::Sender<ThinkingEffortSupport>,
+diff --git a/crates/goose/src/acp/server/fork_session.rs b/crates/goose/src/acp/server/fork_session.rs
+index 39b7e0f..42ab8ca 100644
+--- a/crates/goose/src/acp/server/fork_session.rs
++++ b/crates/goose/src/acp/server/fork_session.rs
+@@ -8,6 +8,7 @@ impl AcpConnection {
+         args: ForkSessionRequest,
+     ) -> Result<ForkSessionResponse, agent_client_protocol::Error> {
+         let conversation_before = conversation_before_from_meta(args.meta.as_ref())?;
++        let keep_through = keep_through_message_id_from_meta(args.meta.as_ref())?;
+         let source_session_id = &*args.session_id.0;
+ 
+         let source = self
+@@ -17,6 +18,21 @@ impl AcpConnection {
+             .await
+             .internal_err()?;
+ 
++        if let Some(message_id) = keep_through {
++            if !self
++                .services
++                .session_manager
++                .message_exists(source_session_id, message_id)
++                .await
++                .internal_err()?
++            {
++                return Err(agent_client_protocol::Error::resource_not_found(Some(
++                    message_id.to_string(),
++                ))
++                .data(format!("Message not found in source session: {message_id}")));
++            }
++        }
++
+         // Resolve and validate the effective cwd before copying anything, so a
+         // bad request cannot leave a stray "(copy)" session in the store.
+         let cwd = effective_session_cwd(self.session_cwd.as_deref(), &args.cwd);
+@@ -36,12 +52,41 @@ impl AcpConnection {
+             .internal_err()?;
+         let new_session_id = new_session.id.clone();
+ 
+-        if let Some(conversation_before) = conversation_before {
++        let finish = async {
++            if let Some(message_id) = keep_through {
++                self.services
++                    .session_manager
++                    .truncate_conversation_after_message(&new_session_id, message_id)
++                    .await?;
++            } else if let Some(conversation_before) = conversation_before {
++                self.services
++                    .session_manager
++                    .truncate_conversation(&new_session_id, conversation_before)
++                    .await?;
++            }
++
+             self.services
+                 .session_manager
+-                .truncate_conversation(&new_session_id, conversation_before)
++                .clear_fork_inheritance(&new_session_id, source_session_id)
+                 .await
+-                .internal_err()?;
++        }
++        .await;
++
++        if let Err(error) = finish {
++            if let Err(cleanup) = self
++                .services
++                .session_manager
++                .delete_session(&new_session_id)
++                .await
++            {
++                warn!(
++                    session_id = %new_session_id,
++                    ?cleanup,
++                    "Failed to delete the unfinished fork"
++                );
++            }
++            return Err(agent_client_protocol::Error::internal_error()
++                .data(format!("Failed to finish the session fork: {error}")));
+         }
+ 
+         let new_session = self
+@@ -102,6 +147,21 @@ fn conversation_before_from_meta(
+     })
+ }
+ 
++fn keep_through_message_id_from_meta(
++    meta: Option<&Meta>,
++) -> Result<Option<&str>, agent_client_protocol::Error> {
++    let Some(value) = meta.and_then(|meta| meta.get("keepThroughMessageId")) else {
++        return Ok(None);
++    };
++    if value.is_null() {
++        return Ok(None);
++    }
++
++    value.as_str().map(Some).ok_or_else(|| {
++        agent_client_protocol::Error::invalid_params().data("keepThroughMessageId must be a string")
++    })
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -112,6 +172,23 @@ mod tests {
+         meta
+     }
+ 
++    #[test]
++    fn keep_through_message_id_from_meta_reads_string() {
++        let mut meta = Meta::new();
++        meta.insert("keepThroughMessageId".to_string(), serde_json::json!("m2"));
++        assert_eq!(
++            keep_through_message_id_from_meta(Some(&meta)).unwrap(),
++            Some("m2")
++        );
++    }
++
++    #[test]
++    fn keep_through_message_id_from_meta_rejects_non_string() {
++        let mut meta = Meta::new();
++        meta.insert("keepThroughMessageId".to_string(), serde_json::json!(3));
++        assert!(keep_through_message_id_from_meta(Some(&meta)).is_err());
++    }
++
+     #[test]
+     fn conversation_before_from_meta_returns_none_when_absent() {
+         assert_eq!(conversation_before_from_meta(None).unwrap(), None);
 diff --git a/crates/goose/src/session/session_manager.rs b/crates/goose/src/session/session_manager.rs
+index f3ae636..0bed64b 100644
 --- a/crates/goose/src/session/session_manager.rs
 +++ b/crates/goose/src/session/session_manager.rs
 @@ -641,6 +641,36 @@ impl SessionManager {
@@ -221,239 +461,3 @@ diff --git a/crates/goose/src/session/session_manager.rs b/crates/goose/src/sess
      #[cfg(unix)]
      #[tokio::test]
      async fn session_directory_is_owner_private_for_fresh_and_existing_database() {
-diff --git a/crates/goose/src/acp/server/fork_session.rs b/crates/goose/src/acp/server/fork_session.rs
---- a/crates/goose/src/acp/server/fork_session.rs
-+++ b/crates/goose/src/acp/server/fork_session.rs
-@@ -8,6 +8,7 @@ impl AcpConnection {
-         args: ForkSessionRequest,
-     ) -> Result<ForkSessionResponse, agent_client_protocol::Error> {
-         let conversation_before = conversation_before_from_meta(args.meta.as_ref())?;
-+        let keep_through = keep_through_message_id_from_meta(args.meta.as_ref())?;
-         let source_session_id = &*args.session_id.0;
- 
-         let source = self
-@@ -17,6 +18,21 @@ impl AcpConnection {
-             .await
-             .internal_err()?;
- 
-+        if let Some(message_id) = keep_through {
-+            if !self
-+                .services
-+                .session_manager
-+                .message_exists(source_session_id, message_id)
-+                .await
-+                .internal_err()?
-+            {
-+                return Err(agent_client_protocol::Error::resource_not_found(Some(
-+                    message_id.to_string(),
-+                ))
-+                .data(format!("Message not found in source session: {message_id}")));
-+            }
-+        }
-+
-         // Resolve and validate the effective cwd before copying anything, so a
-         // bad request cannot leave a stray "(copy)" session in the store.
-         let cwd = effective_session_cwd(self.session_cwd.as_deref(), &args.cwd);
-@@ -36,12 +52,41 @@ impl AcpConnection {
-             .internal_err()?;
-         let new_session_id = new_session.id.clone();
- 
--        if let Some(conversation_before) = conversation_before {
-+        let finish = async {
-+            if let Some(message_id) = keep_through {
-+                self.services
-+                    .session_manager
-+                    .truncate_conversation_after_message(&new_session_id, message_id)
-+                    .await?;
-+            } else if let Some(conversation_before) = conversation_before {
-+                self.services
-+                    .session_manager
-+                    .truncate_conversation(&new_session_id, conversation_before)
-+                    .await?;
-+            }
-+
-             self.services
-                 .session_manager
--                .truncate_conversation(&new_session_id, conversation_before)
-+                .clear_fork_inheritance(&new_session_id, source_session_id)
-                 .await
--                .internal_err()?;
-+        }
-+        .await;
-+
-+        if let Err(error) = finish {
-+            if let Err(cleanup) = self
-+                .services
-+                .session_manager
-+                .delete_session(&new_session_id)
-+                .await
-+            {
-+                warn!(
-+                    session_id = %new_session_id,
-+                    ?cleanup,
-+                    "Failed to delete the unfinished fork"
-+                );
-+            }
-+            return Err(agent_client_protocol::Error::internal_error()
-+                .data(format!("Failed to finish the session fork: {error}")));
-         }
- 
-         let new_session = self
-@@ -102,6 +147,21 @@ fn conversation_before_from_meta(
-     })
- }
- 
-+fn keep_through_message_id_from_meta(
-+    meta: Option<&Meta>,
-+) -> Result<Option<&str>, agent_client_protocol::Error> {
-+    let Some(value) = meta.and_then(|meta| meta.get("keepThroughMessageId")) else {
-+        return Ok(None);
-+    };
-+    if value.is_null() {
-+        return Ok(None);
-+    }
-+
-+    value.as_str().map(Some).ok_or_else(|| {
-+        agent_client_protocol::Error::invalid_params().data("keepThroughMessageId must be a string")
-+    })
-+}
-+
- #[cfg(test)]
- mod tests {
-     use super::*;
-@@ -112,6 +172,23 @@ mod tests {
-         meta
-     }
- 
-+    #[test]
-+    fn keep_through_message_id_from_meta_reads_string() {
-+        let mut meta = Meta::new();
-+        meta.insert("keepThroughMessageId".to_string(), serde_json::json!("m2"));
-+        assert_eq!(
-+            keep_through_message_id_from_meta(Some(&meta)).unwrap(),
-+            Some("m2")
-+        );
-+    }
-+
-+    #[test]
-+    fn keep_through_message_id_from_meta_rejects_non_string() {
-+        let mut meta = Meta::new();
-+        meta.insert("keepThroughMessageId".to_string(), serde_json::json!(3));
-+        assert!(keep_through_message_id_from_meta(Some(&meta)).is_err());
-+    }
-+
-     #[test]
-     fn conversation_before_from_meta_returns_none_when_absent() {
-         assert_eq!(conversation_before_from_meta(None).unwrap(), None);
-diff --git a/crates/goose/src/acp/response_builder.rs b/crates/goose/src/acp/response_builder.rs
---- a/crates/goose/src/acp/response_builder.rs
-+++ b/crates/goose/src/acp/response_builder.rs
-@@ -46,6 +46,8 @@ struct SessionMeta<'a> {
-     model_id: Option<&'a str>,
-     #[serde(skip_serializing_if = "Option::is_none")]
-     last_message_snippet: Option<&'a str>,
-+    #[serde(skip_serializing_if = "Option::is_none")]
-+    parent_session_id: Option<&'a str>,
- }
- 
- impl<'a> From<&'a Session> for SessionMeta<'a> {
-@@ -65,6 +67,7 @@ impl<'a> From<&'a Session> for SessionMeta<'a> {
-                 .as_ref()
-                 .map(|mc| mc.model_name.as_str()),
-             last_message_snippet: session.last_message_snippet.as_deref(),
-+            parent_session_id: session.parent_session_id.as_deref(),
-         }
-     }
- }
-@@ -571,6 +574,23 @@ mod tests {
-     use oi_kit_providers::thinking::ThinkingEffortOption;
-     use test_case::test_case;
- 
-+    #[test]
-+    fn session_meta_includes_parent_session_id() {
-+        let mut session = Session::default();
-+        session.parent_session_id = Some("parent-1".to_string());
-+        let meta = session_meta(&session);
-+        assert_eq!(
-+            meta.get("parentSessionId"),
-+            Some(&serde_json::json!("parent-1"))
-+        );
-+    }
-+
-+    #[test]
-+    fn session_meta_omits_absent_parent_session_id() {
-+        let meta = session_meta(&Session::default());
-+        assert!(meta.get("parentSessionId").is_none());
-+    }
-+
-     fn model_selection(current: &str, models: &[&str]) -> ModelSelection {
-         ModelSelection {
-             current_model_id: current.to_string(),
-diff --git a/crates/goose/src/acp/server.rs b/crates/goose/src/acp/server.rs
---- a/crates/goose/src/acp/server.rs
-+++ b/crates/goose/src/acp/server.rs
-@@ -788,6 +788,21 @@ fn prompt_stop_reason(was_cancelled: bool, output_token_limit_reached: bool) ->
-     }
- }
- 
-+fn assign_prompt_message_id(message: Message) -> (Message, Option<String>) {
-+    let message = message.with_generated_id_if_missing();
-+    let message_id = message.id.clone();
-+    (message, message_id)
-+}
-+
-+fn prompt_response_meta(message_id: &str) -> Meta {
-+    let mut meta = Meta::new();
-+    meta.insert(
-+        "goose".to_string(),
-+        serde_json::json!({ "promptMessageId": message_id }),
-+    );
-+    meta
-+}
-+
- #[derive(Clone)]
- struct SessionTarget {
-     session_id: String,
-@@ -2335,7 +2350,8 @@ impl AcpConnection {
-             return Err(error);
-         }
- 
--        let user_message = Self::convert_acp_prompt_to_message(&args.prompt);
-+        let (user_message, prompt_message_id) =
-+            assign_prompt_message_id(Self::convert_acp_prompt_to_message(&args.prompt));
-         // The client's trace context must stay attached while the turn's spans and tool calls are polled.
-         #[cfg(feature = "otel")]
-         let trace_cx = crate::otel::trace_context::extract_from_meta(args.meta.as_ref())
-@@ -2377,6 +2393,9 @@ impl AcpConnection {
-             prompt_stop_reason(outcome.was_cancelled, outcome.output_token_limit_reached);
- 
-         let mut response = PromptResponse::new(stop_reason);
-+        if let Some(message_id) = &prompt_message_id {
-+            response = response.meta(prompt_response_meta(message_id));
-+        }
-         if let Some(usage) = build_prompt_usage(&session) {
-             response = response.usage(usage);
-         }
-@@ -2764,6 +2783,22 @@ mod tests {
-     use tempfile::NamedTempFile;
-     use test_case::test_case;
- 
-+    #[test]
-+    fn prompt_message_id_is_assigned_and_reported_in_meta() {
-+        let (message, message_id) = assign_prompt_message_id(Message::user().with_text("hi"));
-+        let message_id = message_id.expect("with_generated_id_if_missing assigns an id");
-+        assert_eq!(message.id.as_deref(), Some(message_id.as_str()));
-+        assert!(message_id.starts_with("msg_"));
-+
-+        let meta = prompt_response_meta(&message_id);
-+        assert_eq!(
-+            meta.get("goose")
-+                .and_then(|goose| goose.get("promptMessageId"))
-+                .and_then(|value| value.as_str()),
-+            Some(message_id.as_str())
-+        );
-+    }
-+
-     #[derive(Debug)]
-     struct AsyncEffortProvider {
-         updates: tokio::sync::watch::Sender<ThinkingEffortSupport>,

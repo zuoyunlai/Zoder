@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
-  "date": "2026-12-25",
-  "patches": 51,
-  "added": 15264,
-  "removed": 1062,
-  "oiKitPatches": 11,
-  "stateMachinePatches": 14,
-  "bothPatches": 4,
-  "internalUnion": 21,
-  "top5Added": 8648,
-  "top5SharePercent": 56.7,
+  "date": "2026-12-26",
+  "patches": 52,
+  "added": 15286,
+  "removed": 1078,
+  "oiKitPatches": 12,
+  "stateMachinePatches": 15,
+  "bothPatches": 5,
+  "internalUnion": 22,
+  "top5Added": 8656,
+  "top5SharePercent": 56.6,
   "budgetReductionPercent": 30,
   "internalPatchFiles": [
     "0003-tool-argument-repair.patch",
@@ -32,9 +32,10 @@
     "0066-global-lifecycle-hooks.patch",
     "0069-skill-fork-agent.patch",
     "0074-hook-context-tool-pairing.patch",
-    "0077-mcp-env-user-declared.patch"
+    "0077-mcp-env-user-declared.patch",
+    "0079-v164-build-fixes.patch"
   ],
-  "privateInProcessPatches": 37,
-  "privateInProcessAdded": 15003,
-  "privateInProcessRemoved": 983
+  "privateInProcessPatches": 38,
+  "privateInProcessAdded": 15025,
+  "privateInProcessRemoved": 999
 }

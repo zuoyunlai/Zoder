@@ -12,7 +12,7 @@ index 222acbc..4942179 100644
  mod state_machine_builder;
  pub mod subagent_execution_tool;
 diff --git a/crates/goose/src/agents/platform_extensions/developer/mod.rs b/crates/goose/src/agents/platform_extensions/developer/mod.rs
-index 88a18d7..ebaa18d 100644
+index 8d2a30b..02846da 100644
 --- a/crates/goose/src/agents/platform_extensions/developer/mod.rs
 +++ b/crates/goose/src/agents/platform_extensions/developer/mod.rs
 @@ -1,5 +1,6 @@
@@ -39,7 +39,7 @@ index 88a18d7..ebaa18d 100644
  }
  
 @@ -85,6 +88,7 @@ impl DeveloperClient {
-             shell_tool: Arc::new(ShellTool::new()?),
+             shell_tool: Arc::new(ShellTool::new()),
              edit_tools: Arc::new(EditTools::new()),
              tree_tool: Arc::new(TreeTool::new()),
 +            section_tool: Arc::new(ReadSectionTool::new()),
@@ -742,7 +742,7 @@ index c53dd5e..f7524d2 100644
 +    }
  }
 diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
-index 874841e..1f1abe1 100644
+index 24c1c42..27cc064 100644
 --- a/crates/goose/src/agents/services.rs
 +++ b/crates/goose/src/agents/services.rs
 @@ -1093,6 +1093,8 @@ impl StateMachineServices {
@@ -1325,7 +1325,7 @@ index b069909..1987408 100644
                  self.model_config
                      .as_ref()
 diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
-index 5d87377..30507d1 100644
+index b127465..9a7989a 100644
 --- a/crates/goose/src/agents/state_machine/tool_hooks.rs
 +++ b/crates/goose/src/agents/state_machine/tool_hooks.rs
 @@ -136,6 +136,8 @@ async fn register_skill_hooks_by_name(hook_manager: &HookManager, session: &Sess

@@ -1,9 +1,9 @@
 diff --git a/crates/goose/src/acp/server/tool_calls/conversion.rs b/crates/goose/src/acp/server/tool_calls/conversion.rs
-index c8ac687..d45b37d 100644
+index f69e04f..a65aec7 100644
 --- a/crates/goose/src/acp/server/tool_calls/conversion.rs
 +++ b/crates/goose/src/acp/server/tool_calls/conversion.rs
-@@ -213,23 +213,41 @@ fn extract_tool_locations_from_request(tool_request: &ToolRequest) -> Vec<ToolCa
- }
+@@ -223,35 +223,55 @@ const INTERNAL_TOOL_RESULT_META_KEYS: &[&str] = &[
+ ];
  
  pub(crate) fn tool_response_meta(tool_response: &ToolResponse) -> Option<Meta> {
 -    let tool_result = tool_response.tool_result.as_ref().ok()?;
@@ -30,27 +30,51 @@ index c8ac687..d45b37d 100644
          goose_meta.insert("subagentSessionId".to_string(), subagent_id.into());
      }
  
+     if goose_meta.contains_key("mcpApp") {
+-        let server_meta: serde_json::Map<String, serde_json::Value> = result_meta
+-            .0
+-            .iter()
+-            .filter(|(key, _)| !INTERNAL_TOOL_RESULT_META_KEYS.contains(&key.as_str()))
+-            .map(|(key, value)| (key.clone(), value.clone()))
+-            .collect();
+-
+-        if !server_meta.is_empty() {
++        if let Some(result_meta) = result_meta {
++            let server_meta: serde_json::Map<String, serde_json::Value> = result_meta
++                .0
++                .iter()
++                .filter(|(key, _)| !INTERNAL_TOOL_RESULT_META_KEYS.contains(&key.as_str()))
++                .map(|(key, value)| (key.clone(), value.clone()))
++                .collect();
++
++            if !server_meta.is_empty() {
++                goose_meta.insert(
++                    "toolResultMeta".to_string(),
++                    serde_json::Value::Object(server_meta),
++                );
++            }
++        }
++    }
++
 +    if !goose_meta.contains_key("outcome") {
 +        let failed = match &tool_response.tool_result {
 +            Ok(result) => result.is_error == Some(true),
 +            Err(_) => true,
 +        };
 +        if failed {
-+            goose_meta.insert(
+             goose_meta.insert(
+-                "toolResultMeta".to_string(),
+-                serde_json::Value::Object(server_meta),
 +                "outcome".to_string(),
 +                serde_json::json!({
 +                    "code": "tool_error",
 +                    "source": "tool",
 +                    "retryable": true,
 +                }),
-+            );
-+        }
-+    }
-+
-     if goose_meta.is_empty() {
-         return None;
+             );
+         }
      }
-@@ -771,6 +789,21 @@ mod tests {
+@@ -797,6 +817,21 @@ mod tests {
              assert_eq!(tool_response_meta(&response), None);
          }
  
@@ -73,7 +97,7 @@ index c8ac687..d45b37d 100644
          fn preserves_trusted_app_meta_alongside_subagent_session() {
              let response = response_with_meta(Some(serde_json::json!({
 diff --git a/crates/oi-kit-agent/src/inference.rs b/crates/oi-kit-agent/src/inference.rs
-index a23e2f1..15196da 100644
+index 102a2b9..504392a 100644
 --- a/crates/oi-kit-agent/src/inference.rs
 +++ b/crates/oi-kit-agent/src/inference.rs
 @@ -22,7 +22,7 @@ use crate::operation::{

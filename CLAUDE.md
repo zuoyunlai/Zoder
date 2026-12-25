@@ -1,6 +1,6 @@
 # Zoder
 
-Windows x64 桌面智能体。Tauri 2 外壳 + 自研 React UI，通过 ACP WebSocket 连接内置智能体后端（goose 1.63.0 sidecar，经 `patches/goose/*.patch` 定制）。
+Windows x64 桌面智能体。Tauri 2 外壳 + 自研 React UI，通过 ACP WebSocket 连接内置智能体后端（goose 1.64.0 sidecar，经 `patches/goose/*.patch` 定制）。
 
 ## 不变量
 
@@ -40,7 +40,7 @@ cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- 
 npm run test:e2e
 ```
 
-重建 sidecar（重置 `.build/goose` 到 tag `v1.63.0`、应用 patch、构建并原子替换二进制）：
+重建 sidecar（重置 `.build/goose` 到 tag `v1.64.0`、应用 patch、构建并原子替换二进制）：
 
 ```powershell
 powershell -File scripts/build-goose.ps1
@@ -64,7 +64,7 @@ powershell -File scripts/test-goose-patches.ps1 -Full
 | `ui/src/components/` | 组件与同目录 `.test.tsx` |
 | `ui/src/i18n.ts` | 全部界面文案；中英文必须同时加 |
 | `apps/desktop/src-tauri/src/` | Tauri 命令、sidecar 生命周期、密钥、hook 读取 |
-| `patches/goose/` | 对 goose v1.63.0 的补丁，按文件名顺序应用 |
+| `patches/goose/` | 对 goose v1.64.0 的补丁，按文件名顺序应用 |
 | `scripts/` | 构建、校验、评测脚本 |
 | `docs/specs/` | 结构化规格（`check-specs.mjs` 校验章节） |
 | `docs/adr/` | 架构决策记录：背景、决策、替代方案、影响、回滚 |

@@ -4,7 +4,7 @@
 
 
 - 补丁：`patches/goose/0008-pending-approval-replay.patch`（+55/-9，1 个文件）
-- 上游提交（本仓固定基线）：`b36eb94b2627949b741a07834646bb6b41717061`（tag `v1.63.0`）
+- 上游提交（本仓固定基线）：`360f14ee4502bc815f57a632632dd516c983e816`（tag `v1.64.0`）
 - 对应上游线程：[aaif-goose/goose#11684](https://github.com/aaif-goose/goose/issues/11684) "Keep ACP prompt runs executing after transport disconnects"（OPEN，2026-08-30）
 - 关联（已关闭未合并）：[PR #11668](https://github.com/aaif-goose/goose/pull/11668) "acp: keep prompt runs executing when the transport drops"
 - 结论：**可作为 #11684 的补充证据与设计输入，但不宜按现状提 PR**。#11684 的目标范围比本补丁大（整个回合的存续），本补丁只覆盖其中「待审批请求」的一半；上游线程已有 PR，形态应是对该 PR 的补充，而不是并列的新实现。

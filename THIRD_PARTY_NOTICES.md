@@ -5,7 +5,7 @@ Zoder itself is licensed under the MIT License; see [LICENSE](LICENSE).
 ## Bundled agent engine
 
 Release installers bundle a patched build of the goose CLI
-(https://github.com/aaif-goose/goose, tag `v1.63.0`) as
+(https://github.com/aaif-goose/goose, tag `v1.64.0`) as
 `zoder-engine-x86_64-pc-windows-msvc.exe`.
 
 - License: Apache License 2.0

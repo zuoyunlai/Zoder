@@ -1,5 +1,5 @@
 diff --git a/crates/goose/src/config/declarative_providers.rs b/crates/goose/src/config/declarative_providers.rs
-index 771f103..e6a4fb2 100644
+index 1fec05e..b77a111 100644
 --- a/crates/goose/src/config/declarative_providers.rs
 +++ b/crates/goose/src/config/declarative_providers.rs
 @@ -226,6 +226,9 @@ pub fn create_custom_provider(
@@ -12,7 +12,7 @@ index 771f103..e6a4fb2 100644
          supports_streaming: params.supports_streaming,
          requires_auth: params.requires_auth,
          catalog_provider_id: params.catalog_provider_id,
-@@ -348,6 +351,9 @@ pub fn update_custom_provider(params: UpdateCustomProviderParams) -> Result<()>
+@@ -350,6 +353,9 @@ pub fn update_custom_provider(params: UpdateCustomProviderParams) -> Result<()>
              },
              session_id_header_override: existing_config.session_id_header_override,
              timeout_seconds: existing_config.timeout_seconds,
@@ -22,7 +22,7 @@ index 771f103..e6a4fb2 100644
              supports_streaming: params.supports_streaming,
              requires_auth: params.requires_auth,
              catalog_provider_id: params.catalog_provider_id,
-@@ -627,6 +633,9 @@ mod tests {
+@@ -688,6 +694,9 @@ mod tests {
              headers: None,
              session_id_header_override: None,
              timeout_seconds: None,
@@ -32,7 +32,7 @@ index 771f103..e6a4fb2 100644
              supports_streaming: Some(true),
              requires_auth: true,
              catalog_provider_id: Some("huggingface".to_string()),
-@@ -877,6 +886,61 @@ mod tests {
+@@ -1163,6 +1172,61 @@ mod tests {
          );
      }
  
@@ -95,7 +95,7 @@ index 771f103..e6a4fb2 100644
      fn test_custom_openai_provider_missing_preserves_thinking_defaults_true() {
          let json = r#"{
 diff --git a/crates/goose/src/providers/anthropic_def.rs b/crates/goose/src/providers/anthropic_def.rs
-index bacd15c..a930acd 100644
+index a15ab01..43d095d 100644
 --- a/crates/goose/src/providers/anthropic_def.rs
 +++ b/crates/goose/src/providers/anthropic_def.rs
 @@ -154,6 +154,9 @@ mod tests {
@@ -109,7 +109,7 @@ index bacd15c..a930acd 100644
              requires_auth: false,
              catalog_provider_id: None,
 diff --git a/crates/goose/src/providers/huggingface.rs b/crates/goose/src/providers/huggingface.rs
-index eef416f..bdf5fb1 100644
+index cc8a02e..0ffcbd8 100644
 --- a/crates/goose/src/providers/huggingface.rs
 +++ b/crates/goose/src/providers/huggingface.rs
 @@ -576,6 +576,9 @@ mod tests {
@@ -123,7 +123,7 @@ index eef416f..bdf5fb1 100644
              requires_auth: true,
              catalog_provider_id: None,
 diff --git a/crates/goose/src/providers/ollama_cloud.rs b/crates/goose/src/providers/ollama_cloud.rs
-index c47daf1..54a8584 100644
+index 07830bc..7af29da 100644
 --- a/crates/goose/src/providers/ollama_cloud.rs
 +++ b/crates/goose/src/providers/ollama_cloud.rs
 @@ -481,6 +481,9 @@ mod tests {
@@ -137,10 +137,10 @@ index c47daf1..54a8584 100644
              requires_auth: false,
              catalog_provider_id: None,
 diff --git a/crates/goose/src/providers/provider_registry.rs b/crates/goose/src/providers/provider_registry.rs
-index 756c164..c095491 100644
+index 226683b..632a3a8 100644
 --- a/crates/goose/src/providers/provider_registry.rs
 +++ b/crates/goose/src/providers/provider_registry.rs
-@@ -407,6 +407,9 @@ mod tests {
+@@ -424,6 +424,9 @@ mod tests {
              headers: None,
              session_id_header_override: None,
              timeout_seconds: None,
@@ -151,7 +151,7 @@ index 756c164..c095491 100644
              requires_auth: true,
              catalog_provider_id: Some("huggingface".to_string()),
 diff --git a/crates/goose/tests/custom_provider_command_auth_test.rs b/crates/goose/tests/custom_provider_command_auth_test.rs
-index f4a1260..f12a3d2 100644
+index 906afec..df9d7fa 100644
 --- a/crates/goose/tests/custom_provider_command_auth_test.rs
 +++ b/crates/goose/tests/custom_provider_command_auth_test.rs
 @@ -26,6 +26,9 @@ fn custom_config_with_auth(base_url: &str, auth: AuthConfig) -> DeclarativeProvi
@@ -165,10 +165,10 @@ index f4a1260..f12a3d2 100644
          requires_auth: true,
          catalog_provider_id: None,
 diff --git a/crates/oi-kit-providers/src/declarative.rs b/crates/oi-kit-providers/src/declarative.rs
-index baffc5b..626d4d0 100644
+index 1fcec77..578779b 100644
 --- a/crates/oi-kit-providers/src/declarative.rs
 +++ b/crates/oi-kit-providers/src/declarative.rs
-@@ -170,6 +170,15 @@ pub struct DeclarativeProviderConfig {
+@@ -222,6 +222,15 @@ pub struct DeclarativeProviderConfig {
      #[serde(default)]
      pub session_id_header_override: Option<String>,
      pub timeout_seconds: Option<u64>,
@@ -185,10 +185,10 @@ index baffc5b..626d4d0 100644
      #[serde(default = "default_requires_auth")]
      pub requires_auth: bool,
 diff --git a/crates/oi-kit-providers/src/ollama.rs b/crates/oi-kit-providers/src/ollama.rs
-index 4b0b6c9..0bcdfd8 100644
+index ec15d49..3fb49db 100644
 --- a/crates/oi-kit-providers/src/ollama.rs
 +++ b/crates/oi-kit-providers/src/ollama.rs
-@@ -719,6 +719,9 @@ mod tests {
+@@ -734,6 +734,9 @@ mod tests {
              headers: None,
              session_id_header_override: None,
              timeout_seconds: None,
@@ -199,7 +199,7 @@ index 4b0b6c9..0bcdfd8 100644
              requires_auth: false,
              catalog_provider_id: None,
 diff --git a/crates/oi-kit-providers/src/openai.rs b/crates/oi-kit-providers/src/openai.rs
-index 22c238f..256bac1 100644
+index 8d18684..ee376ea 100644
 --- a/crates/oi-kit-providers/src/openai.rs
 +++ b/crates/oi-kit-providers/src/openai.rs
 @@ -3,7 +3,7 @@ use super::base::{
@@ -209,9 +209,9 @@ index 22c238f..256bac1 100644
 -use super::retry::ProviderRetry;
 +use super::retry::{ProviderRetry, RetryConfig};
  use crate::api_client::{AuthMethod, TlsConfig};
+ use crate::canonical::{maybe_get_canonical_model, CanonicalModel};
  use crate::conversation::message::Message;
- use crate::conversation::token_usage::{CostSource, ProviderUsage};
-@@ -144,6 +144,8 @@ pub struct OpenAiProvider {
+@@ -143,6 +143,8 @@ pub struct OpenAiProvider {
      session_id_provider: Option<OpenAiSessionIdProvider>,
      #[serde(skip)]
      n_ctx_cache: Arc<Mutex<HashMap<String, CachedContextLimit>>>,
@@ -220,23 +220,23 @@ index 22c238f..256bac1 100644
  }
  
  impl std::fmt::Debug for OpenAiProvider {
-@@ -174,6 +176,7 @@ pub struct OpenAiProviderBuilder {
-     preserve_thinking_context: bool,
+@@ -170,6 +172,7 @@ pub struct OpenAiProviderBuilder {
      session_id_provider: Option<OpenAiSessionIdProvider>,
+     reasoning_format: ReasoningFormat,
      native_openai: bool,
 +    retry_config: RetryConfig,
  }
  
  impl OpenAiProviderBuilder {
-@@ -192,6 +195,7 @@ impl OpenAiProviderBuilder {
-             preserve_thinking_context: false,
+@@ -190,6 +193,7 @@ impl OpenAiProviderBuilder {
              session_id_provider: None,
+             reasoning_format: ReasoningFormat::default(),
              native_openai: false,
 +            retry_config: RetryConfig::default(),
          }
      }
  
-@@ -273,6 +277,11 @@ impl OpenAiProviderBuilder {
+@@ -281,6 +285,11 @@ impl OpenAiProviderBuilder {
          self
      }
  
@@ -248,24 +248,24 @@ index 22c238f..256bac1 100644
      pub fn build(self) -> OpenAiProvider {
          OpenAiProvider {
              api_client: self.api_client,
-@@ -289,6 +298,7 @@ impl OpenAiProviderBuilder {
+@@ -298,6 +307,7 @@ impl OpenAiProviderBuilder {
              session_id_provider: self.session_id_provider,
+             reasoning_format: self.reasoning_format,
              native_openai: self.native_openai,
-             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
 +            retry_config: self.retry_config,
-         }
-     }
- }
-@@ -442,6 +452,7 @@ impl OpenAiProvider {
-             session_id_provider: None,
-             native_openai: false,
              n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
-+            retry_config: RetryConfig::default(),
          }
      }
- 
-@@ -765,6 +776,10 @@ impl Provider for OpenAiProvider {
-         &self.name
+@@ -548,6 +558,7 @@ impl OpenAiProvider {
+             session_id_provider: None,
+             reasoning_format: ReasoningFormat::default(),
+             native_openai: false,
++            retry_config: RetryConfig::default(),
+             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
+         }
+     }
+@@ -868,6 +879,10 @@ impl Provider for OpenAiProvider {
+         self.catalog_provider_id.as_deref().unwrap_or(&self.name)
      }
  
 +    fn retry_config(&self) -> RetryConfig {
@@ -275,7 +275,7 @@ index 22c238f..256bac1 100644
      async fn refresh_credentials(&self) -> Result<(), ProviderError> {
          self.api_client
              .refresh_credentials()
-@@ -1019,6 +1034,17 @@ pub fn from_declarative_config(
+@@ -1123,6 +1138,17 @@ pub fn from_declarative_config(
  
      let timeout_secs = config.timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS);
  
@@ -293,25 +293,23 @@ index 22c238f..256bac1 100644
      let auth = match api_key {
          Some(key) if !key.is_empty() => AuthMethod::BearerToken(key),
          _ => AuthMethod::NoAuth,
-@@ -1055,7 +1081,8 @@ pub fn from_declarative_config(
-         .custom_models(custom_models)
+@@ -1168,6 +1194,7 @@ pub fn from_declarative_config(
          .dynamic_models(config.dynamic_models)
          .skip_canonical_filtering(config.skip_canonical_filtering)
--        .preserve_thinking_context(config.preserves_thinking))
-+        .preserve_thinking_context(config.preserves_thinking)
-+        .retry_config(retry_config))
+         .preserve_thinking_context(config.preserves_thinking)
++        .retry_config(retry_config)
+         .reasoning_format(config.reasoning_format))
  }
  
- pub fn parse_custom_headers(s: String) -> HashMap<String, String> {
-@@ -1116,6 +1143,7 @@ mod tests {
+@@ -1230,6 +1257,7 @@ mod tests {
              session_id_provider: None,
+             reasoning_format: ReasoningFormat::default(),
              native_openai: false,
-             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
 +            retry_config: RetryConfig::default(),
+             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
          }
      }
- 
-@@ -1526,6 +1554,9 @@ mod tests {
+@@ -1623,6 +1651,9 @@ mod tests {
              headers: None,
              session_id_header_override: None,
              timeout_seconds: None,
@@ -321,7 +319,7 @@ index 22c238f..256bac1 100644
              supports_streaming: None,
              requires_auth: false,
              catalog_provider_id: None,
-@@ -1563,6 +1594,23 @@ mod tests {
+@@ -1662,6 +1693,23 @@ mod tests {
          assert!(models[0].reasoning);
      }
  
@@ -345,11 +343,11 @@ index 22c238f..256bac1 100644
      #[test]
      fn from_custom_config_preserves_ipv6_authority() {
          let provider = from_declarative_config(
-@@ -1669,6 +1717,7 @@ mod tests {
+@@ -1769,6 +1817,7 @@ mod tests {
              session_id_provider: None,
+             reasoning_format: ReasoningFormat::default(),
              native_openai: false,
-             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
 +            retry_config: RetryConfig::default(),
+             n_ctx_cache: Arc::new(Mutex::new(HashMap::new())),
          }
      }
- 

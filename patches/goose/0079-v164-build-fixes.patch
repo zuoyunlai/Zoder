@@ -1,0 +1,27 @@
+diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
+index ffa51b2..5799b58 100644
+--- a/crates/goose/src/agents/state_machine/tool_hooks.rs
++++ b/crates/goose/src/agents/state_machine/tool_hooks.rs
+@@ -857,7 +857,7 @@ async fn emit_post_tool_use(
+             .with_working_dir(working_dir.to_string());
+         let tool_response = match result {
+             Ok(result) => serde_json::to_value(result).ok(),
+-            Err(error) => serde_json::to_value(error).ok(),
++            Err(_) => None,
+         };
+         if let Some(tool_response) = tool_response {
+             context = context.with_tool_output(tool_response);
+diff --git a/crates/oi-kit-providers/src/declarative.rs b/crates/oi-kit-providers/src/declarative.rs
+index 578779b..f8d1ab0 100644
+--- a/crates/oi-kit-providers/src/declarative.rs
++++ b/crates/oi-kit-providers/src/declarative.rs
+@@ -502,6 +502,9 @@ pub fn catalog_provider_config(provider_id: &str) -> Option<DeclarativeProviderC
+         headers: None,
+         session_id_header_override: None,
+         timeout_seconds: None,
++        max_retries: None,
++        initial_retry_interval_ms: None,
++        max_retry_interval_ms: None,
+         supports_streaming: None,
+         requires_auth: true,
+         catalog_provider_id: Some(template.id),

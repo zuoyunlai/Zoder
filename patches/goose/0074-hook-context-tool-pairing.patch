@@ -1,4 +1,5 @@
 diff --git a/crates/goose/src/agents/session_hooks.rs b/crates/goose/src/agents/session_hooks.rs
+index e9c22cc..d2ede0b 100644
 --- a/crates/goose/src/agents/session_hooks.rs
 +++ b/crates/goose/src/agents/session_hooks.rs
 @@ -1,5 +1,8 @@
@@ -10,30 +11,31 @@ diff --git a/crates/goose/src/agents/session_hooks.rs b/crates/goose/src/agents/
  use crate::agents::StateMachineServices;
  use crate::conversation::message::Message;
  use crate::hooks::{HookContext, HookEvent};
-@@ -152,6 +155,13 @@
-     pub(crate) async fn emit_session_resume(&self, session_id: &str) -> Result<()> {
-         let session = self.session_manager.get_session(session_id, true).await?;
+@@ -154,6 +157,13 @@ impl StateMachineServices {
          if session.session_type == SessionType::SubAgent {
-+            return Ok(());
-+        }
+             return Ok(());
+         }
 +        let awaiting_confirmation = session.conversation.as_ref().is_some_and(|conversation| {
 +            !pending_tool_confirmations(conversation).is_empty()
 +                || has_unapplied_tool_confirmation_response(conversation)
 +        });
 +        if awaiting_confirmation {
-             return Ok(());
-         }
++            return Ok(());
++        }
          let has_marker = session.conversation.as_ref().is_some_and(|conversation| {
+             conversation.messages().iter().any(is_session_start_message)
+         });
 diff --git a/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs b/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
+index 3731bec..659d088 100644
 --- a/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
 +++ b/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
-@@ -2,11 +2,15 @@
+@@ -2,11 +2,15 @@ use anyhow::Result;
  use rmcp::model::{Annotations, Role, TextContent};
  use serde_json::Value;
  
--use super::calculator_extension::{value, ADD};
+-use super::calculator_extension::{value, ADD, DIVIDE};
 -use super::pipeline::{test_pipeline, MessageKind::Agent, MessageKind::ToolResponse, MAX_TURNS};
-+use super::calculator_extension::{value, ADD, ADD_WITH_AUDIENCE};
++use super::calculator_extension::{value, ADD, ADD_WITH_AUDIENCE, DIVIDE};
 +use super::pipeline::{
 +    test_pipeline, MessageKind::Agent, MessageKind::Confirmation, MessageKind::ToolResponse,
 +    MAX_TURNS,
@@ -45,10 +47,11 @@ diff --git a/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs b/cr
  use oi_kit_agent::final_output::FINAL_OUTPUT_NOT_ALONE_MESSAGE;
  use oi_kit_agent::final_output::FINAL_OUTPUT_TOOL_NAME;
  
-@@ -1643,6 +1647,59 @@
+@@ -1715,6 +1719,59 @@ async fn a_skill_loaded_by_slash_command_registers_its_frontmatter_hooks() -> Re
+     Ok(())
  }
  
- #[tokio::test]
++#[tokio::test]
 +async fn session_resume_hook_context_is_skipped_until_tool_confirmation_is_answered() -> Result<()>
 +{
 +    let session_start = HookTestEnv::new(
@@ -101,14 +104,14 @@ diff --git a/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs b/cr
 +    Ok(())
 +}
 +
-+#[tokio::test]
+ #[tokio::test]
  async fn session_start_hook_reports_startup_trigger() -> Result<()> {
      let env = HookTestEnv::new("SessionStart", RECORD_AND_ALLOW_SCRIPT);
-     let (pipeline, api) = test_pipeline().await?;
 diff --git a/crates/oi-kit-provider-types/src/formats/openai.rs b/crates/oi-kit-provider-types/src/formats/openai.rs
+index c3183ce..cea32f4 100644
 --- a/crates/oi-kit-provider-types/src/formats/openai.rs
 +++ b/crates/oi-kit-provider-types/src/formats/openai.rs
-@@ -23,7 +23,7 @@
+@@ -23,7 +23,7 @@ use rmcp::model::{object, CallToolRequestParams, ContentBlock, ErrorCode, ErrorD
  use serde::{Deserialize, Serialize};
  use serde_json::{json, Value};
  use std::borrow::Cow;
@@ -117,7 +120,7 @@ diff --git a/crates/oi-kit-provider-types/src/formats/openai.rs b/crates/oi-kit-
  use std::sync::OnceLock;
  
  type ToolCallData = HashMap<
-@@ -573,6 +573,7 @@
+@@ -574,6 +574,7 @@ pub fn format_messages_with_options(
          }
      }
  
@@ -125,13 +128,10 @@ diff --git a/crates/oi-kit-provider-types/src/formats/openai.rs b/crates/oi-kit-
      merge_split_tool_call_messages(&mut messages_spec, &mut tool_image_messages);
  
      if let Some(format) = options.thinking_preservation_format {
-@@ -608,6 +609,82 @@
-             Value::Array(blocks) => blocks.insert(0, json!({"type": "text", "text": prefix})),
-             content => *content = json!(prefix.trim_end()),
-         }
-+    }
-+}
-+
+@@ -612,6 +613,82 @@ fn inline_reasoning_content(messages: &mut [Value], format: ThinkingPreservation
+     }
+ }
+ 
 +/// Strict OpenAI-compatible providers reject a request when a user message sits
 +/// between an assistant `tool_calls` message and its tool results. Move such
 +/// sandwiched user messages after the results that answer that assistant turn.
@@ -205,13 +205,17 @@ diff --git a/crates/oi-kit-provider-types/src/formats/openai.rs b/crates/oi-kit-
 +            }
 +        }
 +        i += 1;
++    }
++}
++
+ /// The agent splits a single assistant response with N tool_calls into N
+ /// interleaved `asst(TC)/tool` pairs, cloning `reasoning_content` onto each.
+ /// This function merges them back into one assistant message with all tool_calls,
+@@ -2861,6 +2938,69 @@ mod tests {
+         assert_eq!(spec[3]["tool_call_id"], "call_c");
      }
- }
  
-@@ -2857,6 +2934,69 @@
-     }
- 
-     #[test]
++    #[test]
 +    fn test_sandwiched_user_message_is_moved_after_tool_results() {
 +        let messages = vec![
 +            Message::assistant()
@@ -274,7 +278,6 @@ diff --git a/crates/oi-kit-provider-types/src/formats/openai.rs b/crates/oi-kit-
 +        assert_eq!(spec[2]["content"], "next question");
 +    }
 +
-+    #[test]
+     #[test]
      fn test_format_messages_with_text_and_image_preserves_order() {
          // Text before image: order should be [text, image]
-         let msg_text_first = Message::user()

@@ -1,5 +1,5 @@
 diff --git a/crates/goose/src/acp/server.rs b/crates/goose/src/acp/server.rs
-index efafcc0..b63b6b0 100644
+index f2036c0..1075008 100644
 --- a/crates/goose/src/acp/server.rs
 +++ b/crates/goose/src/acp/server.rs
 @@ -1582,6 +1582,15 @@ impl AcpConnection {
@@ -18,7 +18,7 @@ index efafcc0..b63b6b0 100644
          cx.send_request(permission_request)
              .on_receiving_result(move |result| async move {
                  let permission = match result {
-@@ -2623,6 +2632,9 @@ impl AcpConnection {
+@@ -2625,6 +2634,9 @@ impl AcpConnection {
          &self,
          session_id: &str,
      ) -> Result<CloseSessionResponse, agent_client_protocol::Error> {
@@ -43,7 +43,7 @@ index 08e215a..f76971f 100644
              .session_manager
              .delete_session(&session_id)
 diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
-index c11f81d..b4b9860 100644
+index c9e28a2..27e8e1d 100644
 --- a/crates/goose/src/agents/services.rs
 +++ b/crates/goose/src/agents/services.rs
 @@ -349,6 +349,166 @@ pub struct StateMachineServices {
@@ -562,7 +562,7 @@ index 343cd80..745f5a3 100644
 +    Ok(())
 +}
 diff --git a/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs b/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
-index 7a9b341..a124528 100644
+index e876121..e0beb99 100644
 --- a/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
 +++ b/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
 @@ -17,13 +17,24 @@ pub(in crate::agents::state_machine) struct HookTestEnv {
@@ -591,7 +591,7 @@ index 7a9b341..a124528 100644
              ),
          )
          .unwrap();
-@@ -1363,3 +1374,97 @@ async fn a_call_that_finished_before_stop_still_gets_its_post_hook() -> Result<(
+@@ -1436,3 +1447,97 @@ async fn a_call_that_finished_before_stop_still_gets_its_post_hook() -> Result<(
      assert_eq!(posts[0]["tool_call_id"], "call_add");
      Ok(())
  }
@@ -736,7 +736,7 @@ index d68d6e9..33b7def 100644
  
      Ok(())
 diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
-index 2eaef88..9b5df22 100644
+index 0b701ed..11370e3 100644
 --- a/crates/goose/src/agents/state_machine/tool_hooks.rs
 +++ b/crates/goose/src/agents/state_machine/tool_hooks.rs
 @@ -22,6 +22,19 @@ struct SnapshotMcpExecutor {
@@ -967,10 +967,10 @@ index 2eaef88..9b5df22 100644
  ) -> HookEvent {
      let hook_manager = &hook_manager.for_project(Path::new(working_dir));
      let event = match result {
-@@ -387,9 +506,24 @@ async fn emit_post_tool_use(
-             .with_tool(tool_name.to_string(), tool_input.cloned())
-             .with_tool_call_id(tool_call_id)
-             .with_working_dir(working_dir.to_string());
+@@ -395,9 +514,24 @@ async fn emit_post_tool_use(
+         if event == HookEvent::PostToolUseFailure {
+             context = context.with_error(failure_message(result));
+         }
 -        hook_manager
 -            .emit_with_executor(event, context, executor)
 +        let services = executor.services();
@@ -1104,7 +1104,7 @@ index 1bc40a5..c6b4bf0 100644
  
      pub fn scope_id(&self) -> &str {
 diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
-index 6eb18f1..9abe596 100644
+index bf2218f..7319e3c 100644
 --- a/crates/goose/src/hooks/mod.rs
 +++ b/crates/goose/src/hooks/mod.rs
 @@ -60,6 +60,10 @@ pub enum HookEvent {
@@ -1344,7 +1344,7 @@ index 6eb18f1..9abe596 100644
      pub session_id: String,
      pub matcher_context: Option<String>,
      /// Stable identifier for one tool call, the same value goose records as
-@@ -351,6 +454,12 @@ pub struct HookContext {
+@@ -354,6 +457,12 @@ pub struct HookContext {
      pub last_assistant_message: Option<String>,
      #[serde(skip_serializing_if = "Option::is_none")]
      pub working_dir: Option<String>,
@@ -1357,7 +1357,7 @@ index 6eb18f1..9abe596 100644
      /// `PreToolUseResult` only: "allow" or "deny". There is no third value.
      #[serde(skip_serializing_if = "Option::is_none")]
      pub decision: Option<String>,
-@@ -370,6 +479,7 @@ impl HookContext {
+@@ -373,6 +482,7 @@ impl HookContext {
      pub fn new(event: HookEvent, session_id: impl Into<String>) -> Self {
          Self {
              event: event.to_string(),
@@ -1365,7 +1365,7 @@ index 6eb18f1..9abe596 100644
              session_id: session_id.into(),
              matcher_context: None,
              tool_call_id: None,
-@@ -379,6 +489,8 @@ impl HookContext {
+@@ -383,6 +493,8 @@ impl HookContext {
              message: None,
              last_assistant_message: None,
              working_dir: None,
@@ -1374,7 +1374,7 @@ index 6eb18f1..9abe596 100644
              decision: None,
              policy_evaluated: None,
              blocked_by: None,
-@@ -415,7 +527,14 @@ impl HookContext {
+@@ -424,7 +536,14 @@ impl HookContext {
      }
  
      pub fn with_working_dir(mut self, dir: impl Into<String>) -> Self {
@@ -1390,7 +1390,7 @@ index 6eb18f1..9abe596 100644
          self
      }
  
-@@ -482,6 +601,9 @@ pub(crate) struct HookChainOutcome {
+@@ -491,6 +610,9 @@ pub(crate) struct HookChainOutcome {
      pub decision: HookDecision,
      pub policy_evaluated: bool,
      pub cause: Option<HookOutcomeCause>,
@@ -1400,7 +1400,7 @@ index 6eb18f1..9abe596 100644
  }
  
  impl HookChainOutcome {
-@@ -490,6 +612,7 @@ impl HookChainOutcome {
+@@ -499,6 +621,7 @@ impl HookChainOutcome {
              decision: HookDecision::Allow,
              policy_evaluated,
              cause: None,
@@ -1408,7 +1408,7 @@ index 6eb18f1..9abe596 100644
          }
      }
  
-@@ -516,7 +639,7 @@ impl HookChainOutcome {
+@@ -525,7 +648,7 @@ impl HookChainOutcome {
      }
  }
  
@@ -1417,7 +1417,7 @@ index 6eb18f1..9abe596 100644
  #[async_trait::async_trait]
  pub trait HookMcpExecutor: Send + Sync {
      async fn call_mcp_tool(
-@@ -525,6 +648,30 @@ pub trait HookMcpExecutor: Send + Sync {
+@@ -534,6 +657,30 @@ pub trait HookMcpExecutor: Send + Sync {
          tool: &str,
          arguments: Value,
      ) -> anyhow::Result<String>;
@@ -1448,7 +1448,7 @@ index 6eb18f1..9abe596 100644
  }
  
  pub(crate) struct HookDenial {
-@@ -572,7 +719,14 @@ impl HookManager {
+@@ -581,7 +728,14 @@ impl HookManager {
  
          let mut rules = (*self.rules).clone();
          for (event, loaded) in project_rules {
@@ -1464,7 +1464,7 @@ index 6eb18f1..9abe596 100644
          }
          HookManager {
              rules: Arc::new(rules),
-@@ -636,6 +790,7 @@ impl HookManager {
+@@ -645,6 +799,7 @@ impl HookManager {
          payload: &str,
          executor: Option<&dyn HookMcpExecutor>,
      ) -> Result<HookRun> {
@@ -1472,7 +1472,7 @@ index 6eb18f1..9abe596 100644
          let span = tracing::info_span!(
              target: "goose::hooks",
              "execute_hook",
-@@ -649,11 +804,13 @@ impl HookManager {
+@@ -658,11 +813,13 @@ impl HookManager {
              match action {
                  LoadedAction::Command {
                      command,
@@ -1486,7 +1486,7 @@ index 6eb18f1..9abe596 100644
                      args,
                      &rule.plugin_root,
                      rule.project_dir.as_deref(),
-@@ -680,6 +837,34 @@ impl HookManager {
+@@ -689,6 +846,34 @@ impl HookManager {
                      };
                      Box::pin(run_mcp_hook(executor, server, tool, arguments, *timeout))
                  }
@@ -1521,7 +1521,7 @@ index 6eb18f1..9abe596 100644
              };
          let result = future.instrument(span.clone()).await;
          match &result {
-@@ -780,7 +965,7 @@ impl HookManager {
+@@ -789,7 +974,7 @@ impl HookManager {
                  if !action_condition_matches(action, payload) {
                      continue;
                  }
@@ -1530,7 +1530,7 @@ index 6eb18f1..9abe596 100644
                      debug!(
                          plugin = %rule.plugin_name,
                          event = %event,
-@@ -789,25 +974,32 @@ impl HookManager {
+@@ -798,25 +983,32 @@ impl HookManager {
                      );
                      continue;
                  }
@@ -1566,7 +1566,7 @@ index 6eb18f1..9abe596 100644
                              Ok(_) => {}
                              Err(err) => warn!(
                                  plugin = %rule.plugin_name,
-@@ -899,10 +1091,10 @@ impl HookManager {
+@@ -908,10 +1100,10 @@ impl HookManager {
                  if !action_condition_matches(action, &payload) {
                      continue;
                  }
@@ -1579,7 +1579,7 @@ index 6eb18f1..9abe596 100644
                      let manager = self.clone();
                      let rule = rule.clone();
                      let action = action.clone();
-@@ -1006,14 +1198,29 @@ impl HookManager {
+@@ -1015,14 +1207,29 @@ impl HookManager {
  
          let mut policy_evaluated = false;
          let mut failed = false;
@@ -1610,7 +1610,7 @@ index 6eb18f1..9abe596 100644
              let label = action.label();
              let on_failure = action.on_failure();
              let (verdict, evaluated, already_logged) = match self
-@@ -1021,6 +1228,11 @@ impl HookManager {
+@@ -1030,6 +1237,11 @@ impl HookManager {
                  .await
              {
                  Ok(run) => {
@@ -1622,7 +1622,7 @@ index 6eb18f1..9abe596 100644
                      let verdict = classify_run(&run);
                      let evaluated =
                          run.success || matches!(verdict, HookVerdict::PolicyDeny { .. });
-@@ -1075,6 +1287,7 @@ impl HookManager {
+@@ -1084,6 +1296,7 @@ impl HookManager {
                          },
                          policy_evaluated,
                          cause: Some(cause),
@@ -1630,7 +1630,7 @@ index 6eb18f1..9abe596 100644
                      };
                  }
              }
-@@ -1084,6 +1297,7 @@ impl HookManager {
+@@ -1093,6 +1306,7 @@ impl HookManager {
              decision: HookDecision::Allow,
              policy_evaluated,
              cause: failed.then_some(HookOutcomeCause::HookFailure),
@@ -1638,7 +1638,7 @@ index 6eb18f1..9abe596 100644
          }
      }
  
-@@ -1120,15 +1334,51 @@ fn serialization_failure_outcome(
+@@ -1129,15 +1343,51 @@ fn serialization_failure_outcome(
              },
              policy_evaluated: false,
              cause: Some(HookOutcomeCause::HookFailure),
@@ -1690,7 +1690,7 @@ index 6eb18f1..9abe596 100644
  #[derive(Debug)]
  struct HookRun {
      stdout: Vec<u8>,
-@@ -1177,6 +1427,36 @@ fn apply_verdict(verdict: HookVerdict, on_failure: OnFailure, event: HookEvent)
+@@ -1186,6 +1436,36 @@ fn apply_verdict(verdict: HookVerdict, on_failure: OnFailure, event: HookEvent)
      }
  }
  
@@ -1727,7 +1727,7 @@ index 6eb18f1..9abe596 100644
  fn extract_banner(stdout: &str) -> Option<String> {
      if !stdout.starts_with('{') {
          return None;
-@@ -1212,10 +1492,22 @@ fn classify_output(output: &HookRun) -> HookVerdict {
+@@ -1221,10 +1501,22 @@ fn classify_output(output: &HookRun) -> HookVerdict {
          };
      }
  
@@ -1750,7 +1750,7 @@ index 6eb18f1..9abe596 100644
      }
  
      let Ok(stdout) = std::str::from_utf8(&output.stdout) else {
-@@ -1228,11 +1520,45 @@ fn classify_output(output: &HookRun) -> HookVerdict {
+@@ -1237,11 +1529,45 @@ fn classify_output(output: &HookRun) -> HookVerdict {
          .starts_with('{')
          .then(|| serde_json::from_str::<Resp>(trimmed).ok())
          .flatten();
@@ -1799,7 +1799,7 @@ index 6eb18f1..9abe596 100644
      if decision.as_deref() == Some("block") {
          return HookVerdict::PolicyDeny {
              reason: non_empty(reason.unwrap_or_default()),
-@@ -1267,6 +1593,8 @@ fn load_hooks_file(
+@@ -1276,6 +1602,8 @@ fn load_hooks_file(
  
  /// Claude Code command hooks default to a 600s timeout.
  const CLAUDE_HOOK_TIMEOUT_SECS: u64 = 600;
@@ -1808,7 +1808,7 @@ index 6eb18f1..9abe596 100644
  
  const CLAUDE_TOOL_ALIASES: &[(&str, &str)] = &[
      ("Bash", "developer__shell|shell"),
-@@ -1302,7 +1630,7 @@ fn claude_matcher(pattern: &str) -> Option<String> {
+@@ -1311,7 +1639,7 @@ fn claude_matcher(pattern: &str) -> Option<String> {
  
      let simple = names.iter().all(|name| {
          name.chars()
@@ -1817,7 +1817,7 @@ index 6eb18f1..9abe596 100644
      });
      if !simple {
          return Some(pattern.to_string());
-@@ -1310,7 +1638,12 @@ fn claude_matcher(pattern: &str) -> Option<String> {
+@@ -1319,7 +1647,12 @@ fn claude_matcher(pattern: &str) -> Option<String> {
  
      let mapped: Vec<&str> = names
          .iter()
@@ -1831,7 +1831,7 @@ index 6eb18f1..9abe596 100644
          .collect();
      Some(format!("^(?:{})$", mapped.join("|")))
  }
-@@ -1473,15 +1806,24 @@ fn expand_env_vars(value: &str) -> String {
+@@ -1482,15 +1815,24 @@ fn expand_env_vars(value: &str) -> String {
          .into_owned()
  }
  
@@ -1858,7 +1858,7 @@ index 6eb18f1..9abe596 100644
      }
  }
  
-@@ -1518,6 +1860,17 @@ fn load_claude_hooks(project_root: Option<&Path>) -> HashMap<HookEvent, Vec<Load
+@@ -1527,6 +1869,17 @@ fn load_claude_hooks(project_root: Option<&Path>) -> HashMap<HookEvent, Vec<Load
      load_claude_hook_paths(claude_settings_paths(project_root))
  }
  
@@ -1876,7 +1876,7 @@ index 6eb18f1..9abe596 100644
  fn load_project_claude_hooks(root: &Path) -> HashMap<HookEvent, Vec<LoadedRule>> {
      load_claude_hook_paths(claude_project_settings_paths(root))
  }
-@@ -1575,7 +1928,11 @@ fn load_hooks_file_with(
+@@ -1584,7 +1937,11 @@ fn load_hooks_file_with(
              let mut selected = Vec::new();
              for raw_action in raw.hooks {
                  match select_action(&raw_action, source_name, path)? {
@@ -1889,7 +1889,7 @@ index 6eb18f1..9abe596 100644
                          selected.push(raw_action);
                      }
                      ActionSelection::Ignored => {}
-@@ -1607,6 +1964,41 @@ fn load_hooks_file_with(
+@@ -1616,6 +1973,41 @@ fn load_hooks_file_with(
              let mut actions = Vec::new();
              for raw_action in selected {
                  let kind = raw_action.get("type").and_then(Value::as_str);
@@ -1931,7 +1931,7 @@ index 6eb18f1..9abe596 100644
                  if kind == Some("mcp_tool") {
                      let action: RawMcpAction = serde_json::from_value(raw_action)
                          .with_context(|| format!("reading hook action in {}", path.display()))?;
-@@ -1680,12 +2072,15 @@ fn load_hooks_file_with(
+@@ -1689,12 +2081,15 @@ fn load_hooks_file_with(
                  } else {
                      action.args
                  };
@@ -1947,7 +1947,7 @@ index 6eb18f1..9abe596 100644
                      condition: load_condition(action.condition, root, claude_matcher_semantics),
                  });
              }
-@@ -1694,12 +2089,14 @@ fn load_hooks_file_with(
+@@ -1703,12 +2098,14 @@ fn load_hooks_file_with(
                  continue;
              }
  
@@ -1962,7 +1962,7 @@ index 6eb18f1..9abe596 100644
              });
          }
      }
-@@ -1709,6 +2106,7 @@ fn load_hooks_file_with(
+@@ -1718,6 +2115,7 @@ fn load_hooks_file_with(
  
  async fn run_command_hook(
      raw_command: &str,
@@ -1970,7 +1970,7 @@ index 6eb18f1..9abe596 100644
      args: &[String],
      plugin_root: &Path,
      project_dir: Option<&Path>,
-@@ -1717,7 +2115,7 @@ async fn run_command_hook(
+@@ -1726,7 +2124,7 @@ async fn run_command_hook(
  ) -> Result<HookRun> {
      match tokio::time::timeout(
          timeout,
@@ -1979,7 +1979,7 @@ index 6eb18f1..9abe596 100644
      )
      .await
      {
-@@ -1728,6 +2126,7 @@ async fn run_command_hook(
+@@ -1737,6 +2135,7 @@ async fn run_command_hook(
  
  async fn run_command_hook_inner(
      raw_command: &str,
@@ -1987,7 +1987,7 @@ index 6eb18f1..9abe596 100644
      args: &[String],
      plugin_root: &Path,
      project_dir: Option<&Path>,
-@@ -1735,7 +2134,7 @@ async fn run_command_hook_inner(
+@@ -1744,7 +2143,7 @@ async fn run_command_hook_inner(
  ) -> Result<HookRun> {
      let command = expand_plugin_root(raw_command, plugin_root);
      let mut process = if args.is_empty() {
@@ -1996,7 +1996,7 @@ index 6eb18f1..9abe596 100644
      } else {
          let mut process = Command::new(&command);
          process.args(args);
-@@ -1879,32 +2278,199 @@ async fn run_mcp_hook(
+@@ -1893,32 +2292,199 @@ async fn run_mcp_hook(
      }
  }
  
@@ -2213,7 +2213,7 @@ index 6eb18f1..9abe596 100644
          }
      }
  
-@@ -1958,7 +2524,7 @@ pub(crate) async fn flatpak_hook_command(
+@@ -1971,7 +2537,7 @@ pub(crate) async fn flatpak_hook_command(
  }
  
  fn expand_plugin_root(command: &str, plugin_root: &Path) -> String {
@@ -2222,7 +2222,7 @@ index 6eb18f1..9abe596 100644
  }
  
  #[cfg(test)]
-@@ -2608,6 +3174,7 @@ mod tests {
+@@ -2642,6 +3208,7 @@ mod tests {
      fn denial_wording_separates_policy_from_failure() {
          let deny = |cause: HookOutcomeCause, reason: &str| {
              HookChainOutcome {
@@ -2230,7 +2230,7 @@ index 6eb18f1..9abe596 100644
                  decision: HookDecision::Deny {
                      reason: reason.to_string(),
                      plugin: "guard".to_string(),
-@@ -2680,6 +3247,7 @@ mod tests {
+@@ -2714,6 +3281,7 @@ mod tests {
          );
  
          let deny = payload(&HookChainOutcome {
@@ -2238,7 +2238,7 @@ index 6eb18f1..9abe596 100644
              decision: HookDecision::Deny {
                  reason: "blocked by test policy".to_string(),
                  plugin: "test-plugin".to_string(),
-@@ -2693,6 +3261,7 @@ mod tests {
+@@ -2727,6 +3295,7 @@ mod tests {
          assert_eq!(deny["cause"], "policy_denial");
  
          let failed_open = payload(&HookChainOutcome {
@@ -2246,7 +2246,7 @@ index 6eb18f1..9abe596 100644
              decision: HookDecision::Allow,
              policy_evaluated: false,
              cause: Some(HookOutcomeCause::HookFailure),
-@@ -2701,6 +3270,7 @@ mod tests {
+@@ -2735,6 +3304,7 @@ mod tests {
          assert_eq!(failed_open["cause"], "hook_failure");
  
          let failed_closed = payload(&HookChainOutcome {
@@ -2254,7 +2254,7 @@ index 6eb18f1..9abe596 100644
              decision: HookDecision::Deny {
                  reason: "the hook exited with status 3 and no usable decision".to_string(),
                  plugin: "test-plugin".to_string(),
-@@ -3234,40 +3804,375 @@ mod tests {
+@@ -3267,40 +3837,375 @@ mod tests {
      }
  
      #[tokio::test]
@@ -2652,7 +2652,7 @@ index 6eb18f1..9abe596 100644
  
          let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
          let port = listener.local_addr().unwrap().port();
-@@ -3407,6 +4312,103 @@ mod tests {
+@@ -3440,6 +4345,103 @@ mod tests {
              .is_match("developer__write"));
      }
  
@@ -2756,7 +2756,7 @@ index 6eb18f1..9abe596 100644
      #[cfg(windows)]
      #[tokio::test]
      async fn hook_command_creates_a_file() {
-@@ -3416,6 +4418,7 @@ mod tests {
+@@ -3449,6 +4451,7 @@ mod tests {
  
          let run = run_command_hook(
              &command,
@@ -2764,7 +2764,7 @@ index 6eb18f1..9abe596 100644
              &[],
              tmp.path(),
              None,
-@@ -3551,13 +4554,15 @@ mod tests {
+@@ -3584,13 +4587,15 @@ mod tests {
              )
              .await;
  
@@ -2783,7 +2783,7 @@ index 6eb18f1..9abe596 100644
      }
  
      #[cfg(windows)]
-@@ -3582,6 +4587,23 @@ mod tests {
+@@ -3615,6 +4620,23 @@ mod tests {
          assert!(project.join("hook-marker.txt").exists());
      }
  
@@ -2807,7 +2807,7 @@ index 6eb18f1..9abe596 100644
      #[test]
      fn ignores_unknown_claude_hook_events() {
          let tmp = tempfile::tempdir().unwrap();
-@@ -3589,7 +4611,7 @@ mod tests {
+@@ -3622,7 +4644,7 @@ mod tests {
          write_claude_settings(
              &project,
              "settings.json",

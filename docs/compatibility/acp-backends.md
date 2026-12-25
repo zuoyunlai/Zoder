@@ -3,7 +3,7 @@
 - 代码核实日期：2026-12-09
 - 手工核实：2026-12-10 在本机跑了一轮 `goose acp`（stdio）与 `goose serve`（WS）的 ACP 序列，被测版本 **goose 1.61.1**（PATH 安装的发行版，不是 `.build/goose` 的 v1.62.0，也不是 §5 的规划版本）；结论回填在 §1、§2、§4、§8、§9。同日 21:30–21:33（本机时间）又按 §5 的预设命令逐条跑了四个内置适配器：goose 与 Claude Code 跑通 `initialize` → `session/new` → `session/prompt`，Codex 只到 `initialize`（`session/new` 被拒），Gemini CLI 未安装、只记到启动失败；记录见 §5 与 §8.1
 - 代码核实：`feat/external-backend` 分支，提交 `de9959d` 为止的 T001–T022 与 T028–T033（T032、T033 为文档提交）；T023（文档）、T024（e2e）见各节，T025–T027 为实测，T033 的四个预设手工运行见 §5 与 §8.1，T034–T035 未做；引用 Zoder 自身代码时只给文件与符号，不给行号（行号会漂移）。合并 `origin/main`（`0b53e27`）后，§3.1 与 §4 的分桶/读取方结论已逐条复验，无变化。
-- 上游基线：goose `v1.63.0`（tag `v1.63.0`，commit `b36eb94`，2026-12-24 由 `v1.62.0` 升级，见 `patches/goose/README.md`；本地 `.build/goose` 不提交）。上文的 1.61.1 实测与 §5 的预设兼容记录保留为历史取证，本次升级未重新实测外部 PATH goose。
+- 上游基线：goose `v1.64.0`（tag `v1.64.0`，commit `360f14ee`，2026-12-26 由 `v1.63.0` 升级，见 `patches/goose/README.md`；本地 `.build/goose` 不提交）。上文的 1.61.1 实测与 §5 的预设兼容记录保留为历史取证，本次升级未重新实测外部 PATH goose。
 - ACP SDK：`@agentclientprotocol/sdk` 1.5.0（`ui/package.json`），其常量 `PROTOCOL_VERSION = 1`
 - 许可证：Apache-2.0（见 `licenses/goose-LICENSE` 与 `THIRD_PARTY_NOTICES.md`）
 - 适用规格：`docs/specs/external-backend/`、`docs/specs/remote-workspace/`
@@ -48,7 +48,7 @@ Zoder 侧对这些形态的约束（读代码得出，与上面的 1.61.1 实测
   - `mcpCapabilities: { "http": true, "sse": false }`；
   - `sessionCapabilities: { "list": {}, "delete": {}, "close": {} }`，三项都是空对象。其中“关闭”（`session/close`）是 goose 自己声明的能力，Zoder 从不发送该方法（`ui/src` 里没有 `closeSession`），它不参与任何门禁；
   - `auth: {}`，`_meta.goose: { "recipeParameterScopes": {}, "localInference": {} }`；应答里没有 elicitation、plan 之类的其他能力字段。
-  - （2026-12-25 增补，内置 goose v1.63.0 + `0078-deep-contract-handshake` 补丁）`_meta.zoder.deepContract = { "version": "1.0.0", "capabilities": ["workspace-trust", "command-policy", "secret-hygiene", "claude-hooks", "skill-agent-semantics", "acp-extensions", "model-reliability"] }`；清单以 `ui/src/backendContract.json` 为单一事实来源，`scripts/check-backend-contract.mjs` 校验握手补丁与清单一致。未声明该字段的后端在保护矩阵中最多显示“桥层部分 / 不可用”，不显示“完整”。
+  - （2026-12-25 增补，内置 goose v1.64.0 + `0078-deep-contract-handshake` 补丁）`_meta.zoder.deepContract = { "version": "1.0.0", "capabilities": ["workspace-trust", "command-policy", "secret-hygiene", "claude-hooks", "skill-agent-semantics", "acp-extensions", "model-reliability"] }`；清单以 `ui/src/backendContract.json` 为单一事实来源，`scripts/check-backend-contract.mjs` 校验握手补丁与清单一致。未声明该字段的后端在保护矩阵中最多显示“桥层部分 / 不可用”，不显示“完整”。
 - `authMethods`：单条 `` { "id": "goose-provider", "name": "Configure Provider", "description": "Run `goose configure` to set up your AI provider and API key" } ``。它是说明性的，Zoder 不使用它做弹窗认证。
 
 `session/new`（`{ cwd, mcpServers: [] }`）返回 `sessionId`、`modes` 与 `configOptions`：

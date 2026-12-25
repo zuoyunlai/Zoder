@@ -90,7 +90,7 @@ index 53e8a8d..b740cce 100644
              HookDecision::Deny { reason, plugin } => (reason, plugin),
          };
 diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
-index a61e368..2eaef88 100644
+index d96c79c..0b701ed 100644
 --- a/crates/goose/src/agents/state_machine/tool_hooks.rs
 +++ b/crates/goose/src/agents/state_machine/tool_hooks.rs
 @@ -9,10 +9,65 @@ use crate::agents::state_machine::ops_toolcalling::{advertised_working_dir, tool
@@ -343,10 +343,10 @@ index a61e368..2eaef88 100644
      let event = match result {
          Ok(result) if result.is_error != Some(true) => HookEvent::PostToolUse,
          _ => HookEvent::PostToolUseFailure,
-@@ -304,7 +387,9 @@ async fn emit_post_tool_use(
-             .with_tool(tool_name.to_string(), tool_input.cloned())
-             .with_tool_call_id(tool_call_id)
-             .with_working_dir(working_dir.to_string());
+@@ -312,7 +395,9 @@ async fn emit_post_tool_use(
+         if event == HookEvent::PostToolUseFailure {
+             context = context.with_error(failure_message(result));
+         }
 -        hook_manager.emit(event, context).await;
 +        hook_manager
 +            .emit_with_executor(event, context, executor)
@@ -354,7 +354,7 @@ index a61e368..2eaef88 100644
      }
      event
  }
-@@ -337,6 +422,7 @@ fn string_argument(input: &serde_json::Value, keys: &[&str]) -> Option<String> {
+@@ -357,6 +442,7 @@ fn string_argument(input: &serde_json::Value, keys: &[&str]) -> Option<String> {
      })
  }
  
@@ -362,7 +362,7 @@ index a61e368..2eaef88 100644
  async fn emit_with_matcher(
      hook_manager: &HookManager,
      event: HookEvent,
-@@ -345,7 +431,9 @@ async fn emit_with_matcher(
+@@ -365,7 +451,9 @@ async fn emit_with_matcher(
      matcher: String,
      tool_name: &str,
      tool_input: Option<serde_json::Value>,
@@ -372,7 +372,7 @@ index a61e368..2eaef88 100644
      if !hook_manager.has_hooks(event) {
          return;
      }
-@@ -353,5 +441,7 @@ async fn emit_with_matcher(
+@@ -373,5 +461,7 @@ async fn emit_with_matcher(
          .with_tool(tool_name.to_string(), tool_input)
          .with_working_dir(working_dir.to_string_lossy().to_string());
      context.matcher_context = Some(matcher);
@@ -413,7 +413,7 @@ index 69efa18..1bc40a5 100644
          &self,
          extension: &str,
 diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
-index 08ac9bf..6eb18f1 100644
+index 79ca30f..bf2218f 100644
 --- a/crates/goose/src/hooks/mod.rs
 +++ b/crates/goose/src/hooks/mod.rs
 @@ -128,14 +128,45 @@ struct RawHookRule {
@@ -619,7 +619,7 @@ index 08ac9bf..6eb18f1 100644
      }
  }
  
-@@ -408,6 +516,17 @@ impl HookChainOutcome {
+@@ -417,6 +525,17 @@ impl HookChainOutcome {
      }
  }
  
@@ -637,7 +637,7 @@ index 08ac9bf..6eb18f1 100644
  pub(crate) struct HookDenial {
      pub message: String,
      pub error_type: &'static str,
-@@ -420,10 +539,44 @@ pub struct HookManager {
+@@ -429,10 +548,44 @@ pub struct HookManager {
  }
  
  impl HookManager {
@@ -684,7 +684,7 @@ index 08ac9bf..6eb18f1 100644
      }
  
      #[cfg(test)]
-@@ -479,9 +632,9 @@ impl HookManager {
+@@ -488,9 +641,9 @@ impl HookManager {
          event: HookEvent,
          session_id: &str,
          rule: &LoadedRule,
@@ -696,7 +696,7 @@ index 08ac9bf..6eb18f1 100644
      ) -> Result<HookRun> {
          let span = tracing::info_span!(
              target: "goose::hooks",
-@@ -492,11 +645,45 @@ impl HookManager {
+@@ -501,11 +654,45 @@ impl HookManager {
              "error.type" = tracing::field::Empty,
              session.id = %session_id,
          );
@@ -746,7 +746,7 @@ index 08ac9bf..6eb18f1 100644
                  span.record("error.type", "hook_exit");
              }
              Err(_) => {
-@@ -511,6 +698,17 @@ impl HookManager {
+@@ -520,6 +707,17 @@ impl HookManager {
      /// individual hooks are logged but never propagated — a misbehaving hook
      /// MUST NOT crash the host tool.
      pub async fn emit(&self, event: HookEvent, ctx: HookContext) {
@@ -764,7 +764,7 @@ index 08ac9bf..6eb18f1 100644
          if !self.has_hooks(event) {
              return;
          }
-@@ -526,11 +724,16 @@ impl HookManager {
+@@ -535,11 +733,16 @@ impl HookManager {
              ctx.matcher_context.as_deref(),
              &ctx.session_id,
              &payload,
@@ -782,7 +782,7 @@ index 08ac9bf..6eb18f1 100644
          let event = HookEvent::PreToolUseResult;
          if !self.has_hooks(event) {
              return;
-@@ -547,6 +750,7 @@ impl HookManager {
+@@ -556,6 +759,7 @@ impl HookManager {
              payload.context.matcher_context.as_deref(),
              &payload.context.session_id,
              &json,
@@ -790,7 +790,7 @@ index 08ac9bf..6eb18f1 100644
          )
          .await;
      }
-@@ -557,6 +761,7 @@ impl HookManager {
+@@ -566,6 +770,7 @@ impl HookManager {
          matcher_context: Option<&str>,
          session_id: &str,
          payload: &str,
@@ -798,7 +798,7 @@ index 08ac9bf..6eb18f1 100644
      ) {
          let Some(rules) = self.rules.get(&event) else {
              return;
-@@ -571,26 +776,67 @@ impl HookManager {
+@@ -580,26 +785,67 @@ impl HookManager {
              }
  
              for action in &rule.actions {
@@ -875,7 +875,7 @@ index 08ac9bf..6eb18f1 100644
                              )
                          }
                      });
-@@ -598,7 +844,7 @@ impl HookManager {
+@@ -607,7 +853,7 @@ impl HookManager {
                      warn!(
                          plugin = %rule.plugin_name,
                          event = %event,
@@ -884,7 +884,7 @@ index 08ac9bf..6eb18f1 100644
                          error = %err,
                          "Plugin hook failed",
                      );
-@@ -614,6 +860,16 @@ impl HookManager {
+@@ -623,6 +869,16 @@ impl HookManager {
      /// contribute banner lines. Non-JSON stdout or missing `"banner"` field
      /// is silently ignored (backwards compatible).
      pub async fn emit_collecting_banners(&self, event: HookEvent, ctx: HookContext) -> Vec<String> {
@@ -901,7 +901,7 @@ index 08ac9bf..6eb18f1 100644
          let mut banners = Vec::new();
          let Some(rules) = self.rules.get(&event) else {
              return banners;
-@@ -639,18 +895,38 @@ impl HookManager {
+@@ -648,18 +904,38 @@ impl HookManager {
              }
  
              for action in &rule.actions {
@@ -947,7 +947,7 @@ index 08ac9bf..6eb18f1 100644
                          if let Some(banner) = extract_banner(stdout.trim()) {
                              banners.push(banner);
                          }
-@@ -659,17 +935,17 @@ impl HookManager {
+@@ -668,17 +944,17 @@ impl HookManager {
                          warn!(
                              plugin = %rule.plugin_name,
                              event = %event,
@@ -969,7 +969,7 @@ index 08ac9bf..6eb18f1 100644
                              error = %err,
                              "Plugin hook failed",
                          );
-@@ -685,13 +961,35 @@ impl HookManager {
+@@ -694,13 +970,35 @@ impl HookManager {
      /// and returns the denial. A hook denies by exiting with status code 2
      /// (reason on stderr) or by printing `{"decision":"block","reason":"..."}`
      pub async fn emit_blocking(&self, event: HookEvent, ctx: HookContext) -> HookDecision {
@@ -1006,7 +1006,7 @@ index 08ac9bf..6eb18f1 100644
      ) -> HookChainOutcome {
          let matched = self.matching_actions(event, &ctx);
          if matched.is_empty() {
-@@ -710,26 +1008,29 @@ impl HookManager {
+@@ -719,26 +1017,29 @@ impl HookManager {
          let mut failed = false;
  
          for (rule, action) in matched {
@@ -1045,7 +1045,7 @@ index 08ac9bf..6eb18f1 100644
                          error = %format!("{err:#}"),
                          "Plugin hook could not be executed",
                      );
-@@ -744,14 +1045,14 @@ impl HookManager {
+@@ -753,14 +1054,14 @@ impl HookManager {
              };
              policy_evaluated |= evaluated;
  
@@ -1062,7 +1062,7 @@ index 08ac9bf..6eb18f1 100644
                              reason = %reason,
                              "Plugin hook failed; continuing without it",
                          );
-@@ -762,7 +1063,7 @@ impl HookManager {
+@@ -771,7 +1072,7 @@ impl HookManager {
                      info!(
                          plugin = %rule.plugin_name,
                          event = %event,
@@ -1071,7 +1071,7 @@ index 08ac9bf..6eb18f1 100644
                          cause = cause.as_str(),
                          reason = %reason,
                          "Plugin hook denied tool call",
-@@ -830,7 +1131,10 @@ fn serialization_failure_outcome(
+@@ -839,7 +1140,10 @@ fn serialization_failure_outcome(
  
  #[derive(Debug)]
  struct HookRun {
@@ -1083,7 +1083,7 @@ index 08ac9bf..6eb18f1 100644
      stdin_delivered: bool,
  }
  
-@@ -888,7 +1192,7 @@ fn extract_banner(stdout: &str) -> Option<String> {
+@@ -897,7 +1201,7 @@ fn extract_banner(stdout: &str) -> Option<String> {
  }
  
  fn classify_run(run: &HookRun) -> HookVerdict {
@@ -1092,7 +1092,7 @@ index 08ac9bf..6eb18f1 100644
      if run.stdin_delivered || matches!(verdict, HookVerdict::PolicyDeny { .. }) {
          return verdict;
      }
-@@ -897,11 +1201,11 @@ fn classify_run(run: &HookRun) -> HookVerdict {
+@@ -906,11 +1210,11 @@ fn classify_run(run: &HookRun) -> HookVerdict {
      }
  }
  
@@ -1106,7 +1106,7 @@ index 08ac9bf..6eb18f1 100644
          let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
          return HookVerdict::PolicyDeny {
              reason: non_empty(stderr),
-@@ -934,14 +1238,12 @@ fn classify_output(output: &std::process::Output) -> HookVerdict {
+@@ -943,14 +1247,12 @@ fn classify_output(output: &std::process::Output) -> HookVerdict {
              reason: non_empty(reason.unwrap_or_default()),
          };
      }
@@ -1123,7 +1123,7 @@ index 08ac9bf..6eb18f1 100644
              Some(0) => "the hook exited 0 without an allow or block decision on stdout".to_string(),
              Some(code) => format!("the hook exited with status {code} and no usable decision"),
              None => "the hook was terminated by a signal".to_string(),
-@@ -953,6 +1255,307 @@ fn load_hooks_file(
+@@ -962,6 +1264,307 @@ fn load_hooks_file(
      path: &Path,
      plugin_name: &str,
      plugin_root: &Path,
@@ -1431,7 +1431,7 @@ index 08ac9bf..6eb18f1 100644
  ) -> Result<HashMap<HookEvent, Vec<LoadedRule>>> {
      let text =
          std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-@@ -962,7 +1565,7 @@ fn load_hooks_file(
+@@ -971,7 +1574,7 @@ fn load_hooks_file(
      let mut out: HashMap<HookEvent, Vec<LoadedRule>> = HashMap::new();
      for (event_name, raw_payload) in parsed.hooks {
          let Some(event) = HookEvent::from_name(&event_name) else {
@@ -1440,7 +1440,7 @@ index 08ac9bf..6eb18f1 100644
              continue;
          };
          let raw_rules: Vec<RawHookRule> = serde_json::from_value(raw_payload)
-@@ -971,20 +1574,26 @@ fn load_hooks_file(
+@@ -980,20 +1583,26 @@ fn load_hooks_file(
          for raw in raw_rules {
              let mut selected = Vec::new();
              for raw_action in raw.hooks {
@@ -1475,7 +1475,7 @@ index 08ac9bf..6eb18f1 100644
                              pattern,
                              error = %err,
                              "Invalid hook matcher regex; skipping rule",
-@@ -996,9 +1605,58 @@ fn load_hooks_file(
+@@ -1005,9 +1614,58 @@ fn load_hooks_file(
              };
  
              let mut actions = Vec::new();
@@ -1537,7 +1537,7 @@ index 08ac9bf..6eb18f1 100644
                  let on_failure = if event == HookEvent::PreToolUse {
                      match action.on_failure {
                          None => OnFailure::Allow,
-@@ -1008,10 +1666,27 @@ fn load_hooks_file(
+@@ -1017,10 +1675,27 @@ fn load_hooks_file(
                  } else {
                      OnFailure::Allow
                  };
@@ -1566,7 +1566,7 @@ index 08ac9bf..6eb18f1 100644
                  });
              }
  
-@@ -1020,8 +1695,9 @@ fn load_hooks_file(
+@@ -1029,8 +1704,9 @@ fn load_hooks_file(
              }
  
              out.entry(event).or_default().push(LoadedRule {
@@ -1578,7 +1578,7 @@ index 08ac9bf..6eb18f1 100644
                  matcher,
                  actions,
              });
-@@ -1033,13 +1709,15 @@ fn load_hooks_file(
+@@ -1042,13 +1718,15 @@ fn load_hooks_file(
  
  async fn run_command_hook(
      raw_command: &str,
@@ -1595,7 +1595,7 @@ index 08ac9bf..6eb18f1 100644
      )
      .await
      {
-@@ -1050,11 +1728,26 @@ async fn run_command_hook(
+@@ -1059,11 +1737,26 @@ async fn run_command_hook(
  
  async fn run_command_hook_inner(
      raw_command: &str,
@@ -1623,9 +1623,9 @@ index 08ac9bf..6eb18f1 100644
      process
          .stdin(Stdio::piped())
          .stdout(Stdio::piped())
-@@ -1080,16 +1773,138 @@ async fn run_command_hook_inner(
-         .await
-         .with_context(|| format!("waiting on hook `{command}`"))?;
+@@ -1094,16 +1787,138 @@ async fn run_command_hook_inner(
+     let (stdin_delivered, output) = tokio::join!(deliver, child.wait_with_output());
+     let output = output.with_context(|| format!("waiting on hook `{command}`"))?;
      Ok(HookRun {
 -        output,
 +        stdout: output.stdout,
@@ -1765,7 +1765,7 @@ index 08ac9bf..6eb18f1 100644
          }
      }
  
-@@ -1098,14 +1913,46 @@ async fn hook_command(command: &str, plugin_root: &Path) -> Command {
+@@ -1112,14 +1927,45 @@ async fn hook_command(command: &str, plugin_root: &Path) -> Command {
          .arg("-c")
          .arg(command)
          .env("PLUGIN_ROOT", plugin_root);
@@ -1774,7 +1774,6 @@ index 08ac9bf..6eb18f1 100644
 +    }
      process
  }
- 
 +/// GUI processes on Windows usually have no `sh` on PATH; fall back to
 +/// PowerShell for command hooks instead of failing to spawn.
 +#[cfg(windows)]
@@ -1793,7 +1792,7 @@ index 08ac9bf..6eb18f1 100644
 +            .unwrap_or(false)
 +    })
 +}
-+
+ 
  #[cfg(not(windows))]
 -pub(crate) async fn flatpak_hook_command(command: &str, plugin_root: &Path) -> Command {
 +pub(crate) async fn flatpak_hook_command(
@@ -1813,7 +1812,31 @@ index 08ac9bf..6eb18f1 100644
      process.arg("sh").arg("-c").arg(command);
      process
  }
-@@ -1671,7 +2518,9 @@ mod tests {
+@@ -1139,12 +1985,19 @@ mod tests {
+         let tmp = tempfile::tempdir().unwrap();
+         let payload = "x".repeat(1024 * 1024);
+ 
+-        let hook = run_command_hook("cat", tmp.path(), &payload, Duration::from_secs(10))
+-            .await
+-            .unwrap();
++        let hook = run_command_hook(
++            "cat",
++            &[],
++            tmp.path(),
++            None,
++            &payload,
++            Duration::from_secs(10),
++        )
++        .await
++        .unwrap();
+ 
+         assert!(hook.stdin_delivered);
+-        assert_eq!(hook.output.stdout.len(), payload.len());
++        assert_eq!(hook.stdout.len(), payload.len());
+     }
+ 
+     fn write_plugin(root: &Path, name: &str, hooks_json: &str) -> PathBuf {
+@@ -1699,7 +2552,9 @@ mod tests {
          let rules = &loaded[&HookEvent::PreToolUse];
          assert_eq!(rules.len(), 1);
          assert_eq!(rules[0].actions.len(), 1);
@@ -1824,7 +1847,7 @@ index 08ac9bf..6eb18f1 100644
          command.clone()
      }
  
-@@ -2034,6 +2883,7 @@ mod tests {
+@@ -2062,6 +2917,7 @@ mod tests {
          assert!(!mgr.has_hooks(HookEvent::PostToolUse));
      }
  
@@ -1832,7 +1855,7 @@ index 08ac9bf..6eb18f1 100644
      #[tokio::test]
      async fn emit_runs_command_with_plugin_root_substitution() {
          let tmp = tempfile::tempdir().unwrap();
-@@ -2104,13 +2954,17 @@ mod tests {
+@@ -2132,13 +2988,17 @@ mod tests {
          );
          let _guard = env_lock::lock_env([("PATH", Some(sentinel.as_str()))]);
  
@@ -1856,8 +1879,8 @@ index 08ac9bf..6eb18f1 100644
 +        assert_eq!(String::from_utf8_lossy(&hook.stdout).trim(), sentinel);
  
          let shell = ShellTool::new()
-             .unwrap()
-@@ -2132,8 +2986,8 @@ mod tests {
+             .shell(ShellParams {
+@@ -2159,8 +3019,8 @@ mod tests {
          let tmp = tempfile::tempdir().unwrap();
          let marker = tmp.path().join("ran.txt");
          let hooks = format!(
@@ -1868,7 +1891,7 @@ index 08ac9bf..6eb18f1 100644
          );
          let root = write_plugin(tmp.path(), "p", &hooks);
          let mgr = make_manager(vec![DiscoveredPlugin {
-@@ -2224,4 +3078,522 @@ mod tests {
+@@ -2251,4 +3111,522 @@ mod tests {
  
          assert!(banners.is_empty());
      }
