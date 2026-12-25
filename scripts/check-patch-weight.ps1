@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Report goose patch footprint and internal-layer contacts without modifying files.
 
