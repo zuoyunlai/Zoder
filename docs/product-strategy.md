@@ -24,7 +24,7 @@
 
 1. **工程基础扎实**：审计实测 920 个 Rust 测试（913 通过、7 忽略）、241 个 UI 测试文件 / 2090 个测试、53 个 e2e、presubmit 全绿、33 个规格与持续审计循环。
 2. **差异化被藏起来**：`MultiBackend`、`SharedLibrary`、`ZoderMcp`、`TerminalBackend`、`ExternalBackend`、`RemoteWorkspace` 默认关闭（`apps/desktop/src-tauri/src/features.rs:42` 的 `DEFAULTS`），默认用户看不到多后端与共享资产；v0.4.0 的功能面很宽，但核心差异不是默认路径。
-3. **保护价值集中在 goose**：`patches/goose/` 现有 77 个 `.patch`（审计时 75 个，修订轮新增 0076/0077），全部只作用于内置 goose v1.63.0（2026-12-24 由 v1.62.0 升级，commit `b36eb94`）；外部 ACP 后端与远程工作区不继承工作区信任、命令策略、工具输出脱敏等保护。保护矩阵已如实标注（`ui/src/components/BackendProtectionNotice.tsx`），但差异化安全价值随多后端推广会被削弱，补丁维护成本也在上升。
+3. **保护价值集中在 goose**：`patches/goose/` 现有 52 个 `.patch`（2026-12-25 合并/外移后，2026-12-26 适配 v1.64.0 新增 0079），全部只作用于内置 goose v1.64.0（2026-12-26 由 v1.63.0 升级，commit `360f14ee`）；外部 ACP 后端与远程工作区不继承工作区信任、命令策略、工具输出脱敏等保护。保护矩阵已如实标注（`ui/src/components/BackendProtectionNotice.tsx`），但差异化安全价值随多后端推广会被削弱，补丁维护成本也在上升。
 4. **首次体验有断点**：provider 密钥保存后仍需重启应用才生效（`ui/src/components/settings/ModelSettings.tsx:416`）；没有引导式首次配置；没有 3 分钟示例。
 5. **缺少真实反馈闭环**：质量证据几乎全部来自内部审计；没有本地使用指标、可导出的诊断包或应用内反馈入口；安装包默认未签名，品牌化未完成。
 6. **复杂度风险**：6 个默认关闭开关、51 个补丁（2026-12-25 外移与合并后，原 77 个）、多份并行的规格/计划/审计文档。继续铺新功能面会让产品既重又难被感知。

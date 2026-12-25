@@ -8,7 +8,7 @@
 
 ## 背景
 
-Zoder 的差异化保护（工作区信任、命令策略、工具输出脱敏、密钥代理、hooks 兼容等）目前以 goose 补丁实现，只作用于内置 goose v1.63.0（见 `patches/goose/README.md`）。外部 ACP 后端与远程工作区不继承这些保护；界面的后端保障矩阵已如实说明（`ui/src/components/BackendProtectionNotice.tsx`），但这也意味着：
+Zoder 的差异化保护（工作区信任、命令策略、工具输出脱敏、密钥代理、hooks 兼容等）目前以 goose 补丁实现，只作用于内置 goose v1.64.0（见 `patches/goose/README.md`）。外部 ACP 后端与远程工作区不继承这些保护；界面的后端保障矩阵已如实说明（`ui/src/components/BackendProtectionNotice.tsx`），但这也意味着：
 
 - 差异化安全价值随多后端推广被削弱：用户启用更多后端后，受保护的范围反而变小。
 - 每个补丁都增加升级 goose 的成本。2026-12-24 审计记录为 75 个补丁、新增 15,214 行；修订轮新增 0076/0077 后为 77 个 `.patch`。

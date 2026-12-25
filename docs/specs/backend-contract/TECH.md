@@ -8,7 +8,7 @@
 - 能力判定：`ui/src/backendCapabilities.ts:34` 定义 `CapabilityId`，`:103` 的 `availability()` 计算握手声明与探测结果；`ui/src/state/store.ts:2102` 按 `(backendId, generation)` 记录能力探测。
 - 桥基线：`apps/desktop/src-tauri/src/acp_bridge.rs` 承担审批路由、帧脱敏与方法级审计；`apps/desktop/src-tauri/src/bridge_policy.rs` 对审批请求附加桥策略提示。
 - 保护矩阵：`ui/src/components/BackendProtectionNotice.tsx` 的 `protectionLines` 由 `ui/src/backendContract.json` 与当前后端握手生成三类保护态；`PROTECTION_MATRIX_KINDS` 只保留三个后端种类的显示标签。
-- 深度能力载体：`patches/goose/*.patch` 共 51 个（v1.63.0；2026-12-25 外移与按子系统合并后，含 0078 深度契约握手），分类与重量基线在 `patches/goose/LEDGER.md` 与 `scripts/patch-weight-baseline.json`；`scripts/check-patch-weight.ps1` 统计补丁数、私有进程内增量与内部层触达；`scripts/build-goose.ps1` 按 tag 重置、顺序应用补丁并构建 sidecar。
+- 深度能力载体：`patches/goose/*.patch` 共 52 个（v1.64.0；2026-12-25 外移与按子系统合并后，含 0078 深度契约握手），分类与重量基线在 `patches/goose/LEDGER.md` 与 `scripts/patch-weight-baseline.json`；`scripts/check-patch-weight.ps1` 统计补丁数、私有进程内增量与内部层触达；`scripts/build-goose.ps1` 按 tag 重置、顺序应用补丁并构建 sidecar。
 - 契约清单与映射（2026-12-25 已落地）：`ui/src/backendContract.json`（契约版本 1.0.0、4 个桥基线能力、7 个深度能力）；`ui/src/backendContract.ts` 提供 `readDeepContract` / `deepProtectionState` / `contractSnapshot`；`apps/desktop/src-tauri/src/goose.rs:547` 的内置 sidecar 解析已不做 PATH 裸名回退；`patches/goose/capability-map.json` 覆盖当前 51 个补丁；`scripts/check-backend-contract.mjs` 校验清单、0078 握手与归属表一致并接入 presubmit。
 - 交付：sidecar 由 `scripts/build-goose.ps1` 生成到 `apps/desktop/src-tauri/binaries/zoder-engine-*.exe`，由 Tauri 启动；握手未声明深度契约时由 UI 三态降级（不再展示“完整”），内置 sidecar 缺失时启动报错并给出修复路径。
 - 状态（2026-12-25）：能力清单、0078 握手声明、三态保护矩阵（`BackendProtectionNotice` 与 `CapabilityGuide`）、补丁归属与私有增量预算已落地并有单测/门禁；设置页与“关于”页尚未单独展示契约版本（诊断导出已包含）；安全边界不提供用户关闭开关，能力缺失只做如实降级（FR-009 于 2026-12-25 收敛为宪法 III 兼容的降级语义）。

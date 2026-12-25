@@ -82,7 +82,7 @@ powershell -File scripts/check-patch-compat.ps1 -Pinned
 
 构建脚本会：
 
-1. 把 `.build/goose` 重置到 tag `v1.63.0`；
+1. 把 `.build/goose` 重置到 tag `v1.64.0`；
 2. 按文件名顺序应用 `patches/goose/*.patch`；
 3. 用固定 features 构建；
 4. 用临时文件 + 原子替换更新 `apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe`。

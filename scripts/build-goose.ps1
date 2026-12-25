@@ -12,9 +12,9 @@ if ($SkipBuild -and -not $SkipCopy) {
 }
 
 $Root = Split-Path -Parent $PSScriptRoot
-$Tag = 'v1.63.0'
+$Tag = 'v1.64.0'
 # Pin the upstream commit; the tag is documentation and is cross-checked below.
-$Commit = 'b36eb94b2627949b741a07834646bb6b41717061'
+$Commit = '360f14ee4502bc815f57a632632dd516c983e816'
 $Clone = Join-Path $Root '.build\goose'
 $PatchDir = Join-Path $Root 'patches\goose'
 $Target = Join-Path $Root 'apps\desktop\src-tauri\binaries\zoder-engine-x86_64-pc-windows-msvc.exe'

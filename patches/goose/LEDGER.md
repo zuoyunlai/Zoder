@@ -2,7 +2,7 @@
 
 > 2026-12-25：新增 `0078-deep-contract-handshake.patch`；外移 `0005`、`0008`、`0040` 与内容型内置技能 `0054`、`0056`、`0058`、`0059`、`0064`；并按子系统把 19 个私有补丁合并为 5 个（见文末「按子系统合并治理」）。当前共 **51 个**补丁文件；能力归属与私有增量预算以文末「能力归属与私有增量预算（2026-12-25）」与 `capability-map.json` 为准。下文「77/77 分类」表与逐补丁行是 2026-12-24 基线记录，保留旧编号供追溯。
 
-- 基线：2026-12-24 基线为 `patches/goose/*.patch` 共 **77 个**（0001–0077）；2026-12-25 三批外移并合并后为 **51 个**。全部只作用于内置 goose v1.63.0（commit `b36eb94`，2026-12-24 由 v1.62.0 升级）。
+- 基线：2026-12-24 基线为 `patches/goose/*.patch` 共 **77 个**（0001–0077）；2026-12-25 三批外移并合并后为 **51 个**；2026-12-26 适配 v1.64.0 并新增 0079 后为 **52 个**。当前全部作用于内置 goose v1.64.0（commit `360f14ee`，2026-12-26 由 v1.63.0 升级）。
 - 依据：[ADR 0008](../../docs/adr/0008-acp-bridge-security-baseline.md)、[`docs/product-strategy.md`](../../docs/product-strategy.md)、2026-12-24 审计 §7.3。
 - 分类口径：
   - **A 桥层可统一**：可在 Zoder ACP 桥的消息层为所有后端提供等价或更窄的保护，迁走后补丁可收窄/删除。
@@ -36,7 +36,7 @@
 ## 补丁重量与触达层基线（2026-12-24 实测）
 
 - 统计口径：逐文件解析 `patches/goose/*.patch` 的 `diff --git a/<path>`（纯 unified diff 无该头时回退读 `--- a/<path>`）统计触达路径；新增/删除行按 hunk 状态计数（进入 `@@` 后逐行数 `+`/`-`，跳过 diff 与文件头）。该数字包含测试与补丁行，表示补丁体量，不等同于缺陷数或冲突概率；一个补丁可触及多层，按补丁文件名去重。
-- 总计：**77 个补丁，+15,493 行 / -1,133 行**（v1.63.0 升级后；0052 与 0045 适配使总数较 v1.62.0 基线 +56 / +5，其余补丁未改）。
+- 总计：**52 个补丁，+15,286 行 / -1,078 行**（v1.64.0 升级后；2026-12-25 为 51 个 / +15,264 / -1,062，本次 +22 新增行与 +16 删除行来自重生成上下文与 0079）。
 - 触及层汇总：**11 个触及 `crates/oi-kit-*` 内部**；**25 个触及 `crates/goose/src/agents/state_machine*`**；两者交集 4 个；并集 **32/77 = 41.6%**。
 - 头部体量：新增行最多的前 5 个补丁合计 **6,644 行（占全部 `+` 行 42.9%）**：
   - `0052-workspace-trust.patch`：+2,342 / -268（工作区信任快照与过滤面；进程内保护，不迁桥降级）
@@ -126,7 +126,7 @@
 
 ### B3 第一批候选清单（2026-12-24）
 
-- **优先核实可删除（C 类测试/格式维护，6 个）**：0025、0044、0045、0046、0055、0068。逐项在当前固定 tag `v1.63.0` 与验证过的构建上确认上游是否已吸收；必须重建/全量补丁测试通过才可删，否则保留。
+- **优先核实可删除（C 类测试/格式维护，6 个）**：0025、0044、0045、0046、0055、0068。逐项在当前固定 tag `v1.64.0` 与验证过的构建上确认上游是否已吸收；必须重建/全量补丁测试通过才可删，否则保留。
 - **先原型后收窄（A 类）**：0006、0076（命令策略/审批强化）。按 ADR 0008 先证明桥层等价或更窄可接受路径，再决定是否迁移；0008 已外移（桥层在待审批未答复时保持 sidecar 连接，2026-12-25）；0034、0048 已双轨（桥层显示/转录脱敏 + 模型上下文侧保留），不删保护侧。
 - **先上游后删除（D 类）**：0001、0011、0047、0072、0074。需要用户明确授权后才能开 issue/PR；上游接受并进固定版本前保留本地补丁，不先删。
 - **触 `oi-kit-*` 的 11 个补丁**：0003、0007、0036、0037、0039、0042、0043、0053、0062、0074、0077。优先核实能否由上游公开修复/稳定接口替代；进程内安全修复（0042/0077 等）在等价替代前保留。
@@ -215,3 +215,15 @@
 - **效果**：补丁文件 70 → **51**（−27.1%）；私有进程内 56 → **37**（−33.9%）；私有新增行 15,061 → **15,003**（−58）、删除行 1,041 → **983**（−58，合并消除了中间态重复行）；全部新增行 15,322 → 15,264、删除行 1,120 → 1,062。行为不变（合并后最终树与合并前逐补丁应用结果一致）。
 - **代价**：单个合并文件较大（如 hooks core 约 104 KB），若上游按子特性部分吸收，需要从合并文件里拆回；由于组内成员同属一个能力、预计同进同退，拆回成本可接受。
 - **台账**：`capability-map.json` 已删除 19 个旧键、新增 5 个新键；`scripts/patch-weight-baseline.json`、`patches/goose/README.md` 的「补丁一览」与 `docs/goose/upstream-triage.md` 的对应行已合并（README 仍保留原子特性小节编号便于阅读）；`docs/goose/upstream-triage.md` 里 0016（Windows hook 路径）原为「通用」，随 0013 组并入后该行分类按组首记为灰色，其通用性说明见 README。
+
+### 升级到 v1.64.0（2026-12-26）
+
+- 基线由 v1.63.0（`b36eb94`）升至 v1.64.0（`360f14ee`）。按原顺序对 51 个补丁预检：29 个直接通过、22 个冲突；逐簇适配后 52/52 顺序应用通过。
+- 重生成的 11 个补丁：0001-windows-utf8-shell、0007-provider-reliability、0009-claude-settings-hooks、0013-claude-hooks-core、0026-claude-hooks-compat-fixes、0037-tool-outcome-meta、0041-secret-env-scrub、0047-session-fork-branch、0057-skill-semantics、0074-hook-context-tool-pairing、0077-mcp-env-user-declared。适配点集中在 v1.64 的 hooks/session_hooks 的 executor 与上下文结构、ACP conversion 的 mcpApp/outcome meta、skills/summon 的主体、MCP stdio 的 `make_command` 闭包、`for_session` 工厂等。
+- 新增 `0079-v164-build-fixes.patch`：① 补 v1.64 新增的 `catalog_provider_config` 里 `DeclarativeProviderConfig` 的 3 个 retry 字段初始化（0007 的 retry 字段在 v1.64 新调用点漏配）；② `emit_post_tool_use` 只在 `Ok(tool_result)` 时写 `tool_output`，`Err` 失败调用保持 `tool_output` 为空、只写 `error`（v1.64 新增的 `post_tool_use_failure_carries_the_error_of_a_failed_call` 测试）。
+- 10 个 CRLF 补丁统一改为 LF（LF 检出上的 `git apply` 兼容性）。
+- 重量基线更新：52 个补丁、+15,286 / -1,078；`scripts/patch-weight-baseline.json`、`patches/goose/capability-map.json`（0079 → model-reliability）同步；重量门禁 `-FailOnRegression` 通过。
+- 重建 sidecar：`scripts/build-goose.ps1` exit 0，`zoder-engine-x86_64-pc-windows-msvc.exe --version` = 1.64.0。
+
+- 自动验证（2026-12-26）：scripts/check-patch-compat.ps1 -Pinned -RepoUrl G:/Zoder/.build/goose → 52/52（tag v1.64.0）；	est-goose-patches.ps1 -Full 的目标套件全部通过（hooks_lifecycle 的 45 项、tool/skill/command-policy/permission 等）；全量 goose lib：2317 passed / 2 failed / 81 filtered，2 个失败为 compaction_lifecycle::an_attachment_only_prompt_is_replayed_after_compaction_in_a_tool_loop 与 proactive_and_manual_compaction_continue_with_replaced_usage（Network error），已在干净 v1.64.0 上复现同样失败，属上游基线问题，非补丁引入。
+- 全量 `scripts/presubmit.ps1 -GooseRepoUrl G:/Zoder/.build/goose`（2026-12-26）通过 exit=0（25 步）：Zoder Rust 944 passed / 0 failed / 7 ignored，UI 253 文件 2134 passed，e2e 54 passed，patch compatibility 52/52 @ v1.64.0。

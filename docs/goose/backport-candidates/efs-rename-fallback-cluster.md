@@ -1,7 +1,7 @@
 # EFS / 跨设备 rename 回退簇（0010 + 0033 + 0035 + 0036 + 0038）上游对接草案
 
 - 补丁：`0010-config-save-fallback`（+13/-2）、`0033-permission-save-fallback`（+11/-3）、`0035-command-rule-save-fallback`（+10/-3）、`0036-efs-source-and-cache-fallbacks`（+37/-5）、`0038-plugin-move-efs-fallback`（+29/-10），合计 5 个文件、+100/-23
-- 上游提交（本仓固定基线）：`b36eb94b2627949b741a07834646bb6b41717061`（tag `v1.63.0`）
+- 上游提交（本仓固定基线）：`360f14ee4502bc815f57a632632dd516c983e816`（tag `v1.64.0`）
 - 上游线程：无（2026-12-25 用 `gh` 检索 `EFS rename`、`ERROR_NOT_SAME_DEVICE`、`windows rename file save`、`encrypted file rename` 均无对应 issue/PR）→ **已于 2026-12-25 提交为 [aaif-goose/goose#14534](https://github.com/aaif-goose/goose/issues/14534)（OPEN）**
 - 结论：**可回推，且是当前最干净的普适候选**。同一失败模式在 5 个写入点重复出现，合并成一个上游提案价值最高；不依赖任何 Zoder 专属语义（0035 除外，见下）。
 

@@ -1,7 +1,7 @@
 # 0006 + 0076 命令级权限（command-policy）上游对接草案
 
 - 补丁：`patches/goose/0006-command-policy.patch`（+1517/-3，7 个文件）、`patches/goose/0076-command-policy-hardening.patch`（+211/-7，2 个文件）
-- 上游提交（本仓固定基线）：`b36eb94b2627949b741a07834646bb6b41717061`（tag `v1.63.0`）
+- 上游提交（本仓固定基线）：`360f14ee4502bc815f57a632632dd516c983e816`（tag `v1.64.0`）
 - 对应上游线程：[aaif-goose/goose#11399](https://github.com/aaif-goose/goose/issues/11399) "Fine-grained shell permissions: regex-based allow/ask/deny rules for commands under the developer extension's shell tool"（OPEN，维护者 `jbg` 已给出收敛方向）
 - 结论：**不能按现状提 PR**。上游已定的设计与本补丁在四个具体点上分叉；本仓能提供的是**测试向量与负面样例**，而不是实现。这是本仓对该线程最有价值的贡献形式。
 

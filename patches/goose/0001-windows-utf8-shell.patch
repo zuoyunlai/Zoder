@@ -1,8 +1,8 @@
 diff --git a/crates/goose/src/agents/platform_extensions/developer/shell.rs b/crates/goose/src/agents/platform_extensions/developer/shell.rs
-index be9bf99..1b41aba 100644
+index ae8da10..8e54e46 100644
 --- a/crates/goose/src/agents/platform_extensions/developer/shell.rs
 +++ b/crates/goose/src/agents/platform_extensions/developer/shell.rs
-@@ -532,6 +532,18 @@ async fn sleep_until_deadline(deadline: Option<tokio::time::Instant>) {
+@@ -625,6 +625,18 @@ async fn sleep_until_deadline(deadline: Option<tokio::time::Instant>) {
      }
  }
  
@@ -21,7 +21,7 @@ index be9bf99..1b41aba 100644
  /// Build the `Command` that executes a single command line via the configured shell.
  ///
  /// The invocation flags are selected automatically from the shell executable
-@@ -556,10 +568,15 @@ async fn build_shell_command(
+@@ -649,10 +661,15 @@ async fn build_shell_command(
          let mut command = tokio::process::Command::new(&shell);
          match shell_stem.as_str() {
              "pwsh" | "powershell" => {
@@ -39,7 +39,7 @@ index be9bf99..1b41aba 100644
              }
              // POSIX-like shells (bash, zsh, etc.) on Windows (e.g. Cygwin/MSYS2)
              _ => {
-@@ -837,6 +854,22 @@ mod tests {
+@@ -1081,6 +1098,22 @@ mod tests {
          serde_json::from_value(value).expect("expected shell output structured content")
      }
  
@@ -61,4 +61,4 @@ index be9bf99..1b41aba 100644
 +
      #[tokio::test]
      async fn shell_executes_command() {
-         let tool = ShellTool::new().unwrap();
+         let tool = ShellTool::new();

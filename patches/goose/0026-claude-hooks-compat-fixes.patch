@@ -88,7 +88,7 @@ index bd8de21..6e3d97f 100644
          let child = self
              .create_subagent_session(
 diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
-index b4b9860..c653b4c 100644
+index 27e8e1d..7d9d567 100644
 --- a/crates/goose/src/agents/services.rs
 +++ b/crates/goose/src/agents/services.rs
 @@ -909,6 +909,13 @@ impl StateMachineServices {
@@ -657,10 +657,10 @@ index 745f5a3..725f170 100644
              "UserPromptSubmit: now list the colors".to_string(),
          ]
 diff --git a/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs b/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
-index a124528..1f0c2b5 100644
+index e0beb99..4781180 100644
 --- a/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
 +++ b/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
-@@ -1417,6 +1417,68 @@ async fn stop_hook_status_message_is_emitted() -> Result<()> {
+@@ -1490,6 +1490,68 @@ async fn stop_hook_status_message_is_emitted() -> Result<()> {
      Ok(())
  }
  
@@ -730,7 +730,7 @@ index a124528..1f0c2b5 100644
  async fn session_start_hook_reports_startup_trigger() -> Result<()> {
      let env = HookTestEnv::new("SessionStart", RECORD_AND_ALLOW_SCRIPT);
 diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
-index 9b5df22..f49ae97 100644
+index 11370e3..3b9f86d 100644
 --- a/crates/goose/src/agents/state_machine/tool_hooks.rs
 +++ b/crates/goose/src/agents/state_machine/tool_hooks.rs
 @@ -120,6 +120,103 @@ impl HookMcpExecutor for SnapshotMcpExecutor {
@@ -932,7 +932,7 @@ index 9b5df22..f49ae97 100644
      })
  }
  
-@@ -496,21 +607,37 @@ async fn emit_post_tool_use(
+@@ -496,7 +607,7 @@ async fn emit_post_tool_use(
      result: &std::result::Result<CallToolResult, ErrorData>,
      executor: &SnapshotMcpExecutor,
  ) -> HookEvent {
@@ -941,22 +941,24 @@ index 9b5df22..f49ae97 100644
      let event = match result {
          Ok(result) if result.is_error != Some(true) => HookEvent::PostToolUse,
          _ => HookEvent::PostToolUseFailure,
-     };
-     if hook_manager.has_hooks(event) {
--        let context = HookContext::new(event, session_id)
-+        let mut context = HookContext::new(event, session_id)
+@@ -506,10 +617,12 @@ async fn emit_post_tool_use(
              .with_tool(tool_name.to_string(), tool_input.cloned())
              .with_tool_call_id(tool_call_id)
              .with_working_dir(working_dir.to_string());
+-        if let Ok(result) = result {
+-            if let Ok(output) = serde_json::to_value(result) {
+-                context = context.with_tool_output(output);
+-            }
 +        let tool_response = match result {
 +            Ok(result) => serde_json::to_value(result).ok(),
 +            Err(error) => serde_json::to_value(error).ok(),
 +        };
 +        if let Some(tool_response) = tool_response {
 +            context = context.with_tool_output(tool_response);
-+        }
-         let services = executor.services();
-         let executor_ref = executor as &dyn HookMcpExecutor;
+         }
+         if event == HookEvent::PostToolUseFailure {
+             context = context.with_error(failure_message(result));
+@@ -519,6 +632,15 @@ async fn emit_post_tool_use(
          let outcome = hook_manager
              .emit_blocking_with_outcome_with_executor(event, context, Some(executor_ref))
              .await;
@@ -972,7 +974,7 @@ index 9b5df22..f49ae97 100644
          if event == HookEvent::PostToolUse {
              if let Some(denial) = outcome.denial() {
                  if let Some(services) = services {
-@@ -567,7 +694,7 @@ async fn emit_with_matcher(
+@@ -587,7 +709,7 @@ async fn emit_with_matcher(
      tool_input: Option<serde_json::Value>,
      executor: Option<&dyn HookMcpExecutor>,
  ) {
@@ -1098,7 +1100,7 @@ index 08a46cc..4ede72d 100644
  
  fn forwarded(
 diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
-index 9abe596..8481bff 100644
+index 7319e3c..de593c7 100644
 --- a/crates/goose/src/hooks/mod.rs
 +++ b/crates/goose/src/hooks/mod.rs
 @@ -325,13 +325,19 @@ enum OnFailure {
@@ -1208,10 +1210,10 @@ index 9abe596..8481bff 100644
 +    /// Claude-compatible alias for `tool_output`.
 +    #[serde(skip_serializing_if = "Option::is_none")]
 +    pub tool_response: Option<Value>,
+     /// `PostToolUseFailure` only: why the call failed.
      #[serde(skip_serializing_if = "Option::is_none")]
-     pub message: Option<String>,
-     #[serde(skip_serializing_if = "Option::is_none")]
-@@ -483,9 +558,11 @@ impl HookContext {
+     pub error: Option<String>,
+@@ -486,9 +561,11 @@ impl HookContext {
              session_id: session_id.into(),
              matcher_context: None,
              tool_call_id: None,
@@ -1220,10 +1222,10 @@ index 9abe596..8481bff 100644
              tool_input: None,
              tool_output: None,
 +            tool_response: None,
+             error: None,
              message: None,
              last_assistant_message: None,
-             working_dir: None,
-@@ -507,6 +584,7 @@ impl HookContext {
+@@ -511,6 +588,7 @@ impl HookContext {
      }
  
      pub fn with_tool_output(mut self, output: Value) -> Self {
@@ -1231,7 +1233,7 @@ index 9abe596..8481bff 100644
          self.tool_output = Some(output);
          self
      }
-@@ -539,7 +617,9 @@ impl HookContext {
+@@ -548,7 +626,9 @@ impl HookContext {
      }
  
      pub fn with_tool_call_id(mut self, tool_call_id: impl Into<String>) -> Self {
@@ -1242,7 +1244,7 @@ index 9abe596..8481bff 100644
          self
      }
  
-@@ -604,6 +684,9 @@ pub(crate) struct HookChainOutcome {
+@@ -613,6 +693,9 @@ pub(crate) struct HookChainOutcome {
      /// Claude `statusMessage` values from matching rules that reached the
      /// execution stage, in rule order.
      pub statuses: Vec<String>,
@@ -1252,7 +1254,7 @@ index 9abe596..8481bff 100644
  }
  
  impl HookChainOutcome {
-@@ -613,6 +696,7 @@ impl HookChainOutcome {
+@@ -622,6 +705,7 @@ impl HookChainOutcome {
              policy_evaluated,
              cause: None,
              statuses: Vec::new(),
@@ -1260,7 +1262,7 @@ index 9abe596..8481bff 100644
          }
      }
  
-@@ -683,6 +767,9 @@ pub(crate) struct HookDenial {
+@@ -692,6 +776,9 @@ pub(crate) struct HookDenial {
  #[derive(Debug, Default, Clone)]
  pub struct HookManager {
      rules: Arc<HashMap<HookEvent, Vec<LoadedRule>>>,
@@ -1270,7 +1272,7 @@ index 9abe596..8481bff 100644
  }
  
  impl HookManager {
-@@ -713,26 +800,110 @@ impl HookManager {
+@@ -722,26 +809,110 @@ impl HookManager {
      /// working directory of every session.
      pub fn for_project(&self, project_dir: &Path) -> HookManager {
          let project_rules = load_project_claude_hooks(project_dir);
@@ -1393,7 +1395,7 @@ index 9abe596..8481bff 100644
      #[cfg(test)]
      pub(crate) fn from_plugins_for_test(plugins: Vec<DiscoveredPlugin>) -> Self {
          Self::from_plugins(plugins)
-@@ -773,6 +944,7 @@ impl HookManager {
+@@ -782,6 +953,7 @@ impl HookManager {
  
          Self {
              rules: Arc::new(rules),
@@ -1401,7 +1403,7 @@ index 9abe596..8481bff 100644
          }
      }
  
-@@ -879,6 +1051,54 @@ impl HookManager {
+@@ -888,6 +1060,54 @@ impl HookManager {
          result
      }
  
@@ -1456,7 +1458,7 @@ index 9abe596..8481bff 100644
      /// Fire all rules whose matcher matches the event context. Errors from
      /// individual hooks are logged but never propagated — a misbehaving hook
      /// MUST NOT crash the host tool.
-@@ -952,12 +1172,16 @@ impl HookManager {
+@@ -961,12 +1181,16 @@ impl HookManager {
              return;
          };
  
@@ -1478,7 +1480,7 @@ index 9abe596..8481bff 100644
              }
  
              for action in &rule.actions {
-@@ -975,41 +1199,14 @@ impl HookManager {
+@@ -984,41 +1208,14 @@ impl HookManager {
                      continue;
                  }
                  if action.is_async() && !action.needs_executor() {
@@ -1528,7 +1530,7 @@ index 9abe596..8481bff 100644
                      continue;
                  }
                  debug!(
-@@ -1045,6 +1242,75 @@ impl HookManager {
+@@ -1054,6 +1251,75 @@ impl HookManager {
          }
      }
  
@@ -1604,7 +1606,7 @@ index 9abe596..8481bff 100644
      /// Like [`Self::emit`], but collects banner lines from hook stdout.
      ///
      /// If a hook exits successfully and its stdout contains valid JSON with a
-@@ -1062,28 +1328,41 @@ impl HookManager {
+@@ -1071,28 +1337,41 @@ impl HookManager {
          ctx: HookContext,
          executor: Option<&dyn HookMcpExecutor>,
      ) -> Vec<String> {
@@ -1654,7 +1656,7 @@ index 9abe596..8481bff 100644
              }
  
              for action in &rule.actions {
-@@ -1095,16 +1374,14 @@ impl HookManager {
+@@ -1104,16 +1383,14 @@ impl HookManager {
                      continue;
                  }
                  if action.is_async() && !action.needs_executor() {
@@ -1679,7 +1681,7 @@ index 9abe596..8481bff 100644
                      continue;
                  }
                  debug!(
-@@ -1117,21 +1394,27 @@ impl HookManager {
+@@ -1126,21 +1403,27 @@ impl HookManager {
                      .run_action(event, &ctx.session_id, rule, action, &payload, executor)
                      .await
                  {
@@ -1721,7 +1723,7 @@ index 9abe596..8481bff 100644
                      }
                      Err(err) => {
                          warn!(
-@@ -1146,7 +1429,7 @@ impl HookManager {
+@@ -1155,7 +1438,7 @@ impl HookManager {
              }
          }
  
@@ -1730,7 +1732,7 @@ index 9abe596..8481bff 100644
      }
  
      /// Like [`Self::emit`], but stops at the first rule that denies the event
-@@ -1199,6 +1482,7 @@ impl HookManager {
+@@ -1208,6 +1491,7 @@ impl HookManager {
          let mut policy_evaluated = false;
          let mut failed = false;
          let mut statuses: Vec<String> = Vec::new();
@@ -1738,7 +1740,7 @@ index 9abe596..8481bff 100644
  
          for (rule, action) in matched {
              if !action_condition_matches(action, &payload) {
-@@ -1208,12 +1492,16 @@ impl HookManager {
+@@ -1217,12 +1501,16 @@ impl HookManager {
                  continue;
              }
              if action.is_async() {
@@ -1761,7 +1763,7 @@ index 9abe596..8481bff 100644
                  continue;
              }
              if let Some(status) = &rule.status_message {
-@@ -1229,8 +1517,8 @@ impl HookManager {
+@@ -1238,8 +1526,8 @@ impl HookManager {
              {
                  Ok(run) => {
                      for context in additional_context_from_run(&run) {
@@ -1772,7 +1774,7 @@ index 9abe596..8481bff 100644
                          }
                      }
                      let verdict = classify_run(&run);
-@@ -1288,6 +1576,7 @@ impl HookManager {
+@@ -1297,6 +1585,7 @@ impl HookManager {
                          policy_evaluated,
                          cause: Some(cause),
                          statuses: std::mem::take(&mut statuses),
@@ -1780,7 +1782,7 @@ index 9abe596..8481bff 100644
                      };
                  }
              }
-@@ -1298,6 +1587,7 @@ impl HookManager {
+@@ -1307,6 +1596,7 @@ impl HookManager {
              policy_evaluated,
              cause: failed.then_some(HookOutcomeCause::HookFailure),
              statuses,
@@ -1788,7 +1790,7 @@ index 9abe596..8481bff 100644
          }
      }
  
-@@ -1312,12 +1602,28 @@ impl HookManager {
+@@ -1321,12 +1611,28 @@ impl HookManager {
          let target = ctx.matcher_context.as_deref().unwrap_or("");
          rules
              .iter()
@@ -1818,7 +1820,7 @@ index 9abe596..8481bff 100644
  fn serialization_failure_outcome(
      matched: &[(&LoadedRule, &LoadedAction)],
      event: HookEvent,
-@@ -1335,12 +1641,14 @@ fn serialization_failure_outcome(
+@@ -1344,12 +1650,14 @@ fn serialization_failure_outcome(
              policy_evaluated: false,
              cause: Some(HookOutcomeCause::HookFailure),
              statuses: rule.status_message.iter().cloned().collect(),
@@ -1833,7 +1835,7 @@ index 9abe596..8481bff 100644
          },
      }
  }
-@@ -1498,8 +1806,6 @@ fn classify_output(output: &HookRun) -> HookVerdict {
+@@ -1507,8 +1815,6 @@ fn classify_output(output: &HookRun) -> HookVerdict {
          permission_decision: Option<String>,
          #[serde(rename = "permissionDecisionReason")]
          permission_decision_reason: Option<String>,
@@ -1842,7 +1844,7 @@ index 9abe596..8481bff 100644
      }
  
      #[derive(Deserialize)]
-@@ -1708,7 +2014,10 @@ fn condition_matches(condition: &str, payload: &str) -> bool {
+@@ -1717,7 +2023,10 @@ fn condition_matches(condition: &str, payload: &str) -> bool {
      }
  
      let canonical = claude_tool_alias(condition_tool).unwrap_or(condition_tool);
@@ -1854,7 +1856,7 @@ index 9abe596..8481bff 100644
      if !names.contains(&tool_name) {
          return false;
      }
-@@ -1840,18 +2149,22 @@ fn claude_project_settings_paths(root: &Path) -> Vec<(PathBuf, PathBuf)> {
+@@ -1849,18 +2158,22 @@ fn claude_project_settings_paths(root: &Path) -> Vec<(PathBuf, PathBuf)> {
      ]
  }
  
@@ -1880,7 +1882,7 @@ index 9abe596..8481bff 100644
      }
      paths
  }
-@@ -1860,9 +2173,54 @@ fn load_claude_hooks(project_root: Option<&Path>) -> HashMap<HookEvent, Vec<Load
+@@ -1869,9 +2182,54 @@ fn load_claude_hooks(project_root: Option<&Path>) -> HashMap<HookEvent, Vec<Load
      load_claude_hook_paths(claude_settings_paths(project_root))
  }
  
@@ -1936,7 +1938,7 @@ index 9abe596..8481bff 100644
      format!(
          "{}\u{1f}{matcher}\u{1f}{}\u{1f}{}",
          rule.plugin_name,
-@@ -1872,12 +2230,19 @@ fn rule_fingerprint(rule: &LoadedRule) -> String {
+@@ -1881,12 +2239,19 @@ fn rule_fingerprint(rule: &LoadedRule) -> String {
  }
  
  fn load_project_claude_hooks(root: &Path) -> HashMap<HookEvent, Vec<LoadedRule>> {
@@ -1959,7 +1961,7 @@ index 9abe596..8481bff 100644
          if !path.is_file() {
              continue;
          }
-@@ -1888,7 +2253,14 @@ fn load_claude_hook_paths(paths: Vec<(PathBuf, PathBuf)>) -> HashMap<HookEvent,
+@@ -1897,7 +2262,14 @@ fn load_claude_hook_paths(paths: Vec<(PathBuf, PathBuf)>) -> HashMap<HookEvent,
              CLAUDE_HOOK_TIMEOUT_SECS,
              true,
          ) {
@@ -1975,7 +1977,7 @@ index 9abe596..8481bff 100644
                  for (event, rules) in loaded {
                      out.entry(event).or_default().extend(rules);
                  }
-@@ -1914,9 +2286,46 @@ fn load_hooks_file_with(
+@@ -1923,9 +2295,46 @@ fn load_hooks_file_with(
          std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
      let parsed: HooksFile =
          serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
@@ -2023,7 +2025,7 @@ index 9abe596..8481bff 100644
          let Some(event) = HookEvent::from_name(&event_name) else {
              debug!(source = source_name, event = %event_name, "Ignoring unknown hook event");
              continue;
-@@ -2097,6 +2506,8 @@ fn load_hooks_file_with(
+@@ -2106,6 +2515,8 @@ fn load_hooks_file_with(
                  matcher,
                  actions,
                  status_message,
@@ -2032,7 +2034,7 @@ index 9abe596..8481bff 100644
              });
          }
      }
-@@ -3175,6 +3586,7 @@ mod tests {
+@@ -3209,6 +3620,7 @@ mod tests {
          let deny = |cause: HookOutcomeCause, reason: &str| {
              HookChainOutcome {
                  statuses: Vec::new(),
@@ -2040,7 +2042,7 @@ index 9abe596..8481bff 100644
                  decision: HookDecision::Deny {
                      reason: reason.to_string(),
                      plugin: "guard".to_string(),
-@@ -3248,6 +3660,7 @@ mod tests {
+@@ -3282,6 +3694,7 @@ mod tests {
  
          let deny = payload(&HookChainOutcome {
              statuses: Vec::new(),
@@ -2048,7 +2050,7 @@ index 9abe596..8481bff 100644
              decision: HookDecision::Deny {
                  reason: "blocked by test policy".to_string(),
                  plugin: "test-plugin".to_string(),
-@@ -3262,6 +3675,7 @@ mod tests {
+@@ -3296,6 +3709,7 @@ mod tests {
  
          let failed_open = payload(&HookChainOutcome {
              statuses: Vec::new(),
@@ -2056,7 +2058,7 @@ index 9abe596..8481bff 100644
              decision: HookDecision::Allow,
              policy_evaluated: false,
              cause: Some(HookOutcomeCause::HookFailure),
-@@ -3271,6 +3685,7 @@ mod tests {
+@@ -3305,6 +3719,7 @@ mod tests {
  
          let failed_closed = payload(&HookChainOutcome {
              statuses: Vec::new(),
@@ -2064,7 +2066,7 @@ index 9abe596..8481bff 100644
              decision: HookDecision::Deny {
                  reason: "the hook exited with status 3 and no usable decision".to_string(),
                  plugin: "test-plugin".to_string(),
-@@ -3854,7 +4269,7 @@ mod tests {
+@@ -3887,7 +4302,7 @@ mod tests {
      }
  
      #[tokio::test]
@@ -2073,7 +2075,7 @@ index 9abe596..8481bff 100644
          let outcome = run_chain(
              HookEvent::PreToolUse,
              vec![action(
-@@ -3863,7 +4278,8 @@ mod tests {
+@@ -3896,7 +4311,8 @@ mod tests {
          )
          .await;
  
@@ -2083,7 +2085,7 @@ index 9abe596..8481bff 100644
      }
  
      #[test]
-@@ -3892,6 +4308,34 @@ mod tests {
+@@ -3925,6 +4341,34 @@ mod tests {
          assert_eq!(timeout, Duration::from_secs(600));
      }
  
@@ -2118,7 +2120,7 @@ index 9abe596..8481bff 100644
      #[tokio::test]
      async fn mcp_tool_hook_can_deny_with_an_executor() {
          let manager = mcp_tool_manager();
-@@ -4110,6 +4554,185 @@ mod tests {
+@@ -4143,6 +4587,185 @@ mod tests {
          assert!(!mcp.is_match("mcp__policy__check"));
      }
  

@@ -1,15 +1,15 @@
 # 内置智能体后端 fork 补丁
 
-本目录保存针对 `aaif-goose/goose` tag `v1.63.0`（commit `b36eb94`）的补丁。
+本目录保存针对 `aaif-goose/goose` tag `v1.64.0`（commit `360f14ee`）的补丁。
 
 0013–0015 于 2026-12-06 按 v1.62.0 的 `services.rs` 变更重做（扩展禁用字段与
 `with_config` → `build` 重构）。
 
 2026-12-24 基线由 v1.62.0 升至 v1.63.0：0052 的 workspace trust 过滤按 v1.63
 重构后的子目录 hints 链路适配（`hint_files_for_tool_call_with_snapshot`），其余
-补丁顺序应用通过；v1.64.0 预检为 36/76 可应用（2026-12-25 复测；外移两补丁并新增 0078 后为 36/76），暂不跟进。
+补丁顺序应用通过；2026-12-26 基线由 v1.63.0 升至 v1.64.0：11 个补丁按 v1.64.0 上下文重生成，新增 `0079-v164-build-fixes.patch`（补 v1.64.0 新增的 `DeclarativeProviderConfig` 初始化字段），52/52 顺序应用通过；所有补丁文件统一为 LF（CRLF 补丁在 LF 检出上会被 `git apply` 拒绝）。
 
-补丁分类、迁移/上游/回滚台账见 [`LEDGER.md`](LEDGER.md)（覆盖当前全部 51 个补丁）。
+补丁分类、迁移/上游/回滚台账见 [`LEDGER.md`](LEDGER.md)（覆盖当前全部 52 个补丁）。
 
 2026-12-25 减负（一）：新增 `0078-deep-contract-handshake.patch`，并外移 `0005-acp-tauri-origin.patch` 与
 `0040-authenticated-ready-endpoint.patch`（详见 LEDGER 文末「外移 0040 与 0005」）。
