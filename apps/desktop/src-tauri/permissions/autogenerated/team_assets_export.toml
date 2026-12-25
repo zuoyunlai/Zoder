@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-team-assets-export"
+description = "Enables the team_assets_export command without any pre-configured scope."
+commands.allow = ["team_assets_export"]
+
+[[permission]]
+identifier = "deny-team-assets-export"
+description = "Denies the team_assets_export command without any pre-configured scope."
+commands.deny = ["team_assets_export"]

@@ -18,10 +18,13 @@ test.describe("browser preview", () => {
     page,
   }) => {
     await page.getByRole("button", { name: /^新建会话/ }).click();
+    await expect(page.getByRole("heading", { name: "新会话" })).toBeVisible();
     let composer = page.getByPlaceholder(composerPlaceholder);
     await composer.fill("请帮我重构解析器");
     await composer.press("Enter");
-    await expect(page.getByText("你好完成")).toBeVisible({ timeout: 5000 });
+    // The pairing page rides a real WebSocket to the fake agent; under the
+    // full suite's parallel load the round trip occasionally exceeds 5 s.
+    await expect(page.getByText("你好完成")).toBeVisible({ timeout: 15000 });
 
     // An error path never opens a handoff preview on its own.
     await composer.fill("background-error");
@@ -36,10 +39,13 @@ test.describe("browser preview", () => {
 
     // Start a clean source thread for the handoff preview.
     await page.getByRole("button", { name: /^新建会话/ }).click();
+    await expect(page.getByRole("heading", { name: "新会话" })).toBeVisible();
     composer = page.getByPlaceholder(composerPlaceholder);
     await composer.fill("请帮我重构解析器");
     await composer.press("Enter");
-    await expect(page.getByText("你好完成")).toBeVisible({ timeout: 5000 });
+    // The pairing page rides a real WebSocket to the fake agent; under the
+    // full suite's parallel load the round trip occasionally exceeds 5 s.
+    await expect(page.getByText("你好完成")).toBeVisible({ timeout: 15000 });
 
     // The user opens the preview explicitly from the composer menu.
     await openHandoffFromMenu(page);
@@ -121,6 +127,7 @@ async function mockTauri(page: Page, options: MockOptions = {}) {
         threadUpserts: [] as Array<Record<string, unknown>>,
         threadDeletes: [] as string[],
         backendSelects: [] as string[],
+        backendDefaults: [] as string[],
         runtimeEnsures: [] as string[],
         terminalStarted: false,
         startedProfileIds: [] as string[],
@@ -207,9 +214,12 @@ async function mockTauri(page: Page, options: MockOptions = {}) {
             case "backend_list":
               return backendList();
             case "backend_select":
-            case "backend_set_default":
               state.activeId = args.id;
               state.backendSelects.push(args.id);
+              return backendList();
+            case "backend_set_default":
+              state.activeId = args.id;
+              state.backendDefaults.push(args.id);
               return backendList();
             case "backend_runtime_ensure": {
               state.runtimeEnsures.push(args.profileId);
@@ -374,7 +384,14 @@ async function mockTauri(page: Page, options: MockOptions = {}) {
       );
       localStorage.setItem(
         "zoder.onboarding",
-        JSON.stringify({ version: 1, value: { shown: true } }),
+        JSON.stringify({
+          version: 1,
+          value: {
+            shown: true,
+            guideShownVersion: "2026-12-v1",
+            setupShownVersion: "2026-12-v1",
+          },
+        }),
       );
     },
     { acpUrl: FAKE_AGENT_WS_URL, initial: options },
@@ -405,6 +422,7 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
         worktrees: state.worktreeCalls,
         threads: state.threads,
         selects: state.backendSelects,
+        defaults: state.backendDefaults,
         runtimeEnsures: state.runtimeEnsures,
       };
     });
@@ -663,6 +681,39 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
     await expect(page.getByText("child cancelled")).toBeVisible({ timeout: 5000 });
   });
 
+  test("composer backend dropdown switches the current backend and never writes set-default (FR-019)", async ({
+    page,
+  }) => {
+    await mockTauri(page);
+    await page.goto("http://localhost:4173/");
+    await page.getByRole("button", { name: /^新建会话/ }).click();
+    await expect(page.getByPlaceholder(composerPlaceholder)).toBeVisible();
+    // `getByLabel("后端")` alone also matches the fan-out button ("并行扇出后端");
+    // exact keeps the locator on the composer select.
+    const select = page.getByLabel("后端", { exact: true });
+    await expect(select).toBeVisible();
+    await select.selectOption("claude-code");
+    await expect
+      .poll(async () =>
+        page.evaluate(() => (window as any).__mock.backendSelects as string[]),
+      )
+      .toContain("claude-code");
+    const recorded = await page.evaluate(() => ({
+      selects: (window as any).__mock.backendSelects as string[],
+      defaults: (window as any).__mock.backendDefaults as string[],
+    }));
+    expect(recorded.defaults).not.toContain("claude-code");
+    // Same-value selection is a UI no-op: no command fires at all.
+    await select.selectOption("claude-code");
+    await page.waitForTimeout(300);
+    const after = await page.evaluate(() => ({
+      selects: (window as any).__mock.backendSelects as string[],
+      defaults: (window as any).__mock.backendDefaults as string[],
+    }));
+    expect(after.selects.filter((id) => id === "claude-code")).toHaveLength(1);
+    expect(after.defaults).toEqual([]);
+  });
+
   test("normal new sessions persist a ZoderThread binding with acpSessionId", async ({
     page,
   }) => {
@@ -776,7 +827,9 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
     const composer = page.getByPlaceholder(composerPlaceholder);
     await composer.fill("请重构解析器");
     await composer.press("Enter");
-    await expect(page.getByText("你好完成")).toBeVisible({ timeout: 5000 });
+    // The pairing page rides a real WebSocket to the fake agent; under the
+    // full suite's parallel load the round trip occasionally exceeds 5 s.
+    await expect(page.getByText("你好完成")).toBeVisible({ timeout: 15000 });
     await page.getByRole("button", { name: "添加", exact: true }).click();
     await page.getByRole("button", { name: /在终端中继续（有损）/ }).click();
     const preview = page.getByRole("dialog", { name: "有损续接预览" });
@@ -841,7 +894,9 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
     const composer = page.getByPlaceholder(composerPlaceholder);
     await composer.fill("请重构解析器");
     await composer.press("Enter");
-    await expect(page.getByText("你好完成")).toBeVisible({ timeout: 5000 });
+    // The pairing page rides a real WebSocket to the fake agent; under the
+    // full suite's parallel load the round trip occasionally exceeds 5 s.
+    await expect(page.getByText("你好完成")).toBeVisible({ timeout: 15000 });
 
     await openHandoffFromMenu(page);
     const preview = page.getByRole("dialog", { name: "跨后端接力预览" });
@@ -889,7 +944,9 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
     const composer = page.getByPlaceholder(composerPlaceholder);
     await composer.fill("请重构解析器");
     await composer.press("Enter");
-    await expect(page.getByText("你好完成")).toBeVisible({ timeout: 5000 });
+    // The pairing page rides a real WebSocket to the fake agent; under the
+    // full suite's parallel load the round trip occasionally exceeds 5 s.
+    await expect(page.getByText("你好完成")).toBeVisible({ timeout: 15000 });
     await page.getByRole("button", { name: "添加", exact: true }).click();
     await page.getByRole("button", { name: /在终端中继续（有损）/ }).click();
     const preview = page.getByRole("dialog", { name: "有损续接预览" });

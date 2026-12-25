@@ -11,6 +11,7 @@
     "test:engine-settings": "node --test scripts/check-engine-settings.test.mjs",
     "gen:engine-settings": "node scripts/check-engine-settings.mjs --write",
     "check:specs": "node scripts/check-specs.mjs",
+    "check:backend-contract": "node scripts/check-backend-contract.mjs",
     "test:specs": "node --test scripts/check-specs.test.mjs",
     "analyze:specs": "node scripts/analyze-specs.mjs",
     "test:analyze-specs": "node --test scripts/analyze-specs.test.mjs",

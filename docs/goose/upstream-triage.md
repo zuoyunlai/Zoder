@@ -1,8 +1,9 @@
 # goose 补丁上游化分诊台账
 
-范围与方法：本台账覆盖 `patches/goose/` 下全部 73 个 `.patch`，基线为
+范围与方法：本台账覆盖当前 `patches/goose/` 下全部 51 个 `.patch`（已外移的 8 个保留历史行），基线为
 `scripts/build-goose.ps1` 固定的 goose 提交
-`12226d47d49606fae384e3e212c68f08ef862454`（tag `v1.62.0`）。每个补丁都用
+`b36eb94b2627949b741a07834646bb6b41717061`（tag `v1.63.0`，2026-12-25 由 v1.62.0 升级；
+0005、0008、0040、0054、0056、0058、0059、0064 已于 2026-12-25 外移删除，0078 为新增的深度契约握手声明）。每个补丁都用
 `grep '^+++ b/'` 提取触及文件全集、用 `grep -E '^\+(pub )?(async )?fn|^\+pub struct|^\+struct|^\+pub enum|^\+enum|^\+const|^\+impl'`
 提取新增符号，并对 `ZODER_`、broker、worktree、trust、`skills/builtins/`、tauri、
 localhost/端口、`X-Secret-Key`、`SECRET_ENV` 等关键词做逐补丁命中统计；分类只依据
@@ -11,9 +12,50 @@ localhost/端口、`X-Secret-Key`、`SECRET_ENV` 等关键词做逐补丁命中�
 env/端口/技能包/协议扩展；**灰色**＝上游或许有收益但属 feature 或依赖我方前置补丁，
 接受度存疑；**私有**＝含 `ZODER_` 前缀、secret broker、技能内容包、worktree 隔离、
 信任文件，或 ACP 协议扩展中承载 Zoder 产品流程的部分。表中路径缩写相对于 vendored
-树 `crates/*/src/`；“上游 issue/PR”一列全为 `unknown`：仓库内没有任何指向
-`aaif-goose/goose` issue 或 PR 的引用，检索也未找到可核对的条目，为避免编造编号
-一律记 `unknown`。
+树 `crates/*/src/`。
+
+“上游 issue/PR”一列在 2026-12-25 前全为 `unknown`（当时仓库内没有任何指向
+`aaif-goose/goose` 的引用，也未做外部检索）。2026-12-25 用 `gh` 对 `aaif-goose/goose`
+做了 issue/PR 检索并逐条回读正文，核对到的编号见下表；未检索到对应线程的仍记
+`unknown`，不做推测。
+
+### 2026-12-25 上游吸收核查
+
+- **上游未吸收我方任何能力**：在 `v1.64.0` 与 `main` 上检索 `read_section`、
+  `toolCallLabelLanguage`、`truncate_last_user`、`GOOSE_DISABLE_GLOBAL_SKILLS`、
+  `deepContract`、`include_shadowed`，全部 0 命中；`POWERSHELL_UTF8_PRELUDE`、
+  `chcp 65001`、`windows_command_line` 同样 0 命中。即当前 61 个私有进程内补丁
+  在上游没有对应实现，**没有“上游已吸收、可直接删除”的补丁**。
+- **升级成本已量化**：`scripts/check-patch-compat.ps1 -Tag v1.64.0 -All` 实测
+  36/76 可应用、40 个失败（`.build/patch-compat/report-v1.64.0.json`，2026-12-25）。
+  失败按首个冲突文件归组：`agents/state_machine/tool_hooks.rs`（0009/0017/0018/0039）、
+  `agents/session_hooks.rs`（0013/0019/0023/0026/0027/0074）、`agents/services.rs`
+  （0014/0015/0024/0028/0060/0066）、`hooks/mod.rs`（0016/0020/0022/0030/0031/0032/0072）、
+  `state_machine/ops_stop_hook.rs`（0021/0063）——即 **hooks 兼容层 23 个补丁整体撞上上游
+  重构**；其余 17 个分散在 `summon.rs`（0053/0061/0067/0069）、`oi-kit-agent/mcp/stdio.rs`
+  （0042/0077）、`skills/mod.rs`（0065/0071）、`acp/server.rs`（0047/0052）、
+  `developer/shell.rs`（0001）、`oi-kit-providers/openai.rs`（0007）、
+  `acp/server/tool_calls/conversion.rs`（0037）、`developer/mod.rs`（0057）、
+  `oi-kit-agent/skills/operation.rs`（0062）。
+  **EFS/rename 回退簇（0010/0033/0035/0036/0038）全部可应用**，是当前升级影响最小的候选。
+- **0040 的外移在上游侧同样成立**：`v1.64.0` 的 `acp/mcp_app_proxy.rs:388` 仍提供
+  `/mcp-app-proxy` 路由且仍用 `token_matches` 校验 `?secret=`，模板标题仍是
+  `MCP App Sandbox`；就绪探测走该路由不需要任何上游改动。
+
+### 2026-12-25 上游 issue 对应关系
+
+| 我方补丁 | 上游线程 | 上游状态 | 判定 |
+|---|---|---|---|
+| 0006、0076（命令策略） | [aaif-goose/goose#11399](https://github.com/aaif-goose/goose/issues/11399) | OPEN，维护者已给出方向；**2026-12-25 已发表测试向量评论**（[issuecomment-8057529472](https://github.com/aaif-goose/goose/issues/11399#issuecomment-8057529472)） | **上游正在实现同构能力**，我方补丁是该能力的先行实现；上游维护者评论同时点出三个我方也存在的缺口：策略文件缺失时 fail-open（`PermissionManager::new` 回退空表）、策略文件与运行时状态同文件、复合命令按整串匹配 |
+| 0008（断线审批重放，已外移到桥层） | [aaif-goose/goose#11684](https://github.com/aaif-goose/goose/issues/11684) | OPEN；关联 PR [#11668](https://github.com/aaif-goose/goose/pull/11668) 已关闭未合并；**2026-12-25 已发表最小行为评论**（[issuecomment-8057530538](https://github.com/aaif-goose/goose/issues/11684#issuecomment-8057530538)） | 上游要求“传输断开后保留在途回合与待审批”；我方不再打补丁，改由桥在待审批未答复时保持 sidecar 连接，重连后走上游 `session/load` 重发 |
+| 0047（会话分支） | [aaif-goose/goose#14464](https://github.com/aaif-goose/goose/issues/14464) | OPEN | 上游桌面端 `/breakout` 需要带当前上下文开新会话，与我方按消息 fork 同一能力域 |
+| 0010、0033、0036、0038（EFS rename 回退） | [aaif-goose/goose#14534](https://github.com/aaif-goose/goose/issues/14534) | OPEN（2026-12-25 由我方提交） | 上游此前无对应线程；按 bug report 模板提交了 4 个可直接应用的写入点，0035 依赖 0006 新增的文件、未随簇提交。按上游规则需等 issue 进入 Ready 后才能提 PR |
+| 0035（命令规则保存回退） | 无 | unknown | 依赖 0006 新增的 `command_policy_manager.rs`，上游没有该文件，无法单独提 |
+| 0011（定时任务中文名） | 无 | unknown | 上游检索不到对应线程，仍是干净的普适候选 |
+
+相关但不同题的闭档：#9407（命令级权限原始请求，已被 #11399 取代）、#11017
+（`smart_approve` 绕过用户 `ask` 规则）、#14227（权限模式在定时任务与 Gemini
+provider 路径丢失、项目设置可关闭用户 hook 插件）。
 
 ## 逐补丁台账
 
@@ -23,66 +65,47 @@ env/端口/技能包/协议扩展；**灰色**＝上游或许有收益但属 fea
 | 0002 | `0002-acp-diff-output.patch` | `acp/server/tool_calls/conversion.rs`、`agents/platform_extensions/developer/edit.rs` | 通用 | unknown | unknown | 高 | 试点回推：用 ACP 标准 `Diff` 与 MCP `structured_content`，无新增协议字段 |
 | 0003 | `0003-tool-argument-repair.patch` | `agents/state_machine/ops_toolcalling.rs`、`json.rs` | 通用 | unknown | unknown | 高 | 试点回推：尾逗号/弯引号/外层引号修复 + 单测 |
 | 0004 | `0004-capability-fallback.patch` | `agents/mod.rs`、`agents/reply_parts.rs`、`agents/state_machine/ops_toolcalling.rs`（+1） | 灰色 | unknown | unknown | 中 | 暂缓：引入 `capabilities.json` 文件约定与提示注入策略，需先与上游讨论形态 |
-| 0005 | `0005-acp-tauri-origin.patch` | `acp/transport/mod.rs` | 灰色 | unknown | unknown | 中 | 改造成可配置 origin 白名单后再提；当前硬编码 `tauri.localhost` |
-| 0006 | `0006-command-policy.patch` | `agents/services.rs`、`agents/state_machine/tool_approval.rs`、`permission/command_policy.rs`（+4） | 灰色 | unknown | unknown | 中 | 暂缓：1515 行新子系统（allow/prompt/forbidden + 审批学习），须拆成设计讨论后再动 |
+| 0005 | ~~`0005-acp-tauri-origin.patch`~~（已删） | `acp/transport/mod.rs` | 已外移 | — | — | — | 2026-12-25 外移到 Zoder 桥：`acp_bridge/ws_protocol.rs::rewrite_head` 在转发内置 sidecar 握手时丢弃 `Origin`；原补丁硬编码 `tauri.localhost` 白名单已不存在 |
+| 0006 | `0006-command-policy.patch` | `agents/services.rs`、`agents/state_machine/tool_approval.rs`、`permission/command_policy.rs`（+4） | 灰色 | #11399 | unknown | 高 | **上游正在实现同构能力**（#11399 OPEN，维护者已定“原生规则 + 每会话固定快照 + 缺策略即阻断”）；我方补丁是该能力的先行实现，按上游讨论对齐后提交价值最高 |
 | 0007 | `0007-provider-reliability.patch` | `config/declarative_providers.rs`、`declarative.rs`、`ollama.rs`（+6） | 灰色 | unknown | unknown | 中 | 可提：声明式 provider 的超时/重试/退避字段，属配置面小扩展 |
-| 0008 | `0008-pending-approval-replay.patch` | `acp/server.rs` | 灰色 | unknown | unknown | 中 | 可提：客户端断线时保留待审批请求，体量小、语义通用 |
+| 0008 | ~~`0008-pending-approval-replay.patch`~~（已删） | `acp/server.rs` | 已外移 | #11684 | — | — | 2026-12-25 外移到 Zoder 桥：`relay_sidecar` 在有待应答 `session/request_permission` 时不再向 sidecar 关闭/透传 Close，保持连接读空最多 600s，由重连后的 `session/load` 重发待审批；上游 #11684 评论仍保留（只作外部证据） |
 | 0009 | `0009-claude-settings-hooks.patch` | `agents/session_hooks.rs`、`agents/state_machine/ops_stop_hook.rs`、`hooks/mod.rs`（+2） | 灰色 | unknown | unknown | 中 | 与 0013–0032 打包后再提；单独提单体量与评审面过大 |
-| 0010 | `0010-config-save-fallback.patch` | `config/base.rs` | 通用 | unknown | unknown | 中 | 与 0033/0035/0036/0038 合并为一个“跨设备 rename 回退”补丁后提 |
-| 0011 | `0011-schedule-unicode-names.patch` | `acp/server/schedule.rs` | 通用 | unknown | unknown | 高 | 可提：放宽定时任务名的字符校验，保留 Windows 非法字符表 |
+| 0010 | `0010-config-save-fallback.patch` | `config/base.rs` | 通用 | #14534 | unknown | 中 | 与 0033/0035/0036/0038 合并为一个“跨设备 rename 回退”补丁后提；2026-12-25 上游检索无对应线程，仍是干净候选 |
+| 0011 | `0011-schedule-unicode-names.patch` | `acp/server/schedule.rs` | 通用 | unknown | unknown | 高 | 可提：放宽定时任务名的字符校验，保留 Windows 非法字符表；2026-12-25 上游检索无对应线程，仍是干净候选 |
 | 0012 | `0012-available-extensions.patch` | `acp/server/extensions.rs`、`custom_requests.rs` | 灰色 | unknown | unknown | 中 | 可提：响应新增可选 `available` 字段，纯增量、无 Zoder 语义 |
-| 0013 | `0013-mcp-tool-lifecycle.patch` | `agents/services.rs`、`agents/session_hooks.rs`、`agents/state_machine/ops_stop_hook.rs`（+1） | 灰色 | unknown | unknown | 中 | 随 0009 打包（`mcp_tool` hook action） |
-| 0014 | `0014-prompt-hooks.patch` | `agents/services.rs`、`agents/state_machine/tool_hooks.rs`、`hooks/mod.rs`（+1） | 灰色 | unknown | unknown | 中 | 随 0009 打包（`prompt` hook action） |
-| 0015 | `0015-agent-hooks.patch` | `agents/services.rs`、`agents/subagent_handler.rs`、`hooks/mod.rs`（+1） | 灰色 | unknown | unknown | 中 | 随 0009 打包（`agent` hook action） |
-| 0016 | `0016-windows-hook-paths.patch` | `hooks/mod.rs` | 通用 | unknown | unknown | 高 | 可提：Windows hook 路径改正斜杠，含 `cfg(windows)` 分支 |
-| 0017 | `0017-hook-status-messages.patch` | `agents/state_machine/session.rs`、`agents/state_machine/tool_hooks.rs`、`hooks/mod.rs`（+1） | 灰色 | unknown | unknown | 中 | 随 0009 打包（`statusMessage` 展示） |
-| 0018 | `0018-precompact-subagent-stop.patch` | `agents/state_machine/session.rs`、`agents/state_machine/tool_hooks.rs`、`hooks/mod.rs`（+3） | 灰色 | unknown | unknown | 中 | 随 0009 打包（PreCompact/SubagentStop 事件） |
-| 0019 | `0019-notification-session-end.patch` | `acp/server.rs`、`acp/server/manage_sessions.rs`、`hooks/mod.rs`（+2） | 灰色 | unknown | unknown | 中 | 随 0009 打包（Notification/SessionEnd 事件） |
-| 0020 | `0020-hook-shell-field.patch` | `hooks/mod.rs` | 灰色 | unknown | unknown | 中 | 随 0009 打包（command hook 显式 `shell`） |
-| 0021 | `0021-hook-compat-batch.patch` | `agents/state_machine/ops_stop_hook.rs`、`agents/state_machine/tool_hooks.rs`、`hooks/mod.rs`（+4） | 灰色 | unknown | unknown | 低 | 不外提：多项兼容杂项聚在一补丁，且含我方命令策略测试耦合 |
-| 0022 | `0022-hook-specific-output-timeouts.patch` | `hooks/mod.rs` | 灰色 | unknown | unknown | 中 | 随 0009 打包（`hookSpecificOutput`/`additionalContext`、超时预算） |
-| 0023 | `0023-hook-matcher-contexts.patch` | `agents/session_hooks.rs`、`agents/state_machine/tests/agent_reply.rs`、`tests/hooks_lifecycle.rs` | 灰色 | unknown | unknown | 低 | 不外提：小改动，依附 0009 的事件面 |
-| 0024 | `0024-hook-async-block-feedback.patch` | `agents/services.rs`、`agents/session_hooks.rs`、`hooks/mod.rs`（+2） | 灰色 | unknown | unknown | 中 | 随 0009 打包（async 语义、阻断反馈、`asyncRewake`） |
+| 0013 | `0013-claude-hooks-core.patch`（合并 0013–0024，12 个原补丁） | `agents/services.rs`、`agents/session_hooks.rs`、`agents/state_machine/ops_stop_hook.rs`（+1） | 灰色 | unknown | unknown | 高 | 合并 12 个私有/兼容补丁为单文件（0013、0014、0015、0016、0017、0018、0019、0020、0021、0022、0023、0024）；随 0009 打包（`mcp_tool` hook action） |
 | 0025 | `0025-windows-test-compat.patch` | `agents/extension_manager/tests.rs`、`plugins/discovery.rs`、`sources.rs`（+3） | 通用 | unknown | unknown | 低 | 可提：Windows 测试断言兼容（分隔符/CRLF/feature 断言） |
-| 0026 | `0026-hook-compat-fixes.patch` | `agents/services.rs`、`agents/session_hooks.rs`、`hooks/mod.rs`（+3） | 灰色 | unknown | unknown | 低 | 不外提：修复 0009–0024 自身引入的兼容缺陷，离开前置补丁无意义 |
-| 0027 | `0027-frontmatter-hooks.patch` | `agents/platform_extensions/summon.rs`、`agents/services.rs`、`hooks/mod.rs`（+6） | 灰色 | unknown | unknown | 中 | 与 0053/0061 一起提（技能/子代理 frontmatter hooks） |
-| 0028 | `0028-hook-lifecycle-fixes.patch` | `agents/services.rs`、`agents/session_hooks.rs`、`hooks/mod.rs`（+8） | 灰色 | unknown | unknown | 低 | 不外提：修复我方 hooks 补丁集群的生命周期缺陷 |
+| 0026 | `0026-claude-hooks-compat-fixes.patch`（合并 0026–0028，3 个原补丁） | `agents/services.rs`、`agents/session_hooks.rs`、`hooks/mod.rs`（+3） | 灰色 | unknown | unknown | 中 | 合并 3 个私有/兼容补丁为单文件（0026、0027、0028）；不外提：修复 0009–0024 自身引入的兼容缺陷，离开前置补丁无意义 |
 | 0029 | `0029-regenerate-truncate.patch` | `acp/server/custom_dispatch.rs`、`acp/server/manage_sessions.rs`、`custom_requests.rs` | 灰色 | unknown | unknown | 中 | 可提：新增 `truncate_last_user` custom request，删除最后一条可见用户消息及其后内容以便客户端重发；复用既有 `truncate_conversation_from_message` |
-| 0030 | `0030-claude-plugin-hooks.patch` | `hooks/mod.rs` | 灰色 | unknown | unknown | 中 | 与 0031/0032 打包（Claude 插件 hooks 加载） |
-| 0031 | `0031-claude-plugin-project-enable.patch` | `hooks/mod.rs` | 灰色 | unknown | unknown | 中 | 与 0030/0032 打包（项目级插件启用） |
-| 0032 | `0032-claude-plugin-security-cache.patch` | `hooks/mod.rs` | 灰色 | unknown | unknown | 中 | 与 0030/0031 打包（插件键校验与缓存失效） |
-| 0033 | `0033-permission-save-fallback.patch` | `config/permission.rs` | 通用 | unknown | unknown | 中 | 并入 0010 的 rename 回退补丁 |
+| 0030 | `0030-claude-hooks-plugins.patch`（合并 0030–0032，3 个原补丁） | `hooks/mod.rs` | 灰色 | unknown | unknown | 中 | 合并 3 个私有/兼容补丁为单文件（0030、0031、0032）；与 0031/0032 打包（Claude 插件 hooks 加载） |
+| 0033 | `0033-permission-save-fallback.patch` | `config/permission.rs` | 通用 | #14534 | unknown | 中 | 并入 0010 的 rename 回退补丁（上游无对应线程） |
 | 0034 | `0034-redact-tool-secrets.patch` | `agents/extension_manager/mod.rs`、`agents/extension_manager/tests.rs` | 灰色 | unknown | unknown | 中 | 可提：按环境变量名模式脱敏工具输出；需上游接受“输出可能被改写”的策略 |
-| 0035 | `0035-command-rule-save-fallback.patch` | `permission/command_policy_manager.rs` | 通用 | unknown | unknown | 中 | 并入 0010 的 rename 回退补丁（依赖 0006 引入的文件） |
-| 0036 | `0036-efs-source-and-cache-fallbacks.patch` | `sources.rs`、`canonical/registry.rs` | 通用 | unknown | unknown | 中 | 并入 0010 的 rename 回退补丁 |
+| 0035 | `0035-command-rule-save-fallback.patch` | `permission/command_policy_manager.rs` | 通用 | unknown | unknown | 中 | 并入 0010 的 rename 回退补丁（依赖 0006 引入的文件；上游无对应线程） |
+| 0036 | `0036-efs-source-and-cache-fallbacks.patch` | `sources.rs`、`canonical/registry.rs` | 通用 | #14534 | unknown | 中 | 并入 0010 的 rename 回退补丁（上游无对应线程） |
 | 0037 | `0037-tool-outcome-meta.patch` | `acp/server/tool_calls/conversion.rs`、`inference.rs`、`tool_approval.rs`（+2） | 灰色 | unknown | unknown | 中 | 可提：`_meta.goose.outcome` 机器可读结果；跨 `oi-kit-agent` 改动需一并提 |
-| 0038 | `0038-plugin-move-efs-fallback.patch` | `plugins/mod.rs`、`plugins/formats/gemini.rs`、`plugins/formats/open_plugins.rs` | 通用 | unknown | unknown | 中 | 并入 0010 的 rename 回退补丁 |
+| 0038 | `0038-plugin-move-efs-fallback.patch` | `plugins/mod.rs`、`plugins/formats/gemini.rs`、`plugins/formats/open_plugins.rs` | 通用 | #14534 | unknown | 中 | 并入 0010 的 rename 回退补丁（上游无对应线程） |
 | 0039 | `0039-tool-outcome-coverage.patch` | `agents/state_machine/ops_toolcalling.rs`、`agents/state_machine/tool_hooks.rs`、`tool_approval.rs`（+1） | 灰色 | unknown | unknown | 中 | 随 0037 打包（outcome 覆盖补全，部分依赖 0006） |
-| 0040 | `0040-authenticated-ready-endpoint.patch` | `acp/transport/mod.rs` | 灰色 | unknown | unknown | 中 | 可提：复用既有 ACP token 中间件的 `/ready` 探针，9 行改动 |
-| 0041 | `0041-shell-secret-env-scrub.patch` | `agents/platform_extensions/developer/shell.rs` | 私有 | unknown | unknown | 低 | 不外提：依赖 `ZODER_SECRET_ENV_NAMES` 约定 |
-| 0042 | `0042-mcp-secret-env-scrub.patch` | `mcp/stdio.rs` | 私有 | unknown | unknown | 低 | 不外提：同上，`ZODER_SECRET_ENV_NAMES` |
+| 0040 | ~~`0040-authenticated-ready-endpoint.patch`~~（已删） | `acp/transport/mod.rs` | 已外移 | — | — | — | 2026-12-25 外移到 Zoder 侧：就绪探测改走上游既有 `/mcp-app-proxy?secret=` 鉴权路由（v1.63.0 与 v1.64.0 均存在），原 `/ready` 路由已不存在 |
+| 0041 | `0041-secret-env-scrub.patch`（合并 0041–0042，2 个原补丁） | `agents/platform_extensions/developer/shell.rs` | 私有 | unknown | unknown | 低 | 合并 2 个私有/兼容补丁为单文件（0041、0042）；不外提：依赖 `ZODER_SECRET_ENV_NAMES` 约定 |
 | 0043 | `0043-windows-image-path-detection.patch` | `images.rs` | 通用 | unknown | unknown | 高 | 可提：`detect_image_path` 识别盘符/UNC/反斜杠，并修正 `clean_path` 把 `\.` 当作转义、吞掉分隔符反斜杠（`\.tmp` 变 `.tmp`）的缺陷；补丁未新增测试，只给既有 Unix 专属字面反斜杠测试加 `#[cfg(unix)]`，上游提案需自带 Windows 平台测试 |
 | 0044 | `0044-rustfmt-test-assertions.patch` | `plugins/mcp_servers.rs`、`sources.rs` | 通用 | unknown | unknown | 低 | 低优先：纯格式化；随相关补丁顺手提 |
 | 0045 | `0045-env-lock-tests.patch` | `acp/server/apps.rs`、`goose_apps/cache.rs`、`hints/load_hints.rs` | 通用 | unknown | unknown | 低 | 低优先：测试环境变量加锁，消除并行竞争 |
 | 0046 | `0046-logging-env-lock.patch` | `logging.rs` | 通用 | unknown | unknown | 低 | 低优先：logging 测试用临时根 + env_lock |
-| 0047 | `0047-session-fork-branch.patch` | `acp/server.rs`、`acp/server/fork_session.rs`、`session/session_manager.rs`（+1） | 灰色 | unknown | unknown | 中 | 可提：fork 精确分支 + `promptMessageId`，含存储层改动与测试 |
+| 0047 | `0047-session-fork-branch.patch` | `acp/server.rs`、`acp/server/fork_session.rs`、`session/session_manager.rs`（+1） | 灰色 | #14464 | unknown | 中 | 可提：fork 精确分支 + `promptMessageId`，含存储层改动与测试；上游桌面端 /breakout（#14464 OPEN）需要同一能力域 |
 | 0048 | `0048-redact-token-patterns.patch` | `agents/extension_manager/mod.rs`、`agents/extension_manager/tests.rs` | 灰色 | unknown | unknown | 中 | 随 0034 打包：内置 token 模式 + 用户级 `redaction.yaml` |
 | 0049 | `0049-typesafe-decision-endpoint.patch` | `agents/services.rs` | 灰色 | unknown | unknown | 低 | 需先与上游对齐 `DecisionProvider` 抽象再提 |
 | 0050 | `0050-auto-effort-custom-providers.patch` | `agents/services.rs` | 灰色 | unknown | unknown | 中 | 暂缓：把 `ThinkingEffortSupport::Unspecified` 从“无 effort”改为返回 `AUTO_EFFORTS` 全集，是对上游既有语义的变更（非缺陷修复），无上游认可证据 |
 | 0051 | `0051-secret-broker.patch` | `config/base.rs` | 私有 | unknown | unknown | 低 | 不外提：`ZODER_SECRET_BROKER_URL/TOKEN` + HTTP 明文 broker 客户端 |
 | 0052 | `0052-workspace-trust.patch` | `acp/server.rs`、`agents/services.rs`、`sources.rs` 等 32 个文件 | 私有 | unknown | unknown | 低 | 不外提：工作区信任门，含 `ZODER_WORKSPACE_TRUST_FILE` 与逐会话过滤 |
 | 0053 | `0053-skill-frontmatter-execution.patch` | `agents/platform_extensions/summon.rs`、`skills/mod.rs`、`skills/operation.rs`（+2） | 灰色 | unknown | unknown | 中 | 与 0027/0061 一起提（frontmatter 执行语义） |
-| 0054 | `0054-builtin-skill-pack.patch` | `skills/builtins/brainstorm.md`、`debug.md`、`plan.md` | 私有 | unknown | unknown | 低 | 不外提：内置技能内容包，属产品文案 |
+| 0054 | ~~`0054-builtin-skill-pack.patch`~~（已删） | `skills/builtins/brainstorm.md`、`debug.md`、`plan.md` | 已外移 | — | — | — | 2026-12-25 外移到 Zoder：7 个方法论技能由 `apps/desktop/src-tauri/skills/*.md` 投放为 goose 配置目录 `skills/` 的应用托管全局技能 |
 | 0055 | `0055-auto-effort-test-expectations.patch` | `agents/state_machine/tests/mod.rs` | 灰色 | unknown | unknown | 低 | 不外提：整个补丁只是把上游既有断言 `available_auto_efforts(.., Unspecified).is_empty()` 改成 `.len() == 5`（0055:9–14 删 5 增 10），而 `Unspecified` 返回全集正是 0050 的改动（0050:11 `AUTO_EFFORTS.into_iter().collect()`）；无新增测试、无独立修复，脱离 0050 应用后必挂，故随 0050 提 |
-| 0056 | `0056-methodology-skills.patch` | `skills/builtins/tdd.md`、`verify.md` | 私有 | unknown | unknown | 低 | 不外提：方法论技能内容 |
-| 0057 | `0057-read-section-tool.patch` | `agents/platform_extensions/developer/mod.rs`、`agents/platform_extensions/developer/section.rs` | 灰色 | unknown | unknown | 中 | 可提：`read_section` 新工具 427 行；上游是否接受新内置工具待议 |
-| 0058 | `0058-sdd-ledger-skill.patch` | `skills/builtins/sdd.md` | 私有 | unknown | unknown | 低 | 不外提：`.zoder/sdd/ledger.json` 约定 |
-| 0059 | `0059-plan-sdd-reference.patch` | `skills/builtins/plan.md` | 私有 | unknown | unknown | 低 | 不外提：plan 技能引用 Zoder SDD 账本 |
-| 0060 | `0060-skill-tool-and-model-overrides.patch` | `agents/mod.rs`、`agents/services.rs`、`agents/skill_settings.rs`（+6） | 灰色 | unknown | unknown | 中 | 可提：技能级工具/模型覆盖，新增两个模块需设计评审 |
-| 0061 | `0061-agent-frontmatter-execution.patch` | `agents/platform_extensions/summon.rs` | 灰色 | unknown | unknown | 中 | 与 0027/0053 一起提（agent frontmatter 执行） |
-| 0062 | `0062-skill-context-fork.patch` | `agents/state_machine/ops_skills.rs`、`agents/state_machine_builder.rs`、`skills/operation.rs` | 灰色 | unknown | unknown | 中 | 可提：技能上下文 fork，跨 `oi-kit-agent` 需一并提 |
+| 0056 | ~~`0056-methodology-skills.patch`~~（已删） | `skills/builtins/tdd.md`、`verify.md` | 已外移 | — | — | — | 2026-12-25 外移到 Zoder（同上），不再是 goose 内置技能 |
+| 0057 | `0057-skill-semantics.patch`（合并 0057–0062，4 个原补丁） | `agents/platform_extensions/developer/mod.rs`、`agents/platform_extensions/developer/section.rs` | 灰色 | unknown | unknown | 中 | 合并 4 个私有/兼容补丁为单文件（0057、0060、0061、0062）；可提：`read_section` 新工具 427 行；上游是否接受新内置工具待议 |
+| 0058 | ~~`0058-sdd-ledger-skill.patch`~~（已删） | `skills/builtins/sdd.md` | 已外移 | — | — | — | 2026-12-25 外移到 Zoder（同上），不再是 goose 内置技能 |
+| 0059 | ~~`0059-plan-sdd-reference.patch`~~（已删） | `skills/builtins/plan.md` | 已外移 | — | — | — | 2026-12-25 外移：SDD 引用并入 Zoder 的 `plan.md` |
 | 0063 | `0063-hook-event-surface.patch` | `agents/state_machine/session.rs`、`agents/state_machine/tool_hooks.rs`、`hooks/mod.rs`（+3） | 灰色 | unknown | unknown | 中 | 可提：扩展 Claude 兼容 hook 事件面；`WorktreeCreate/Remove` 是 Claude 事件名，非我方 worktree 逻辑 |
-| 0064 | `0064-companion-skill.patch` | `skills/builtins/companion.md` | 私有 | unknown | unknown | 低 | 不外提：`.zoder/companion/*` 约定 |
+| 0064 | ~~`0064-companion-skill.patch`~~（已删） | `skills/builtins/companion.md` | 已外移 | — | — | — | 2026-12-25 外移到 Zoder（同上） |
 | 0065 | `0065-disable-global-skills.patch` | `skills/mod.rs` | 灰色 | unknown | unknown | 中 | 可提：`GOOSE_DISABLE_GLOBAL_SKILLS` 开关，goose 命名空间、无 Zoder 字样 |
 | 0066 | `0066-global-lifecycle-hooks.patch` | `agents/services.rs`、`config/base.rs`、`hooks/mod.rs`（+2） | 灰色 | unknown | unknown | 中 | 可提：全局 hooks 生命周期（配置变更/工作目录切换） |
 | 0067 | `0067-agent-worktree-isolation.patch` | `agents/mod.rs`、`agents/services.rs`、`agents/subagent_worktree.rs`（+1） | 私有 | unknown | unknown | 低 | 不外提：子代理 worktree 隔离；临时目录前缀 `zoder-worktree-{}`，测试用 git 身份 `zoder@local` |
@@ -92,17 +115,23 @@ env/端口/技能包/协议扩展；**灰色**＝上游或许有收益但属 fea
 | 0071 | `0071-source-layers.patch` | `acp/server/sources.rs`、`custom_requests.rs`、`skills/mod.rs` | 灰色 | unknown | unknown | 低 | 暂缓：`include_shadowed` 层列表目前只服务我方 UI |
 | 0072 | `0072-claude-hook-exit-zero-and-plain-context.patch` | `hooks/mod.rs` | 灰色 | unknown | unknown | 中 | 拆两半：仅“exit 0 一律 Allow”是独立普适语义，可单独上游化；“纯文本 stdout 进上下文”依赖 0022 引入的 `additional_context_from_run`，两半的 diff 上下文又都基于 0009 的 `HookRun` 重构，需改写为上游形态再提 |
 | 0073 | `0073-session-suggest.patch` | `acp/server/custom_dispatch.rs`、`acp/server/manage_sessions.rs`、`custom_requests.rs` | 私有 | unknown | unknown | 低 | 不外提：会话标题/提问建议是 Zoder UI 产品流程 |
+| 0074 | `0074-hook-context-tool-pairing.patch` | `agents/session_hooks.rs`、`agents/state_machine/hooks_lifecycle.rs`、`oi-kit-provider-types/src/formats/openai.rs` | 灰色 | unknown | unknown | 中 | 与 hooks 兼容层同簇，依赖 0009 的 `HookRun` 上下文；单独提没有意义 |
+| 0075 | `0075-tool-call-label-language.patch` | `acp/server.rs`、`acp/server/tool_calls/enrichment.rs`、`tool_call_labels.rs`（新增） | 灰色 | unknown | unknown | 中 | 可提：工具调用标签的语言选择是通用 ACP 展示能力，不绑定 Zoder UI |
+| 0076 | `0076-command-policy-hardening.patch` | `permission/command_policy.rs`、`permission/command_policy_manager.rs` | 灰色 | #11399 | unknown | 高 | 与 0006 同簇（上游 #11399）；我方已实现整串全位置匹配与 `git -c` / `find -exec` 结构化检查，对应上游讨论里的复合命令与包装命令绕过风险 |
+| 0077 | `0077-mcp-env-user-declared.patch` | `oi-kit-agent/src/mcp/stdio.rs` | 灰色 | unknown | unknown | 低 | 与 0042 同簇（secret 传递），依赖我方 secret broker 的约定 |
+| 0078 | `0078-deep-contract-handshake.patch` | `acp/server.rs` | 私有 | unknown | unknown | 低 | 不外提：`_meta.zoder.deepContract` 是 Zoder 深度契约的握手载体，与 `ui/src/backendContract.json` 强绑定 |
 
 ## 汇总
 
 | 分类 | 数量 | 编号 |
 |---|---|---|
-| 通用 | 17 | 0001, 0002, 0003, 0010, 0011, 0016, 0025, 0033, 0035, 0036, 0038, 0043, 0044, 0045, 0046, 0068, 0070 |
-| 灰色 | 45 | 0004–0009, 0012–0015, 0017–0024, 0026–0032, 0034, 0037, 0039, 0040, 0047, 0048, 0049, 0050, 0053, 0055, 0057, 0060–0063, 0065, 0066, 0069, 0071, 0072 |
-| 私有 | 11 | 0041, 0042, 0051, 0052, 0054, 0056, 0058, 0059, 0064, 0067, 0073 |
-| 合计 | 73 | — |
+| 通用 | 16 | 0001, 0002, 0003, 0010, 0011, 0025, 0033, 0035, 0036, 0038, 0043, 0044, 0045, 0046, 0068, 0070 |
+| 灰色 | 29 | 0004, 0006, 0007, 0009, 0012, 0013, 0026, 0029, 0030, 0034, 0037, 0039, 0047, 0048, 0049, 0050, 0053, 0055, 0057, 0063, 0065, 0066, 0069, 0071, 0072, 0074, 0075, 0076, 0077 |
+| 私有 | 6 | 0041, 0051, 0052, 0067, 0073, 0078 |
+| 已外移（不再有补丁） | 8 | 0005、0040（2026-12-25 分别由桥层丢弃 Origin、就绪探测改走上游 `/mcp-app-proxy` 替代）；0054、0056、0058、0059、0064（2026-12-25 内容型内置技能改由 Zoder 投放，见 `skill-layers` 规格修订）；0008（2026-12-25 断线待审批改由桥层保持 sidecar 连接实现） |
+| 合计 | 51 | — |
 
-按回推价值：高 7（0001、0002、0003、0011、0016、0043、0070）、中 43、低 23。
+按回推价值：高 9（0001、0002、0003、0006、0011、0013、0043、0070、0076）、中 27、低 15。
 
 可合并成单个上游提案的簇：
 
@@ -143,8 +172,12 @@ env/端口/技能包/协议扩展；**灰色**＝上游或许有收益但属 fea
 
 - **0004**：`capabilities.json` 的路径与字段是我方约定，还是上游可接受的通用画像文件，
   补丁内看不出上游既有约定，故记灰色而非通用。
-- **0005/0040**：都改 `acp/transport/mod.rs`。0005 加入的是 Tauri WebView 专用 origin，
-  0040 复用既有 token 中间件；两者对“上游是否愿意为桌面壳放宽默认策略”敏感，故记灰色。
+- **0005/0040**（已于 2026-12-25 外移删除，不再是补丁）：两者都改
+  `acp/transport/mod.rs`。0005 加入 Tauri WebView 专用 origin，0040 复用既有 token
+  中间件加 `/ready`。外移路径：0005 由 Zoder 桥在转发内置 sidecar 握手时丢弃
+  `Origin` 头（`acp_bridge/ws_protocol.rs::rewrite_head`），桥本身即回环客户端；
+  0040 由就绪探测改走上游既有 `/mcp-app-proxy?secret=` 鉴权路由。两条都不再需要
+  上游为桌面壳放宽默认策略。
 - **0012/0029/0047/0071/0073**：都触碰 `goose-acp-types/src/custom_requests.rs`，落在
   “ACP 协议扩展”与“通用客户端能力”的边界上。判据取“是否只服务 Zoder 产品流程”：
   0012/0029/0047 为增量且客户端无关，记灰色；0071 的 `include_shadowed` 与 0073 的
@@ -165,8 +198,9 @@ env/端口/技能包/协议扩展；**灰色**＝上游或许有收益但属 fea
 
 台账是快照，不是一次性产物。本节只定义“什么时候做什么”，不新增脚本、工作流或后台任务。
 
-“上游已合并”列当前全为 `unknown`，与“上游 issue/PR”列同源：仓库内没有任何补丁已合入上游的
-证据，取得证据前不得填“是”。
+“上游已合并”列当前全为 `unknown`：仓库内没有任何补丁已合入上游的证据，取得证据前
+不得填“是”。“上游 issue/PR”列在 2026-12-25 已从 `unknown` 补入检索到的真实编号，
+只代表该主题在上游有对应线程，不等于上游接受了我方实现。
 
 ### 每次升级 goose（固定提交变更）
 
@@ -181,7 +215,7 @@ env/端口/技能包/协议扩展；**灰色**＝上游或许有收益但属 fea
    - 补丁已被上游吸收 → 该行“上游已合并”改填对应上游提交或 PR，“决策”写明删除该补丁的版本；
    - 上游改的是语义而非吸收（行为冲突） → 该行“决策”改为重新设计，并按事实重判分类。
 3. 刷新基线引用：本文件开头写明的固定提交
-   `12226d47d49606fae384e3e212c68f08ef862454`（tag `v1.62.0`），以及
+   `b36eb94b2627949b741a07834646bb6b41717061`（tag `v1.63.0`），以及
    `docs/goose/backport-candidates/` 各说明里的基线提交。两处与 `scripts/build-goose.ps1`
    不一致时，视为台账过期，先补齐再改补丁。
 
@@ -213,6 +247,14 @@ env/端口/技能包/协议扩展；**灰色**＝上游或许有收益但属 fea
 - 已按 Task 9 在固定提交上验证的三个候选 0001/0002/0003，材料在
   `docs/goose/backport-candidates/`，各含 diff 摘要与测试记录；后续新增候选沿用同一目录与
   同一结构；
+- 2026-12-25 三份上游对接材料**已获 owner 明确批准后发布**：
+  - `0006-0076-command-policy.md`：对应上游 #11399（OPEN，维护者已定方向）。结论是**不能按现状
+    提 PR**（与上游已定设计有四处冲突），可贡献的是 19 条单测覆盖的负面向量与一项 fail-open
+    缺陷确认；**已以评论形式发布测试向量**：[#11399 issuecomment-8057529472](https://github.com/aaif-goose/goose/issues/11399#issuecomment-8057529472)。
+  - `0008-pending-approval-replay.md`：对应上游 #11684（OPEN）与已关闭未合并的 PR #11668。
+    结论是**不另开 PR**，**已在 #11684 下发布**“审批等待在传输终止时的最小可验证行为”与两个回归用例：[#11684 issuecomment-8057530538](https://github.com/aaif-goose/goose/issues/11684#issuecomment-8057530538)。
+  - `efs-rename-fallback-cluster.md`：0010/0033/0035/0036/0038 五补丁合并提案，上游无对应线程；
+    0010/0033/0036/0038 可直接应用（含 v1.64.0），0035 依赖 0006 不能随簇提。**已作为新 issue 提交**：[aaif-goose/goose#14534](https://github.com/aaif-goose/goose/issues/14534)。
 - 候选被上游拒收时，回到“灰色”并写明拒收理由与上游链接，同时把该候选说明标注为已撤回。
 
 ### 归属与触发

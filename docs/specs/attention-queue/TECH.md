@@ -19,7 +19,7 @@
 
 ## 风险
 
-- 断线重连时审批请求由 sidecar 重放（补丁 0008）；若重放与本地队列同时存在，需要按请求标识去重。
+- 断线重连时审批请求由 Zoder 桥保持 sidecar 连接后经上游 `resend_pending_tool_permissions` 重放（2026-12-25 起不再用补丁 0008；见 `acp_bridge.rs::relay_sidecar` 的 linger 逻辑）；若重放与本地队列同时存在，需要按请求标识去重。
 - 系统通知依赖桌面命令；浏览器模式下静默跳过。
 - 通知策略依赖窗口焦点，WebView 层失焦检测在个别平台上可能滞后。
 
@@ -39,7 +39,7 @@
 - [x] I. 规格先行：PRODUCT 已记录跨会话审批、通知与持久化行为。
 - [x] II. 验证门禁：`attention.test.ts`、`permission.test.ts`、`AttentionCenter.test.tsx`、`ui/e2e/attention.spec.ts` 覆盖；presubmit 通过。
 - [x] III. 安全边界：条目只存会话标识与摘要，不存密钥；权限请求最终必须 resolve；断线统一取消。
-- [x] IV. 补丁与依赖：依赖 goose 审批重放补丁 `0008`，补丁已有测试；未新增依赖。
+- [x] IV. 补丁与依赖：不再依赖 goose 审批重放补丁（0008 已于 2026-12-25 删除，改由桥层 linger 实现）；未新增依赖。
 - [x] V. 许可证与来源：未复制外部代码。
 - [x] VI. 界面与文案：通知与审批文案走 `t()`；键盘导航与无障碍标签已覆盖。
 - [x] VII. 简单优先与可回滚：纯函数模型 + `localStorage`；关闭 `AttentionCenter` 即可回滚。

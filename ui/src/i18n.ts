@@ -1540,6 +1540,152 @@ const EN: Record<string, string> = {
   "预览结果": "Preview result",
   "高风险功能可在此关闭；关闭后立即生效。":
     "Risky features can be turned off here; changes apply immediately.",
+  "推荐": "Recommended",
+  "高级": "Advanced",
+  "实验": "Experimental",
+  "推荐的差异化能力与日常功能，默认开启。":
+    "Recommended differentiators and everyday features, on by default.",
+  "需要额外配置或注意影响的高级能力，按需开启。":
+    "Advanced capabilities that need extra setup or care; enable as needed.",
+  "仍在完善中的能力，可能出现行为变化。":
+    "Capabilities still being refined; behavior may change.",
+  "立即生效；开启后仍受工作区信任、命令审批与密钥规则约束。":
+    "Takes effect immediately; workspace trust, command approval and key rules still apply.",
+  "认识 Zoder 的差异化能力": "Meet Zoder's differentiating capabilities",
+  "默认路径上可见的能力与保障范围。选择稍后再说也会记住，之后可在设置中随时调整。":
+    "The capabilities and guarantees visible on the default path. Choosing Later is remembered too; you can adjust anytime in Settings.",
+  "在同一个工作区并行使用 goose（内置）与已发现的外部后端，线程各自绑定后端。":
+    "Run goose (built-in) and discovered external backends side by side in one workspace, with each thread bound to its backend.",
+  "MCP 与技能集中登记，按后端授权或投影，凭据只存系统凭据管理器。":
+    "Register MCP servers and skills once, grant or project them per backend, and keep credentials in the system credential store only.",
+  "按需开启：把子任务委派给其他后端，支持并行扇出与审批冒泡。":
+    "Opt-in: delegate subtasks to other backends, with parallel fan-out and approval bubbling.",
+  "工作区信任、命令审批、工具输出脱敏与密钥代理；下方矩阵列出三类后端的保障范围。":
+    "Workspace trust, command approval, tool-output redaction and the secret broker; the matrix below lists guarantees for all three backend kinds.",
+  "保护与信任": "Protection and trust",
+  "保护矩阵": "Protection matrix",
+  "已开启": "On",
+  "已关闭": "Off",
+  "启用推荐能力": "Enable recommended",
+  "前往配置": "Open settings",
+  "稍后再说": "Later",
+  "配置已更新并重新连接内置后端":
+    "Configuration updated and the bundled backend reconnected",
+  "配置已更新；当前回合或审批结束后自动重连生效":
+    "Configuration updated; the bundled backend reconnects after the current turn or approval finishes",
+  "配置已更新；将在下次使用 goose（内置）时生效":
+    "Configuration updated; it applies the next time goose (built-in) is used",
+  "配置已更新；当前回合或审批结束后自动重连生效。":
+    "Configuration updated; the bundled backend reconnects after the current turn or approval finishes.",
+  "配置已更新；将在下次使用 goose（内置）时生效。":
+    "Configuration updated; it applies the next time goose (built-in) is used.",
+  "配置已更新，但重连失败：{message}":
+    "Configuration updated, but reconnecting failed: {message}",
+  "密钥写入 Windows 凭据管理器；保存后自动重连内置后端生效。":
+    "The key is stored in Windows Credential Manager; saving reconnects the bundled backend automatically.",
+  "填入各提供商的 API 密钥即可使用其模型；保存后自动重连生效。":
+    "Enter each provider's API key to use its models; saving reconnects automatically.",
+  "首次使用配置": "First-run setup",
+  "第 {step} 步，共 3 步": "Step {step} of 3",
+  "选择模型供应商": "Choose a model provider",
+  "未保存密钥": "No key saved",
+  "输入 API 密钥（可跳过，稍后在设置中填写）":
+    "Enter API key (optional; you can fill it in later)",
+  "将写入 Windows 凭据管理器；保存后自动重连内置后端生效。":
+    "Stored in Windows Credential Manager; saving reconnects the bundled backend automatically.",
+  "保存并继续": "Save and continue",
+  "稍后配置": "Set up later",
+  "连接成功，返回 {count} 个模型": "Connected; {count} models returned",
+  "连接失败：{message}": "Connection failed: {message}",
+  "选择默认模型": "Choose a default model",
+  "暂无可用模型，可稍后在设置中填写。":
+    "No models available yet; you can fill them in later in Settings.",
+  "设为默认并继续": "Set default and continue",
+  "打开工作区": "Open workspace",
+  "选择已有文件夹，或先打开示例工作区完成一次 3 分钟任务。":
+    "Choose an existing folder, or open the example workspace for a 3-minute task.",
+  "选择工作区并打开": "Choose and open workspace",
+  "打开示例工作区": "Open example workspace",
+  "本地指标": "Local metrics",
+  "只保存在本机的摘要计数，不包含密钥、消息正文或文件内容，也不会自动上传。":
+    "Summary counts stored on this machine only; they contain no keys, message bodies or file content and are never uploaded automatically.",
+  "首次成功任务耗时": "Time to first successful task",
+  "{seconds} 秒": "{seconds}s",
+  "{minutes} 分钟": "{minutes} min",
+  "完成任务": "Completed tasks",
+  "审批通过 / 拒绝": "Approvals allowed / denied",
+  "Token 与估算成本": "Tokens and estimated cost",
+  "未估算": "not estimated",
+  "协作任务": "Collaboration tasks",
+  "后端使用分布": "Backend usage",
+  "暂无数据": "No data yet",
+  "清除本机使用指标？": "Clear local usage metrics?",
+  "清除本地指标": "Clear local metrics",
+  "导出诊断包": "Export diagnostic package",
+  "JSON 文件": "JSON files",
+  "导出失败：{message}": "Export failed: {message}",
+  "保存后自动重连内置后端生效。":
+    "Saving reconnects the bundled backend automatically.",
+  "反馈问题": "Report an issue",
+  "桥层提示：该请求命中高危命令模式（{matched}）。请核对命令后再批准；外部后端不继承 Zoder 命令策略。":
+    "Bridge notice: this request matches a high-risk command pattern ({matched}). Review the command before approving; external backends do not inherit Zoder's command policy.",
+  "桥层提示：请核对工具请求后再批准。":
+    "Bridge notice: review the tool request before approving.",
+  "协作模板": "Collaboration template",
+  "按阶段顺序使用不同后端：上一阶段产出会以不可信引用块传给下一阶段。每个阶段需显式选择后端。":
+    "Use a different backend per stage in order: each stage receives the previous output as an untrusted quote block. Choose a backend explicitly for every stage.",
+  "选择模板": "Choose template",
+  "描述要完成的任务；计划、执行、审查三个阶段都会看到它。":
+    "Describe the task; the plan, execute and review stages all receive it.",
+  "阶段后端": "Stage backends",
+  "计划": "Plan",
+  "请选择后端": "Choose a backend",
+  "隔离方式": "Isolation",
+  "每阶段独立 worktree（默认）": "One worktree per stage (default)",
+  "另存为模板名称": "Save as template name",
+  "保存为模板": "Save as template",
+  "删除模板": "Delete template",
+  "开始协作": "Start collaboration",
+  "模板超过大小上限": "Template exceeds the size limit",
+  "请输入模板名称": "Enter a template name",
+  "模板至少需要一个阶段": "A template needs at least one stage",
+  "模板已保存": "Template saved",
+  "模板已删除": "Template deleted",
+  "请输入协作任务": "Enter a collaboration task",
+  "请为每个阶段选择后端": "Choose a backend for every stage",
+  "开启多后端并发后可使用协作模板。":
+    "Enable concurrent backends to use collaboration templates.",
+  "计划 → 执行 → 审查三阶段协作：每阶段显式选择后端，阶段间产出以不可信引用传递，审批仍由你回答。":
+    "Three-stage plan → execute → review collaboration: choose a backend per stage explicitly, pass stage output as untrusted quotes, and answer approvals yourself.",
+  "取消当前协作": "Cancel current collaboration",
+  "新建协作": "New collaboration",
+  "自定义模板": "Custom templates",
+  "暂无自定义模板": "No custom templates yet",
+  "阶段": "stages",
+  "暂无协作记录": "No collaboration runs yet",
+  "独立 worktree": "Isolated worktree",
+  "共享工作区": "Shared workspace",
+  "打开线程": "Open thread",
+  "团队资产": "Team assets",
+  "导出工作区 .zoder 下受支持资产与非秘密 MCP 结构；包内不包含密钥值，导入前会显示逐项计划。":
+    "Export supported assets under the workspace .zoder directory and non-secret MCP structure; the package contains no credential values and import shows an itemized plan first.",
+  "导出团队资产包": "Export team asset package",
+  "团队资产包 JSON": "Team asset package JSON",
+  "选择 JSON 文件": "Choose JSON file",
+  "预览导入": "Preview import",
+  "导入计划": "Import plan",
+  "包中没有可导入的条目": "The package has no importable items",
+  "新增": "Added",
+  "确认覆盖（先备份）": "Confirm overwrite (backup first)",
+  "确认导入": "Confirm import",
+  "导出团队资产包仅在桌面应用中可用":
+    "Exporting team asset packages is only available in the desktop app",
+  "请先选择工作区": "Choose a workspace first",
+  "请粘贴或选择团队资产包 JSON": "Paste or choose a team asset package JSON",
+  "导入完成：新增 {written}，替换 {replaced}，备份 {backedUp}，跳过 {skipped}，MCP 新增 {mcpAdded}":
+    "Import complete: added {written}, replaced {replaced}, backed up {backedUp}, skipped {skipped}, MCP added {mcpAdded}",
+  "已写入 {written}，已替换 {replaced}，已备份 {backedUp}":
+    "Written {written}, replaced {replaced}, backed up {backedUp}",
   "注意力中心": "Attention center",
   "后台会话的审批、完成与错误提醒。":
     "Approvals, completions and errors from background sessions.",
@@ -1787,6 +1933,7 @@ const EN: Record<string, string> = {
   "设为默认后端": "Set as default backend",
   "运行发现向导": "Run discovery wizard",
   "将 {name} 设为默认后端": "Set {name} as default backend",
+  "「设为默认后端」只决定新建线程使用哪个后端，不会切换当前连接；切换当前连接请使用卡片上的切换按钮或输入框里的后端下拉。": "“Set as default backend” only decides what new threads use — it does not switch the current connection. To switch now, use the switch button on a card or the backend dropdown in the composer.",
   "使用 goose 自己的 provider 配置": "Uses goose's own provider configuration",
   "需要先登录 Claude CLI（本步不会登录）": "Sign in to Claude CLI first (this step does not sign in)",
   "需要先登录 Codex（本步不会登录）": "Sign in to Codex first (this step does not sign in)",
@@ -2196,12 +2343,37 @@ const EN: Record<string, string> = {
   "最大委派深度": "Maximum delegation depth",
   "最大并发委派数": "Maximum concurrent delegations",
   "后端保障范围": "Backend protection scope",
-  "后端内保护：工作区信任、命令策略、工具输出脱敏与密钥代理（来自 Zoder 的 goose 补丁）。":
-    "In-backend protection: workspace trust, command policy, tool-output redaction and the secret broker (from Zoder's goose patches).",
-  "外部后端以当前用户权限运行，不继承 Zoder 的 goose 补丁：工作区信任、命令策略和工具输出脱敏需由你自行把关。":
-    "External backends run with your user privileges and do not inherit Zoder's goose patches: review workspace trust, command policy and tool-output redaction yourself.",
-  "Zoder 桥：MCP 凭据在桥内解析且不写入日志、方法级审计、按后端隔离的审批路由与 Zoder MCP 授权。":
-    "Zoder bridge: MCP credentials are resolved in the bridge without logging, method-level audit, backend-isolated approval routing and Zoder MCP grants.",
+  "桥基线（所有后端）：{items}": "Bridge baseline (all backends): {items}",
+  "完整（内置 goose 进程内）：{items}":
+    "Complete (bundled goose, in-process): {items}",
+  "桥层部分：{items}": "Bridge partial: {items}",
+  "不可用：{items}": "Unavailable: {items}",
+  "不保障：不继承 Zoder 的 goose 深度能力，上述保护需由你自行把关。":
+    "Not guaranteed: this backend does not inherit Zoder's deep goose capabilities; review the protections above yourself.",
+  "不保障：未标为完整的项不享有内置 goose 的进程内保证。":
+    "Not guaranteed: items not marked complete do not have the bundled goose in-process guarantee.",
+  "内置 goose 未声明深度契约，深度能力按桥层部分或不可用降级。":
+    "Bundled goose did not declare a deep contract; deep capabilities degrade to bridge partial or unavailable.",
+  "MCP 凭据在桥内解析且不写入日志":
+    "MCP credentials are resolved in the bridge and never logged",
+  "方法级审计": "Method-level audit",
+  "按后端隔离的审批路由": "Backend-isolated approval routing",
+  "Zoder MCP 授权": "Zoder MCP grants",
+  "命令策略": "Command policy",
+  "工具输出脱敏与密钥代理": "Tool-output redaction and secret broker",
+  "Claude hooks 兼容": "Claude hooks compatibility",
+  "技能与代理语义": "Skill and agent semantics",
+  "ACP 会话与界面扩展": "ACP session and UI extensions",
+  "模型与供应商可靠性": "Model and provider reliability",
+  "桥基线（所有后端）：MCP 凭据在桥内解析且不写入日志、方法级审计、按后端隔离的审批路由与 Zoder MCP 授权。":
+    "Bridge baseline (all backends): MCP credentials are resolved in the bridge without logging, method-level audit, backend-isolated approval routing and Zoder MCP grants.",
+  "仅内置 goose 补丁提供：工作区信任、命令策略、工具输出脱敏与密钥代理。":
+    "Bundled goose patches only: workspace trust, command policy, tool-output redaction and the secret broker.",
+  "仅内置 goose 补丁提供（当前后端不保障）：工作区信任、命令策略与工具输出脱敏。":
+    "Bundled goose patches only (not guaranteed for this backend): workspace trust, command policy and tool-output redaction.",
+  "不保障：不继承 Zoder 的 goose 补丁，上述保护需由你自行把关。":
+    "Not guaranteed: this backend does not inherit Zoder's goose patches; review the protections above yourself.",
+  "不保障项：无。": "Not guaranteed: none.",
   "终端托管降级：不提供结构化审批卡、能力探测与工具卡，能力层级低于结构化 ACP 后端。":
     "Terminal-hosted degradation: no structured approval cards, capability probing or tool cards; a lower capability tier than structured ACP backends.",
   "权限与交互提示需在终端视图直接回答，不经过结构化审批。":

@@ -20,7 +20,7 @@ import type {
   ComposerMenuAction,
   MentionEntry,
 } from "./components/Composer";
-import { listBackends, setDefaultBackend } from "./backendAdmin";
+import { listBackends, selectBackend } from "./backendAdmin";
 import {
   backendLabel,
   isAcpBackendProfile,
@@ -135,7 +135,17 @@ import type { ComposerHandle } from "./components/Composer";
 import type { FileSelection } from "./components/FilePreview";
 import { useAppStore } from "./state/store";
 import { loadOnboarding } from "./onboarding";
+import {
+  capabilityGuideSeen,
+  firstRunSetupSeen,
+  markCapabilityGuideShown,
+  markFirstRunSetupShown,
+} from "./onboarding";
 import { BackendDiscoveryWizard } from "./components/onboarding/BackendDiscoveryWizard";
+import { CapabilityGuide } from "./components/onboarding/CapabilityGuide";
+import { CollaborationDialog } from "./components/CollaborationDialog";
+import { FirstRunSetup } from "./components/onboarding/FirstRunSetup";
+import { openExampleWorkspace } from "./examples";
 import { useCapability } from "./backendCapabilities";
 import { setWorkspaceTrust } from "./workspaceTrust";
 import { ShortcutProvider } from "./shortcuts/ShortcutProvider";
@@ -205,6 +215,7 @@ export default function App() {
     (state) => state.openDiscoveryWizard,
   );
   const [backendList, setBackendList] = useState<BackendListView | null>(null);
+  const [collaborationOpen, setCollaborationOpen] = useState(false);
   const queued = useAppStore((state) => state.queued);
   const running = useAppStore((state) => state.running);
   const sessions = useAppStore((state) => state.sessions);
@@ -279,12 +290,36 @@ export default function App() {
       label: options.find((option) => option.value === value)?.label ?? value,
       options,
       onSelect: (next) => {
-        void setDefaultBackend(next)
+        // FR-019: the composer dropdown switches the CURRENT backend through
+        // `backend_select` (the pooled-preserving path keeps every other
+        // backend's runtime alive and emits `backend://changed`). Selecting
+        // the active id must be a no-op: `backend_select` would restart the
+        // runtime for nothing.
+        if (next === value) return;
+        if (
+          status === "streaming" &&
+          !window.confirm(t("当前正在生成回复，切换后端会中断它；确定继续吗？"))
+        ) {
+          return;
+        }
+        void selectBackend(next)
           .then((list) => setBackendList(list))
-          .catch((error) => logError("backend-default", error));
+          .catch((error) => logError("backend-switch", error));
       },
     };
-  }, [multiBackendEnabled, backendList, t]);
+  }, [multiBackendEnabled, backendList, t, status]);
+
+  const composerCollaboration = useMemo(() => {
+    if (!multiBackendEnabled || !backendList) return undefined;
+    const usable = backendList.profiles.filter(
+      (profile) =>
+        isAcpBackendProfile(profile) &&
+        isTrustedBackend(profile) &&
+        profile.transport.kind !== "ssh",
+    );
+    if (usable.length < 2) return undefined;
+    return { onOpen: () => setCollaborationOpen(true) };
+  }, [multiBackendEnabled, backendList]);
 
   const handoffTargets = useMemo(() => {
     const options = (backendList?.profiles ?? [])
@@ -322,13 +357,77 @@ export default function App() {
     t,
   ]);
 
+  // differentiation-visibility FR-001: show the capability discovery guide
+  // once per device/version before the discovery wizard can open; never stack
+  // the two modals.
+  const [capabilityGuideOpen, setCapabilityGuideOpen] = useState(
+    () => isTauri() && !capabilityGuideSeen(),
+  );
+
+  function closeCapabilityGuide() {
+    markCapabilityGuideShown();
+    setCapabilityGuideOpen(false);
+  }
+
+  function configureFromCapabilityGuide() {
+    markCapabilityGuideShown();
+    setCapabilityGuideOpen(false);
+    setSettingsSection("features");
+    setSettingsOpen(true);
+  }
+
+  // differentiation-visibility FR-006: when no model source is configured, show
+  // the one-time setup guide after the capability guide closes.
+  const [firstRunSetupOpen, setFirstRunSetupOpen] = useState(false);
+  const [firstRunChecked, setFirstRunChecked] = useState(() => !isTauri());
+
+  function closeFirstRunSetup() {
+    markFirstRunSetupShown();
+    setFirstRunSetupOpen(false);
+  }
+
+  function openExampleFromGuide() {
+    markCapabilityGuideShown();
+    markFirstRunSetupShown();
+    setCapabilityGuideOpen(false);
+    setFirstRunSetupOpen(false);
+    void openExampleWorkspace().catch(() => {});
+  }
+
+  useEffect(() => {
+    if (!isTauri() || capabilityGuideOpen || firstRunChecked) return;
+    let cancelled = false;
+    void invoke<Array<{ hasKey?: boolean }>>("list_model_providers")
+      .then((providers) => {
+        if (cancelled) return;
+        setFirstRunChecked(true);
+        const hasSource =
+          Array.isArray(providers) && providers.some((item) => item.hasKey);
+        if (!hasSource && !firstRunSetupSeen()) setFirstRunSetupOpen(true);
+      })
+      .catch(() => {
+        if (!cancelled) setFirstRunChecked(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [capabilityGuideOpen, firstRunChecked]);
+
   // P1 T018 / FR-009: open the discovery wizard once per device when the
   // MultiBackend capability is available.
   useEffect(() => {
     if (!multiBackendEnabled || discoveryWizardOpen) return;
+    if (capabilityGuideOpen || !firstRunChecked || firstRunSetupOpen) return;
     if (!isTauri()) return;
     if (!loadOnboarding().shown) openDiscoveryWizard();
-  }, [multiBackendEnabled, discoveryWizardOpen, openDiscoveryWizard]);
+  }, [
+    multiBackendEnabled,
+    discoveryWizardOpen,
+    openDiscoveryWizard,
+    capabilityGuideOpen,
+    firstRunChecked,
+    firstRunSetupOpen,
+  ]);
 
   const contextPercentValue = contextPercent(usage);
   const currentSessionUsage = currentId ? usageBySession[currentId] ?? null : null;
@@ -2089,6 +2188,7 @@ export default function App() {
                   mode={composerMode}
                   backend={composerBackend}
                   fanout={composerFanout}
+                  collaboration={composerCollaboration}
                   model={composerModel}
                   menuActions={visibleComposerMenuActions}
                   composerRef={composerRef}
@@ -2237,6 +2337,21 @@ export default function App() {
         />
 
         {multiBackendEnabled && zoderMcpEnabled ? <DelegationDispatcher /> : null}
+        <CollaborationDialog
+          open={collaborationOpen}
+          onClose={() => setCollaborationOpen(false)}
+        />
+        <CapabilityGuide
+          open={capabilityGuideOpen}
+          onClose={closeCapabilityGuide}
+          onConfigure={configureFromCapabilityGuide}
+          onOpenExample={openExampleFromGuide}
+        />
+        <FirstRunSetup
+          open={firstRunSetupOpen}
+          onClose={closeFirstRunSetup}
+          onOpenExample={openExampleFromGuide}
+        />
         <BackendDiscoveryWizard />
         <SettingsDialog
           open={settingsOpen}

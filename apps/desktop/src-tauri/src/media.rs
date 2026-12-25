@@ -93,6 +93,7 @@ pub fn prepare_workspace_media(
     relative: String,
 ) -> Result<String, String> {
     crate::workspace_scope::require_local_scope(&backend)?;
+    crate::workspace::require_active_workspace(&backend, &workspace)?;
     let root = Path::new(&workspace)
         .canonicalize()
         .map_err(|error| error.to_string())?;

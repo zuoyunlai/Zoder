@@ -816,12 +816,44 @@ pub fn apply_plan_with_options(
             PlanAction::NoChange | PlanAction::LeftAlone => skipped += 1,
         }
     }
+    prune_library_backups(workspace);
     Ok(ApplyOutcome {
         updated,
         linked,
         fallback_copied,
         skipped,
     })
+}
+
+/// Audit A8-6: `.zoder/backups/library/` gained one timestamped batch per
+/// apply and was never cleaned, so long-term growth was unbounded. Keep the
+/// newest batches and drop the rest; best effort — a cleanup failure must not
+/// fail an apply that already succeeded.
+const LIBRARY_BACKUP_BATCHES_KEPT: usize = 10;
+
+fn prune_library_backups(workspace: &Path) {
+    let Ok(entries) = fs::read_dir(workspace.join(".zoder/backups/library")) else {
+        return;
+    };
+    let mut batches: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
+        .flatten()
+        .map(|entry| {
+            let path = entry.path();
+            let modified = entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            (modified, path)
+        })
+        .collect();
+    if batches.len() <= LIBRARY_BACKUP_BATCHES_KEPT {
+        return;
+    }
+    batches.sort_by_key(|(modified, _)| *modified);
+    let excess = batches.len() - LIBRARY_BACKUP_BATCHES_KEPT;
+    for (_, path) in batches.into_iter().take(excess) {
+        let _ = fs::remove_dir_all(path);
+    }
 }
 
 /// Removes only files recorded in the manifest whose current hash still
@@ -1027,10 +1059,7 @@ pub fn sync_zoder_stub(
 }
 
 fn workspace_trusted(state: &crate::goose::BackendState, workspace: &str) -> bool {
-    matches!(
-        crate::workspace_trust::status(&state.home, workspace),
-        Ok(Some(crate::workspace_trust::TrustValue::Trusted))
-    )
+    crate::workspace_trust::is_trusted(&state.home, workspace)
 }
 
 /// Backends on the local host whose Zoder MCP grant is currently on.
@@ -1116,8 +1145,15 @@ pub fn library_apply(
 }
 
 #[tauri::command]
-pub fn library_remove(workspace: String, skill: String) -> Result<RemoveOutcome, String> {
+pub fn library_remove(
+    workspace: String,
+    skill: String,
+    state: tauri::State<'_, crate::goose::BackendState>,
+) -> Result<RemoveOutcome, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
+    // Audit batch 1: removal writes into the projection targets, so it obeys
+    // the same workspace-trust gate as plan/apply/stub.
+    crate::workspace::require_trusted_workspace(&state, &workspace)?;
     remove_skill(Path::new(&workspace), &skill)
 }
 

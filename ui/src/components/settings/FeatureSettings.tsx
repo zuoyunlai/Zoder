@@ -12,8 +12,26 @@ import {
   setFeatureEnabled,
   syncFeatureFlagsToBackend,
   useFeature,
+  type FeatureGroup,
   type FeatureId,
 } from "../../features";
+
+const GROUP_ORDER: FeatureGroup[] = ["recommended", "advanced", "experimental"];
+
+const GROUP_COPY: Record<FeatureGroup, { label: string; hint: string }> = {
+  recommended: {
+    label: "推荐",
+    hint: "推荐的差异化能力与日常功能，默认开启。",
+  },
+  advanced: {
+    label: "高级",
+    hint: "需要额外配置或注意影响的高级能力，按需开启。",
+  },
+  experimental: {
+    label: "实验",
+    hint: "仍在完善中的能力，可能出现行为变化。",
+  },
+};
 
 const EXTENSION_LABELS: Record<string, string> = {
   "core.subagent-tasks": "子代理任务卡",
@@ -47,6 +65,9 @@ function FeatureRow({
         <span className="block font-medium">{t(feature.label)}</span>
         <span className="block text-xs text-muted-foreground">
           {t(feature.description)}
+        </span>
+        <span className="block text-[11px] text-muted-foreground">
+          {t("立即生效；开启后仍受工作区信任、命令审批与密钥规则约束。")}
         </span>
       </span>
     </label>
@@ -115,13 +136,35 @@ export function FeatureSettings() {
           {error}
         </p>
       ) : null}
-      {FEATURE_DEFINITIONS.map((feature) => (
-        <FeatureRow
-          key={feature.id}
-          feature={feature}
-          onToggle={(id, enabled) => void toggleFeature(id, enabled)}
-        />
-      ))}
+      {GROUP_ORDER.map((group) => {
+        const features = FEATURE_DEFINITIONS.filter(
+          (feature) => feature.group === group,
+        );
+        if (features.length === 0) return null;
+        return (
+          <section
+            key={group}
+            aria-label={t(GROUP_COPY[group].label)}
+            className="space-y-2"
+          >
+            <div>
+              <h4 className="text-xs font-medium text-muted-foreground">
+                {t(GROUP_COPY[group].label)}
+              </h4>
+              <p className="text-xs text-muted-foreground">
+                {t(GROUP_COPY[group].hint)}
+              </p>
+            </div>
+            {features.map((feature) => (
+              <FeatureRow
+                key={feature.id}
+                feature={feature}
+                onToggle={(id, enabled) => void toggleFeature(id, enabled)}
+              />
+            ))}
+          </section>
+        );
+      })}
       {extensions.length > 0 ? (
         <div className="space-y-2 border-t border-border pt-3">
           <h3 className="flex items-center gap-2 text-sm font-medium">

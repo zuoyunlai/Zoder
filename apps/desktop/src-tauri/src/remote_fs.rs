@@ -472,6 +472,18 @@ impl SftpChannel {
     }
 
     fn write(&mut self, packet: &[u8]) -> Result<(), String> {
+        // Audit C5: only the read side carries a deadline. A hung `ssh.exe`
+        // that stops draining stdin would block `write_all` on a full pipe
+        // forever while holding the channel lock (and with it `close_all`).
+        // Keep request packets under the ~4 KiB anonymous-pipe buffer so the
+        // write always lands without waiting on the peer; a stalled peer is
+        // then caught by the read-side deadline instead of the write.
+        if packet.len() > MAX_REQUEST_PACKET_BYTES {
+            return Err(format!(
+                "SFTP 请求包过大（{} 字节），已拒绝发送",
+                packet.len()
+            ));
+        }
         let stdin = self
             .stdin
             .as_mut()
@@ -883,6 +895,11 @@ struct CachedChannel {
 /// its own handle into `spawn_blocking`: every read here is blocking pipe I/O,
 /// and `workspace_git_status` (`workspace.rs:1834`) is the standing precedent for
 /// keeping that off the async runtime.
+/// Audit C5: request packets stay below the ~4 KiB Windows anonymous-pipe
+/// default buffer so `write_all` never blocks on a full pipe against a hung
+/// peer; a stalled peer is caught by the read-side deadline instead.
+const MAX_REQUEST_PACKET_BYTES: usize = 3_000;
+
 #[derive(Clone, Default)]
 pub struct SftpState {
     slot: std::sync::Arc<Mutex<Option<CachedChannel>>>,
@@ -1150,6 +1167,7 @@ pub async fn remote_fs_list(
     backend: State<'_, BackendState>,
     sftp: State<'_, SftpState>,
 ) -> Result<RemoteListing, String> {
+    crate::features::require(crate::features::REMOTE_WORKSPACE)?;
     let transport = authorize_remote_read(&profile_id, &backend)?;
     let sftp = (*sftp).clone();
     let authorized_epoch = sftp.authorization_epoch();
@@ -1181,6 +1199,7 @@ pub async fn remote_fs_read_text(
     backend: State<'_, BackendState>,
     sftp: State<'_, SftpState>,
 ) -> Result<RemoteTextFile, String> {
+    crate::features::require(crate::features::REMOTE_WORKSPACE)?;
     let transport = authorize_remote_read(&profile_id, &backend)?;
     let sftp = (*sftp).clone();
     let authorized_epoch = sftp.authorization_epoch();
@@ -1203,6 +1222,7 @@ pub async fn remote_fs_stat(
     backend: State<'_, BackendState>,
     sftp: State<'_, SftpState>,
 ) -> Result<RemoteEntryView, String> {
+    crate::features::require(crate::features::REMOTE_WORKSPACE)?;
     let transport = authorize_remote_read(&profile_id, &backend)?;
     let sftp = (*sftp).clone();
     let authorized_epoch = sftp.authorization_epoch();
@@ -1226,6 +1246,7 @@ pub async fn remote_fs_realpath(
     backend: State<'_, BackendState>,
     sftp: State<'_, SftpState>,
 ) -> Result<String, String> {
+    crate::features::require(crate::features::REMOTE_WORKSPACE)?;
     let transport = authorize_remote_read(&profile_id, &backend)?;
     let sftp = (*sftp).clone();
     let authorized_epoch = sftp.authorization_epoch();

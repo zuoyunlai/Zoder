@@ -240,7 +240,9 @@ describe("ModelSettings", () => {
       key: "sk-or",
       file: "openrouter.json",
     });
-    expect(screen.getByText("已保存，重启应用后生效")).toBeInTheDocument();
+    expect(
+      screen.getByText("配置已更新；将在下次使用 goose（内置）时生效"),
+    ).toBeInTheDocument();
   });
 
   it("adds a custom provider", async () => {
@@ -371,7 +373,9 @@ describe("ModelSettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
     await waitFor(() =>
-      expect(screen.getByText("已保存，重启应用后生效")).toBeInTheDocument(),
+      expect(
+        screen.getByText("配置已更新；将在下次使用 goose（内置）时生效"),
+      ).toBeInTheDocument(),
     );
     const saves = invoke.mock.calls.filter(
       ([command]) => command === "save_model_provider",

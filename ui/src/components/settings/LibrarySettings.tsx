@@ -70,7 +70,8 @@ export function LibrarySettings({ workspace }: { workspace: string }) {
     let cancelled = false;
     void (async () => {
       try {
-        const skills = await listLibrarySkills(target);
+        const listed = await listLibrarySkills(target);
+        const skills = Array.isArray(listed) ? listed : [];
         const plans = [];
         for (const skill of skills) {
           plans.push({ skill, plan: await planLibrarySkill(target, skill, false) });

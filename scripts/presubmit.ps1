@@ -52,6 +52,7 @@ Step 'release workflow tests' { & node --test scripts/release-workflow.test.mjs 
 Step 'patch weight gate' {
     & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-patch-weight.ps1 -FailOnRegression
 }
+Step 'backend contract' { & node scripts/check-backend-contract.mjs }
 Step 'rustfmt' { & $Cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check }
 Step 'clippy' {
     & $Cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings

@@ -25,6 +25,7 @@ import { useAppStore } from "../state/store";
 import type {
   ComposerHandle,
   ComposerBackend,
+  ComposerCollaboration,
   ComposerFanout,
   ComposerMenuAction,
   ComposerMode,
@@ -47,6 +48,7 @@ export interface ChatPaneProps {
   mode?: ComposerMode;
   backend?: ComposerBackend;
   fanout?: ComposerFanout;
+  collaboration?: ComposerCollaboration;
   model?: ComposerModel;
   menuActions?: ComposerMenuAction[];
   composerRef?: React.Ref<ComposerHandle>;
@@ -147,6 +149,7 @@ export function ChatPane({
   mode,
   backend,
   fanout,
+  collaboration,
   model,
   menuActions,
   composerRef,
@@ -527,6 +530,7 @@ export function ChatPane({
           mode={mode}
           backend={backend}
           fanout={fanout}
+          collaboration={collaboration}
           model={model}
           menuActions={menuActions}
           dictation={dictation}

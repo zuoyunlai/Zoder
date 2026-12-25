@@ -188,3 +188,8 @@ node scripts/skill-trigger-eval.mjs --target zoder-glm-coding-anthropic:glm-5.4 
    （DeepSeek / MiniMax 5 次，GLM 1 次；Qwen / Kimi / Doubao 缺 key）。
 5. ~~若要完全隔离用户全局技能，需要给 goose 增加技能根目录/禁用全局技能的开关~~
    已完成：补丁 0065 + 评测器 `--isolate-global-skills`，端到端验证 global 技能不再出现。
+
+## 2026-12-25 注（机制变化，不改本文件的测量结果）
+
+- 上述「内置技能通过 goose 补丁 0054/0056/0058/0059/0064 加入」的机制已于 2026-12-25 外移：7 个方法论技能改由 Zoder 随包投放，写入 goose 配置目录 `skills/<name>/SKILL.md`（goose 全局技能根），技能探测工作区另有项目级副本。它们不再走 `builtin://`，UI 归入「全局」层。见 `docs/specs/skill-layers/PRODUCT.md` 修订与 `patches/goose/LEDGER.md`「外移内容型内置技能」。
+- 本文件的对比结论（bootstrap 措辞、pack-only 与全局隔离）是在 2026-12-08 的引擎上实测所得，保留原记录，不据此重算；评测器 `scripts/skill-trigger-eval.mjs` 自带的 7 个测试技能写在评测工作区 `.agents/skills`，不依赖 goose 内置技能，机制变化不影响其测试包。

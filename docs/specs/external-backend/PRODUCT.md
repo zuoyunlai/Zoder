@@ -1,7 +1,7 @@
 # 外部 ACP 后端
 
 - ID：`external-backend`
-- 状态：草稿
+- 状态：已实现
 - 关联任务：`docs/specs/external-backend/TASKS.md`
 - 关联决策：`docs/adr/0007-acp-backend-transport-modes.md`
 
@@ -53,7 +53,7 @@ Zoder 目前把界面绑定在内置 goose sidecar 上。本功能让用户在�
 - **NFR-004**：token、provider key、环境变量、MCP 的 `env`/HTTP headers 和 stderr 必须按现有脱敏规则处理；子进程不得继承 `ZODER_*`、`GOOSE_SERVER__SECRET_KEY` 或 provider key，除非配置显式要求。MCP 配置中的本地路径、命令和秘密与 token 同等对待，不得发送到未确认的外部/远程后端。
 - **NFR-005**：UI 始终连接本机回环桥；不得为外部后端放宽 CSP 的 `connect-src`，也不得把远程 token 暴露给 WebView。
 - **NFR-006**：只支持 Windows x64；外部进程与 WebSocket 实现不得引入跨平台分支。
-- **NFR-007**：特性开关 `ExternalBackend` 默认关闭；关闭时只显示并启动内置后端，外部配置保留但惰性。
+- **NFR-007**：特性开关 `ExternalBackend` 在用户未显式设置时默认开启（2026-12-24 修订，见 `differentiation-visibility`）；显式关闭时只显示并启动内置后端，外部配置保留但惰性。
 - **NFR-008**：本机 stdio 后端切换耗时（停止旧上游与子进程 + 启动新进程 + 完成 ACP `initialize` 握手）p95 不超过 5 秒；核心提示往返延迟相对内置后端不增加超过 20%（同模型、同网络条件下）。
 
 ## 验收标准
@@ -113,5 +113,5 @@ Zoder 目前把界面绑定在内置 goose sidecar 上。本功能让用户在�
 - FR-007 能力门禁：goose 扩展包改为按握手 `_meta.goose` 判定，不按 `agentInfo.name`；探针键按后端与 generation 隔离（multi-backend FR-006 / P1）。
 - FR-009 / FR-010 单活动后端：P0/P1 起支持线程级后端绑定与多后端连接池，但仍保留用户显式切换的清理语义；线程身份与命名空间见 multi-backend FR-002。
 - FR-017 MCP 隔离：由 host 级 MCP 注册表、逐后端/工作区 grant 与 Rust 桥 `${secret}`/OAuth 注入替代 localStorage 配置；跨 host 凭据默认拒绝（multi-backend FR-011 / FR-017）。
-- 新增特性开关 `MultiBackend`、`SharedLibrary`、`ZoderMcp`、`TerminalBackend` 默认关闭；关闭时保留已有配置并回到既有单后端路径（multi-backend NFR-006）。
+- 新增特性开关 `MultiBackend`、`SharedLibrary`、`ZoderMcp`、`TerminalBackend` 中，`MultiBackend` 与 `SharedLibrary` 未显式设置时默认开启，`ZoderMcp` 与 `TerminalBackend` 默认关闭；关闭时保留已有配置并回到既有单后端路径（multi-backend NFR-006；2026-12-24 修订见 `differentiation-visibility`）。
 - 终端托管适配器（FR-018）与按后端用量/审计（FR-019）属于 multi-backend Phase 4/5，不改变外部 ACP 后端的既有降级约定。

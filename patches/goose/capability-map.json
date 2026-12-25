@@ -1,0 +1,275 @@
+{
+  "schemaVersion": 1,
+  "contractVersion": "1.0.0",
+  "patches": {
+    "0001-windows-utf8-shell.patch": {
+      "capabilityId": null,
+      "maintenance": "upstream-candidate",
+      "upstreamStatus": "not-submitted"
+    },
+    "0002-acp-diff-output.patch": {
+      "capabilityId": "acp-extensions",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0003-tool-argument-repair.patch": {
+      "capabilityId": "model-reliability",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0004-capability-fallback.patch": {
+      "capabilityId": "model-reliability",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0006-command-policy.patch": {
+      "capabilityId": "command-policy",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted",
+      "upstreamIssue": "aaif-goose/goose#11399",
+      "upstreamNote": "已在上游 #11399 发表评论（2026-12-25）：https://github.com/aaif-goose/goose/issues/11399#issuecomment-8057529472。仅贡献测试向量，未提实现 PR；上游已定方向与我方实现有四处冲突。"
+    },
+    "0007-provider-reliability.patch": {
+      "capabilityId": "model-reliability",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0009-claude-settings-hooks.patch": {
+      "capabilityId": "claude-hooks",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0010-config-save-fallback.patch": {
+      "capabilityId": null,
+      "maintenance": "upstream-candidate",
+      "upstreamStatus": "submitted",
+      "upstreamIssue": "aaif-goose/goose#14534",
+      "upstreamNote": "2026-12-25 以 issue 形式提交上游 EFS/跨设备 rename 回退提案：https://github.com/aaif-goose/goose/issues/14534。按上游规则需等 issue 进入 Ready 后才能提 PR。"
+    },
+    "0011-schedule-unicode-names.patch": {
+      "capabilityId": null,
+      "maintenance": "upstream-candidate",
+      "upstreamStatus": "not-submitted"
+    },
+    "0012-available-extensions.patch": {
+      "capabilityId": "acp-extensions",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0025-windows-test-compat.patch": {
+      "capabilityId": null,
+      "maintenance": "test-format",
+      "upstreamStatus": "not-submitted"
+    },
+    "0029-regenerate-truncate.patch": {
+      "capabilityId": "acp-extensions",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0033-permission-save-fallback.patch": {
+      "capabilityId": null,
+      "maintenance": "upstream-candidate",
+      "upstreamStatus": "submitted",
+      "upstreamIssue": "aaif-goose/goose#14534",
+      "upstreamNote": "2026-12-25 以 issue 形式提交上游 EFS/跨设备 rename 回退提案：https://github.com/aaif-goose/goose/issues/14534。按上游规则需等 issue 进入 Ready 后才能提 PR。"
+    },
+    "0034-redact-tool-secrets.patch": {
+      "capabilityId": "secret-hygiene",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0035-command-rule-save-fallback.patch": {
+      "capabilityId": null,
+      "maintenance": "upstream-candidate",
+      "upstreamStatus": "not-submitted"
+    },
+    "0036-efs-source-and-cache-fallbacks.patch": {
+      "capabilityId": null,
+      "maintenance": "upstream-candidate",
+      "upstreamStatus": "submitted",
+      "upstreamIssue": "aaif-goose/goose#14534",
+      "upstreamNote": "2026-12-25 以 issue 形式提交上游 EFS/跨设备 rename 回退提案：https://github.com/aaif-goose/goose/issues/14534。按上游规则需等 issue 进入 Ready 后才能提 PR。"
+    },
+    "0037-tool-outcome-meta.patch": {
+      "capabilityId": "acp-extensions",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0038-plugin-move-efs-fallback.patch": {
+      "capabilityId": null,
+      "maintenance": "upstream-candidate",
+      "upstreamStatus": "submitted",
+      "upstreamIssue": "aaif-goose/goose#14534",
+      "upstreamNote": "2026-12-25 以 issue 形式提交上游 EFS/跨设备 rename 回退提案：https://github.com/aaif-goose/goose/issues/14534。按上游规则需等 issue 进入 Ready 后才能提 PR。"
+    },
+    "0039-tool-outcome-coverage.patch": {
+      "capabilityId": "acp-extensions",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0043-windows-image-path-detection.patch": {
+      "capabilityId": null,
+      "maintenance": "upstream-candidate",
+      "upstreamStatus": "not-submitted"
+    },
+    "0044-rustfmt-test-assertions.patch": {
+      "capabilityId": null,
+      "maintenance": "test-format",
+      "upstreamStatus": "not-submitted"
+    },
+    "0045-env-lock-tests.patch": {
+      "capabilityId": null,
+      "maintenance": "test-format",
+      "upstreamStatus": "not-submitted"
+    },
+    "0046-logging-env-lock.patch": {
+      "capabilityId": null,
+      "maintenance": "test-format",
+      "upstreamStatus": "not-submitted"
+    },
+    "0047-session-fork-branch.patch": {
+      "capabilityId": "acp-extensions",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted",
+      "upstreamIssue": "aaif-goose/goose#14464",
+      "upstreamNote": "上游 #14464 为同能力域；未在该线程发言。"
+    },
+    "0048-redact-token-patterns.patch": {
+      "capabilityId": "secret-hygiene",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0049-typesafe-decision-endpoint.patch": {
+      "capabilityId": "model-reliability",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0050-auto-effort-custom-providers.patch": {
+      "capabilityId": "model-reliability",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0051-secret-broker.patch": {
+      "capabilityId": "secret-hygiene",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0052-workspace-trust.patch": {
+      "capabilityId": "workspace-trust",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0053-skill-frontmatter-execution.patch": {
+      "capabilityId": "skill-agent-semantics",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0055-auto-effort-test-expectations.patch": {
+      "capabilityId": null,
+      "maintenance": "test-format",
+      "upstreamStatus": "not-submitted"
+    },
+    "0063-hook-event-surface.patch": {
+      "capabilityId": "claude-hooks",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0065-disable-global-skills.patch": {
+      "capabilityId": "skill-agent-semantics",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0066-global-lifecycle-hooks.patch": {
+      "capabilityId": "claude-hooks",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0067-agent-worktree-isolation.patch": {
+      "capabilityId": "skill-agent-semantics",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0068-timeout-test-command.patch": {
+      "capabilityId": null,
+      "maintenance": "test-format",
+      "upstreamStatus": "not-submitted"
+    },
+    "0069-skill-fork-agent.patch": {
+      "capabilityId": "skill-agent-semantics",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0070-project-source-containment.patch": {
+      "capabilityId": "skill-agent-semantics",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0071-source-layers.patch": {
+      "capabilityId": "skill-agent-semantics",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0072-claude-hook-exit-zero-and-plain-context.patch": {
+      "capabilityId": "claude-hooks",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0073-session-suggest.patch": {
+      "capabilityId": "acp-extensions",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0074-hook-context-tool-pairing.patch": {
+      "capabilityId": "claude-hooks",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0075-tool-call-label-language.patch": {
+      "capabilityId": "acp-extensions",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0076-command-policy-hardening.patch": {
+      "capabilityId": "command-policy",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted",
+      "upstreamIssue": "aaif-goose/goose#11399",
+      "upstreamNote": "已在上游 #11399 发表评论（2026-12-25）：https://github.com/aaif-goose/goose/issues/11399#issuecomment-8057529472。与 0006 同簇，贡献整串全位置匹配与 git -c / find -exec 结构化检查的测试向量。"
+    },
+    "0077-mcp-env-user-declared.patch": {
+      "capabilityId": "secret-hygiene",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0078-deep-contract-handshake.patch": {
+      "capabilityId": "acp-extensions",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0013-claude-hooks-core.patch": {
+      "capabilityId": "claude-hooks",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0026-claude-hooks-compat-fixes.patch": {
+      "capabilityId": "claude-hooks",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0030-claude-hooks-plugins.patch": {
+      "capabilityId": "claude-hooks",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0041-secret-env-scrub.patch": {
+      "capabilityId": "secret-hygiene",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
+    "0057-skill-semantics.patch": {
+      "capabilityId": "skill-agent-semantics",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    }
+  }
+}

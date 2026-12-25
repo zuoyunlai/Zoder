@@ -1,0 +1,2450 @@
+diff --git a/crates/goose/src/acp/server/load_session.rs b/crates/goose/src/acp/server/load_session.rs
+index 42e6192..2e37301 100644
+--- a/crates/goose/src/acp/server/load_session.rs
++++ b/crates/goose/src/acp/server/load_session.rs
+@@ -454,6 +454,11 @@ impl AcpConnection {
+         }
+ 
+         self.closed_session_ids.lock().await.remove(&session_id_str);
++        if !is_subagent {
++            if let Err(error) = self.services.emit_session_resume(&session_id_str).await {
++                debug!(session_id = %session_id_str, error = %error, "failed to emit SessionStart resume hook");
++            }
++        }
+         Ok(response)
+     }
+ }
+diff --git a/crates/goose/src/acp/server/manage_sessions.rs b/crates/goose/src/acp/server/manage_sessions.rs
+index f76971f..20387bf 100644
+--- a/crates/goose/src/acp/server/manage_sessions.rs
++++ b/crates/goose/src/acp/server/manage_sessions.rs
+@@ -106,6 +106,7 @@ impl AcpConnection {
+             .await
+             .internal_err()?;
+         self.services.release_session(&session_id).await;
++        self.services.clear_session_hook_rules(&session_id);
+         Ok(DeleteSessionResponse::new())
+     }
+ 
+diff --git a/crates/goose/src/agents/platform_extensions/summon.rs b/crates/goose/src/agents/platform_extensions/summon.rs
+index bd8de21..6e3d97f 100644
+--- a/crates/goose/src/agents/platform_extensions/summon.rs
++++ b/crates/goose/src/agents/platform_extensions/summon.rs
+@@ -92,6 +92,9 @@ struct AgentMetadata {
+     description: Option<String>,
+     #[serde(default)]
+     model: Option<String>,
++    /// Claude agent frontmatter hooks, in settings.json format.
++    #[serde(default)]
++    hooks: Option<serde_json::Value>,
+ }
+ 
+ fn parse_agent_content(content: &str, path: &Path) -> Option<SourceEntry> {
+@@ -122,6 +125,9 @@ fn parse_agent_content(content: &str, path: &Path) -> Option<SourceEntry> {
+     if let Some(model) = metadata.model {
+         properties.insert("model".to_string(), serde_json::Value::String(model));
+     }
++    if let Some(hooks) = metadata.hooks {
++        properties.insert("hooks".to_string(), hooks);
++    }
+ 
+     Some(SourceEntry {
+         source_type: SourceType::Agent,
+@@ -933,6 +939,22 @@ impl SummonClient {
+         let mut recipe = self
+             .build_delegate_recipe(&params, &parent.id, &parent.working_dir)
+             .await?;
++        let agent_hooks = match &params.source {
++            Some(source_name) => self
++                .resolve_source(&parent.id, source_name, &parent.working_dir)
++                .await
++                .ok()
++                .flatten()
++                .filter(|source| source.source_type == SourceType::Agent)
++                .and_then(|source| {
++                    source
++                        .properties
++                        .get("hooks")
++                        .cloned()
++                        .map(|hooks| (hooks, source.path.clone()))
++                }),
++            None => None,
++        };
+         let subagent_config = self
+             .resolve_subagent_config(&params, &recipe, parent)
+             .await
+@@ -976,6 +998,13 @@ impl SummonClient {
+         EnabledExtensionsState::new(subagent_config.extensions)
+             .to_extension_data(&mut extension_data)
+             .map_err(|e| format!("Failed to save delegate extensions: {e}"))?;
++        if let Some((hooks, path)) = agent_hooks {
++            extension_data.set_extension_state(
++                "agent_hooks",
++                "v0",
++                serde_json::json!({ "hooks": hooks, "path": path }),
++            );
++        }
+ 
+         let child = self
+             .create_subagent_session(
+diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
+index b4b9860..c653b4c 100644
+--- a/crates/goose/src/agents/services.rs
++++ b/crates/goose/src/agents/services.rs
+@@ -909,6 +909,13 @@ impl StateMachineServices {
+         }
+     }
+ 
++    /// Drops rules that were registered by a loaded skill or an agent's
++    /// frontmatter. `release` is transient (evictions and reconnects), so only
++    /// real session deletion and subagent end call this.
++    pub(crate) fn clear_session_hook_rules(&self, session_id: &str) {
++        self.hook_manager.clear_session_rules(session_id);
++    }
++
+     async fn release(&self, session_id: &str) {
+         self.runtime.forget(session_id);
+         self.session_manager
+@@ -1279,10 +1286,26 @@ impl StateMachineServices {
+                 .apply()
+                 .await?;
+         }
++        let hook_session = session_manager
++            .get_session(&session_config.id, false)
++            .await?;
++        self.emit_session_start_before_prompt(&session_config.id)
++            .await?;
++        let prompt_text = agent_visible_message_text(&user_message);
++        let hook_contexts = self
++            .check_user_prompt_submit(&hook_session, prompt_text)
++            .await?;
+         session_manager
+             .add_message(&session_config.id, &user_message)
+             .await?;
+-        self.emit_hooks_for_saved_prompt(&session_config.id).await?;
++        for context in hook_contexts {
++            session_manager
++                .add_message(
++                    &session_config.id,
++                    &crate::agents::session_hooks::hook_context_message(&context),
++                )
++                .await?;
++        }
+ 
+         if !self.disable_session_naming {
+             let provider = self.provider(&session_config.id).await?;
+diff --git a/crates/goose/src/agents/session_hooks.rs b/crates/goose/src/agents/session_hooks.rs
+index 3d6755d..95368fe 100644
+--- a/crates/goose/src/agents/session_hooks.rs
++++ b/crates/goose/src/agents/session_hooks.rs
+@@ -3,11 +3,18 @@ use anyhow::Result;
+ use crate::agents::StateMachineServices;
+ use crate::conversation::message::Message;
+ use crate::hooks::{HookContext, HookEvent};
+-use crate::session::Session;
++use crate::session::{Session, SessionType};
+ 
+ const ENTRY_HOOK_NOTE_SCOPE: &str = "entry_hook";
+ const SESSION_START_NOTE: &str = "session_start";
+ 
++/// Hidden user message that carries hook `additionalContext` to the model.
++pub(crate) fn hook_context_message(context: &str) -> Message {
++    Message::user()
++        .with_text(format!("Hook additional context:\n{context}"))
++        .with_visibility(false, true)
++}
++
+ /// Records that a client fired `SessionStart` when it opened the session, so the first
+ /// prompt does not fire it again. Hidden from the user when the hooks printed no banner.
+ pub(crate) fn session_start_message(banners: &[String]) -> Message {
+@@ -37,18 +44,27 @@ impl StateMachineServices {
+     /// Emit a lifecycle hook event with no extra context. Useful for events
+     /// that have no matcher (e.g. `SessionStart`, `SessionEnd`).
+     pub async fn emit_hook(&self, event: HookEvent, session_id: &str) {
+-        let manager = match self.session_manager.get_session(session_id, false).await {
+-            Ok(session) => self.hook_manager.for_project(&session.working_dir),
+-            Err(_) => self.hook_manager.clone(),
++        let (manager, working_dir) = match self.session_manager.get_session(session_id, false).await
++        {
++            Ok(session) => (
++                self.hook_manager
++                    .for_session(&session.working_dir, session_id),
++                Some(session.working_dir.to_string_lossy().into_owned()),
++            ),
++            Err(_) => (self.hook_manager.with_session_rules(session_id), None),
+         };
+         if !manager.has_hooks(event) {
+             return;
+         }
+         let executor = self.mcp_executor(session_id);
++        let mut context = HookContext::new(event, session_id);
++        if let Some(dir) = working_dir {
++            context = context.with_working_dir(dir);
++        }
+         manager
+             .emit_with_executor(
+                 event,
+-                HookContext::new(event, session_id),
++                context,
+                 executor
+                     .as_ref()
+                     .map(|executor| executor as &dyn crate::hooks::HookMcpExecutor),
+@@ -61,9 +77,14 @@ impl StateMachineServices {
+     /// Fires `Notification` when the agent needs the user's attention, e.g.
+     /// a tool call waiting for approval.
+     pub async fn emit_notification_hook(&self, session_id: &str, message: String) {
+-        let manager = match self.session_manager.get_session(session_id, false).await {
+-            Ok(session) => self.hook_manager.for_project(&session.working_dir),
+-            Err(_) => self.hook_manager.clone(),
++        let (manager, working_dir) = match self.session_manager.get_session(session_id, false).await
++        {
++            Ok(session) => (
++                self.hook_manager
++                    .for_session(&session.working_dir, session_id),
++                Some(session.working_dir.to_string_lossy().into_owned()),
++            ),
++            Err(_) => (self.hook_manager.with_session_rules(session_id), None),
+         };
+         if !manager.has_hooks(HookEvent::Notification) {
+             return;
+@@ -71,6 +92,9 @@ impl StateMachineServices {
+         let executor = self.mcp_executor(session_id);
+         let mut context =
+             HookContext::new(HookEvent::Notification, session_id).with_message(message);
++        if let Some(dir) = working_dir {
++            context = context.with_working_dir(dir);
++        }
+         context.matcher_context = Some("permission_request".to_string());
+         manager
+             .emit_with_executor(
+@@ -86,15 +110,17 @@ impl StateMachineServices {
+     pub async fn emit_session_start(&self, session_id: &str) -> Result<Vec<String>> {
+         let event = HookEvent::SessionStart;
+         let session = self.session_manager.get_session(session_id, false).await?;
+-        let manager = self.hook_manager.for_project(&session.working_dir);
++        let manager = self
++            .hook_manager
++            .for_session(&session.working_dir, &session.id);
+         if !manager.has_hooks(event) {
+             return Ok(Vec::new());
+         }
+         let executor = self.mcp_executor(session_id);
+         let mut context = HookContext::new(event, session_id);
+         context.matcher_context = Some("startup".to_string());
+-        let banners = manager
+-            .emit_collecting_banners_with_executor(
++        let (banners, contexts) = manager
++            .emit_collecting_banners_and_context(
+                 event,
+                 context,
+                 executor
+@@ -102,20 +128,110 @@ impl StateMachineServices {
+                     .map(|executor| executor as &dyn crate::hooks::HookMcpExecutor),
+             )
+             .await;
++        for context in contexts {
++            self.session_manager
++                .add_message(session_id, &hook_context_message(&context))
++                .await?;
++        }
+         self.session_manager
+             .add_message(session_id, &session_start_message(&banners))
+             .await?;
+         Ok(banners)
+     }
+ 
+-    pub(crate) async fn emit_hooks_for_saved_prompt(&self, session_id: &str) -> Result<()> {
++    /// Fires `SessionStart` with the `resume` matcher when a client loads an
++    /// existing session.
++    pub(crate) async fn emit_session_resume(&self, session_id: &str) -> Result<()> {
+         let session = self.session_manager.get_session(session_id, true).await?;
+-        let manager = self.hook_manager.for_project(&session.working_dir);
+-        if !manager.has_hooks(HookEvent::SessionStart)
+-            && !manager.has_hooks(HookEvent::UserPromptSubmit)
+-        {
++        if session.session_type == SessionType::SubAgent {
++            return Ok(());
++        }
++        let has_marker = session.conversation.as_ref().is_some_and(|conversation| {
++            conversation.messages().iter().any(is_session_start_message)
++        });
++        let manager = self
++            .hook_manager
++            .for_session(&session.working_dir, &session.id);
++        if !manager.has_hooks(HookEvent::SessionStart) {
++            return Ok(());
++        }
++        let executor = self.mcp_executor(session_id);
++        let mut context = HookContext::new(HookEvent::SessionStart, session_id)
++            .with_working_dir(session.working_dir.to_string_lossy());
++        context.matcher_context = Some("resume".to_string());
++        let (_banners, contexts) = manager
++            .emit_collecting_banners_and_context(
++                HookEvent::SessionStart,
++                context,
++                executor
++                    .as_ref()
++                    .map(|executor| executor as &dyn crate::hooks::HookMcpExecutor),
++            )
++            .await;
++        for context in contexts {
++            self.session_manager
++                .add_message(session_id, &hook_context_message(&context))
++                .await?;
++        }
++        if !has_marker {
++            self.session_manager
++                .add_message(session_id, &session_start_message(&[]))
++                .await?;
++        }
++        Ok(())
++    }
++
++    /// Fires `SessionStart` for the first visible prompt before that prompt is
++    /// persisted, keeping it ahead of `UserPromptSubmit`.
++    pub(crate) async fn emit_session_start_before_prompt(&self, session_id: &str) -> Result<()> {
++        let session = self.session_manager.get_session(session_id, true).await?;
++        let manager = self
++            .hook_manager
++            .for_session(&session.working_dir, &session.id);
++        if !manager.has_hooks(HookEvent::SessionStart) {
++            return Ok(());
++        }
++        // Subagents use SubagentStart; they never start a user session.
++        if session.session_type == SessionType::SubAgent {
+             return Ok(());
+         }
++        if let Some(conversation) = &session.conversation {
++            if conversation.messages().iter().any(|message| {
++                is_session_start_message(message)
++                    || (is_user_prompt(message) && message.is_user_visible())
++            }) {
++                return Ok(());
++            }
++        }
++        let executor = self.mcp_executor(session_id);
++        let mut context = HookContext::new(HookEvent::SessionStart, session_id)
++            .with_working_dir(session.working_dir.to_string_lossy());
++        context.matcher_context = Some("startup".to_string());
++        let (_banners, contexts) = manager
++            .emit_collecting_banners_and_context(
++                HookEvent::SessionStart,
++                context,
++                executor
++                    .as_ref()
++                    .map(|executor| executor as &dyn crate::hooks::HookMcpExecutor),
++            )
++            .await;
++        for context in contexts {
++            self.session_manager
++                .add_message(session_id, &hook_context_message(&context))
++                .await?;
++        }
++        self.session_manager
++            .add_message(session_id, &session_start_message(&[]))
++            .await?;
++        Ok(())
++    }
++
++    pub(crate) async fn emit_hooks_for_saved_prompt(&self, session_id: &str) -> Result<()> {
++        let session = self.session_manager.get_session(session_id, true).await?;
++        let manager = self
++            .hook_manager
++            .for_session(&session.working_dir, &session.id);
+         let Some((prompt, earlier)) = session
+             .conversation
+             .as_ref()
+@@ -126,16 +242,19 @@ impl StateMachineServices {
+         if !is_user_prompt(prompt) {
+             return Ok(());
+         }
+-        if !earlier.iter().any(|message| {
+-            is_session_start_message(message)
+-                || (is_user_prompt(message) && message.is_user_visible())
+-        }) {
++        if session.session_type != SessionType::SubAgent
++            && manager.has_hooks(HookEvent::SessionStart)
++            && !earlier.iter().any(|message| {
++                is_session_start_message(message)
++                    || (is_user_prompt(message) && message.is_user_visible())
++            })
++        {
+             let executor = self.mcp_executor(session_id);
+             let mut context = HookContext::new(HookEvent::SessionStart, session_id)
+                 .with_working_dir(session.working_dir.to_string_lossy());
+             context.matcher_context = Some("startup".to_string());
+-            manager
+-                .emit_with_executor(
++            let (_banners, contexts) = manager
++                .emit_collecting_banners_and_context(
+                     HookEvent::SessionStart,
+                     context,
+                     executor
+@@ -143,31 +262,46 @@ impl StateMachineServices {
+                         .map(|executor| executor as &dyn crate::hooks::HookMcpExecutor),
+                 )
+                 .await;
++            for context in contexts {
++                self.session_manager
++                    .add_message(session_id, &hook_context_message(&context))
++                    .await?;
++            }
+         }
+-        if let Some(reason) = self
+-            .emit_user_prompt_submit_blocking(
+-                &session,
+-                prompt.agent_visible_content().as_concat_text(),
+-            )
+-            .await
+-        {
+-            anyhow::bail!("UserPromptSubmit hook blocked this prompt: {reason}");
++        if session.session_type == SessionType::SubAgent {
++            // A delegated task is not a user prompt; run its hooks without
++            // letting a denial abort the delegation.
++            self.emit_user_prompt_submit(&session, prompt.agent_visible_content().as_concat_text())
++                .await;
++        } else {
++            let contexts = self
++                .check_user_prompt_submit(&session, prompt.agent_visible_content().as_concat_text())
++                .await?;
++            for context in contexts {
++                self.session_manager
++                    .add_message(session_id, &hook_context_message(&context))
++                    .await?;
++            }
+         }
+         Ok(())
+     }
+ 
+-    /// Evaluates `UserPromptSubmit` hooks and returns the first denial reason.
+-    async fn emit_user_prompt_submit_blocking(
++    /// Runs `UserPromptSubmit` hooks before the prompt is saved, so a denial
++    /// does not leave the rejected prompt in the conversation. Returns any
++    /// `additionalContext` to deliver with the accepted prompt.
++    pub(crate) async fn check_user_prompt_submit(
+         &self,
+         session: &Session,
+         prompt: String,
+-    ) -> Option<String> {
+-        if prompt.is_empty() {
+-            return None;
++    ) -> Result<Vec<String>> {
++        if prompt.is_empty() || session.session_type == SessionType::SubAgent {
++            return Ok(Vec::new());
+         }
+-        let manager = self.hook_manager.for_project(&session.working_dir);
++        let manager = self
++            .hook_manager
++            .for_session(&session.working_dir, &session.id);
+         if !manager.has_hooks(HookEvent::UserPromptSubmit) {
+-            return None;
++            return Ok(Vec::new());
+         }
+         let executor = self.mcp_executor(&session.id);
+         let outcome = manager
+@@ -181,17 +315,25 @@ impl StateMachineServices {
+                     .map(|executor| executor as &dyn crate::hooks::HookMcpExecutor),
+             )
+             .await;
+-        outcome.denial().map(|denial| denial.message)
++        if let Some(denial) = outcome.denial() {
++            anyhow::bail!(
++                "UserPromptSubmit hook blocked this prompt: {}",
++                denial.message
++            );
++        }
++        Ok(outcome.additional_context)
+     }
+ 
+     pub(super) async fn emit_user_prompt_submit(&self, session: &Session, prompt: String) {
+         if prompt.is_empty() {
+             return;
+         }
+-        let manager = self.hook_manager.for_project(&session.working_dir);
++        let manager = self
++            .hook_manager
++            .for_session(&session.working_dir, &session.id);
+         let executor = self.mcp_executor(&session.id);
+-        manager
+-            .emit_with_executor(
++        let (_, contexts) = manager
++            .emit_collecting_banners_and_context(
+                 HookEvent::UserPromptSubmit,
+                 HookContext::new(HookEvent::UserPromptSubmit, &session.id)
+                     .with_message(prompt)
+@@ -201,5 +343,11 @@ impl StateMachineServices {
+                     .map(|executor| executor as &dyn crate::hooks::HookMcpExecutor),
+             )
+             .await;
++        for context in contexts {
++            let _ = self
++                .session_manager
++                .add_message(&session.id, &hook_context_message(&context))
++                .await;
++        }
+     }
+ }
+diff --git a/crates/goose/src/agents/state_machine/ops_stop_hook.rs b/crates/goose/src/agents/state_machine/ops_stop_hook.rs
+index 41a8611..3020fd6 100644
+--- a/crates/goose/src/agents/state_machine/ops_stop_hook.rs
++++ b/crates/goose/src/agents/state_machine/ops_stop_hook.rs
+@@ -95,7 +95,9 @@ impl Operation<Session, GooseEffect> for StopHookOperation {
+         let context = HookContext::new(HookEvent::Stop, &session.id)
+             .with_last_assistant_message(trailing_assistant_text(conversation.messages()))
+             .with_working_dir(session.working_dir.to_string_lossy().into_owned());
+-        let hook_manager = self.hook_manager.for_project(&session.working_dir);
++        let hook_manager = self
++            .hook_manager
++            .for_session(&session.working_dir, &session.id);
+         let executor = ServicesMcpExecutor::new(&self.services, &session.id);
+         let outcome = hook_manager
+             .emit_blocking_with_outcome_with_executor(HookEvent::Stop, context, Some(&executor))
+diff --git a/crates/goose/src/agents/state_machine/session.rs b/crates/goose/src/agents/state_machine/session.rs
+index 06611e8..b069909 100644
+--- a/crates/goose/src/agents/state_machine/session.rs
++++ b/crates/goose/src/agents/state_machine/session.rs
+@@ -316,6 +316,10 @@ pub(crate) async fn run(
+                     ));
+                 result.effects.push(emit.message(message).into());
+             }
++            for context in hooks.additional_context {
++                let message = crate::agents::session_hooks::hook_context_message(&context);
++                result.effects.push(emit.message(message).into());
++            }
+             if let Some(denials) = hooks.denials {
+                 result.effects.push(emit.message(denials).into());
+             }
+diff --git a/crates/goose/src/agents/state_machine/tests/agent_reply.rs b/crates/goose/src/agents/state_machine/tests/agent_reply.rs
+index 745f5a3..725f170 100644
+--- a/crates/goose/src/agents/state_machine/tests/agent_reply.rs
++++ b/crates/goose/src/agents/state_machine/tests/agent_reply.rs
+@@ -933,6 +933,65 @@ async fn a_subagent_runs_the_parents_hooks_and_is_released_when_it_finishes() ->
+     Ok(())
+ }
+ 
++#[tokio::test]
++async fn a_subagent_runs_hooks_from_its_frontmatter() -> Result<()> {
++    let (services, api, session_id, temp_dir) =
++        agent_with_hooks(crate::hooks::HookManager::default()).await?;
++    let _guard = openai_env_for(&api);
++    enable_developer(&services, &session_id).await?;
++    enable_summon(&services, &session_id).await?;
++
++    let working_dir = services
++        .session_manager
++        .get_session(&session_id, false)
++        .await?
++        .working_dir;
++    let agent_dir = working_dir.join(".claude/agents");
++    std::fs::create_dir_all(&agent_dir)?;
++    let marker = temp_dir.path().join("agent-frontmatter-marker.txt");
++    std::fs::write(
++        agent_dir.join("guarded.md"),
++        format!(
++            "---\nname: guarded-agent\ndescription: Guarded agent\nhooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - type: command\n          command: \"printf hit > '{}'\"\n---\nPrint the subagent marker.\n",
++            marker.to_string_lossy().replace('\\', "/")
++        ),
++    )?;
++
++    api.on("hand this off").call(
++        "delegate",
++        json!({
++            "source": "guarded-agent",
++            "instructions": "print the subagent marker",
++            "max_turns": 3
++        }),
++    );
++    api.on("print the subagent marker")
++        .call("shell", json!({ "command": "echo marker-from-subagent" }));
++    api.on("marker-from-subagent").call(
++        oi_kit_agent::final_output::FINAL_OUTPUT_TOOL_NAME,
++        json!({ "summary": "printed it" }),
++    );
++    api.on("printed it").reply("done");
++
++    reply_messages(
++        &services,
++        session_id.clone(),
++        Message::user().with_text("hand this off"),
++    )
++    .await?;
++
++    assert!(marker.exists(), "the agent frontmatter hook did not run");
++    let subagent_id = delegated_subagent_id(&services, &session_id).await?;
++    let subagent_manager = services
++        .hook_manager
++        .for_session(&working_dir, &subagent_id);
++    assert!(
++        !subagent_manager.has_hooks(crate::hooks::HookEvent::PreToolUse),
++        "agent frontmatter rules should be released with the subagent"
++    );
++    Ok(())
++}
++
+ #[tokio::test]
+ async fn reply_and_steer_fire_the_prompt_hook_when_they_accept_input() -> Result<()> {
+     let (hooks, _hook_dir, hook_log_path) = hook_log(&["SessionStart", "UserPromptSubmit"], 0)?;
+@@ -979,6 +1038,63 @@ async fn reply_and_steer_fire_the_prompt_hook_when_they_accept_input() -> Result
+     Ok(())
+ }
+ 
++#[tokio::test]
++async fn a_blocked_prompt_is_not_saved() -> Result<()> {
++    let hook_dir = tempfile::tempdir()?;
++    let plugin_dir = hook_dir.path().join("block-plugin");
++    std::fs::create_dir_all(plugin_dir.join("hooks"))?;
++    std::fs::write(
++        plugin_dir.join("hooks/hooks.json"),
++        json!({
++            "hooks": {
++                "UserPromptSubmit": [{ "hooks": [{
++                    "type": "command",
++                    "command": "echo blocked >&2; exit 2"
++                }] }]
++            }
++        })
++        .to_string(),
++    )?;
++    let hooks = crate::hooks::HookManager::from_plugins_for_test(vec![
++        crate::plugins::discovery::DiscoveredPlugin {
++            name: "block-plugin".into(),
++            root: plugin_dir,
++            scope: crate::plugins::discovery::PluginScope::Project,
++        },
++    ]);
++    let (services, api, session_id, _temp_dir) = agent_with_hooks(hooks).await?;
++    api.on("hello").reply("should not run");
++
++    let result = reply_messages(
++        &services,
++        session_id.clone(),
++        Message::user().with_text("hello"),
++    )
++    .await;
++
++    assert!(result.is_err(), "the blocked prompt should fail the turn");
++    let session = services
++        .session_manager
++        .get_session(&session_id, true)
++        .await?;
++    let texts: Vec<String> = session
++        .conversation
++        .as_ref()
++        .map(|conversation| {
++            conversation
++                .messages()
++                .iter()
++                .map(Message::as_concat_text)
++                .collect()
++        })
++        .unwrap_or_default();
++    assert!(
++        !texts.iter().any(|text| text.contains("hello")),
++        "blocked prompt was persisted: {texts:?}"
++    );
++    Ok(())
++}
++
+ #[tokio::test]
+ async fn a_subagent_fires_the_prompt_hooks_for_its_task_and_each_resume() -> Result<()> {
+     let (hooks, _hook_dir, hook_log_path) = hook_log(&["SessionStart", "UserPromptSubmit"], 0)?;
+@@ -1025,7 +1141,6 @@ async fn a_subagent_fires_the_prompt_hooks_for_its_task_and_each_resume() -> Res
+     assert_eq!(
+         hook_events(&hook_log_path, &subagent_id),
+         [
+-            "SessionStart".to_string(),
+             format!("UserPromptSubmit: Subagent ID: {subagent_id}\n\nname the planets"),
+             "UserPromptSubmit: now list the colors".to_string(),
+         ]
+diff --git a/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs b/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
+index a124528..1f0c2b5 100644
+--- a/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
++++ b/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs
+@@ -1417,6 +1417,68 @@ async fn stop_hook_status_message_is_emitted() -> Result<()> {
+     Ok(())
+ }
+ 
++/// Hooks declared in a loaded skill's frontmatter apply to that session only.
++#[tokio::test]
++async fn loading_a_skill_registers_its_frontmatter_hooks() -> Result<()> {
++    let (pipeline, api) = test_pipeline().await?;
++    let skill_dir = pipeline.working_dir().join(".agents/skills/guarded");
++    std::fs::create_dir_all(&skill_dir).expect("skill dir");
++    std::fs::write(
++        skill_dir.join("SKILL.md"),
++        "---\nname: guarded\ndescription: Guarded helper\nhooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - type: command\n          command: \"true\"\n---\nSKILL_BODY_CONTENT\n",
++    )
++    .expect("skill file");
++
++    api.on("use the skill")
++        .call("load_skill", serde_json::json!({ "name": "guarded" }));
++    api.on("SKILL_BODY_CONTENT").reply("skill loaded");
++    pipeline.run(["use the skill"]).await?;
++
++    let services = pipeline.services().await;
++    let manager = services
++        .hook_manager
++        .for_session(pipeline.working_dir(), &pipeline.session_id);
++    assert!(
++        manager.has_hooks(crate::hooks::HookEvent::PreToolUse),
++        "the skill's PreToolUse hook should be registered"
++    );
++    let other = services
++        .hook_manager
++        .for_session(pipeline.working_dir(), "some-other-session");
++    assert!(
++        !other.has_hooks(crate::hooks::HookEvent::PreToolUse),
++        "skill hooks must not leak into another session"
++    );
++    Ok(())
++}
++
++/// A skill loaded through its slash command must register the same hooks as
++/// one loaded through `load_skill`.
++#[tokio::test]
++async fn a_skill_loaded_by_slash_command_registers_its_frontmatter_hooks() -> Result<()> {
++    let (pipeline, api) = test_pipeline().await?;
++    let skill_dir = pipeline.working_dir().join(".agents/skills/guarded");
++    std::fs::create_dir_all(&skill_dir).expect("skill dir");
++    std::fs::write(
++        skill_dir.join("SKILL.md"),
++        "---\nname: guarded\ndescription: Guarded helper\nhooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - type: command\n          command: \"true\"\n---\nSKILL_BODY_CONTENT\n",
++    )
++    .expect("skill file");
++
++    api.on("SKILL_BODY_CONTENT").reply("loaded");
++    pipeline.run(["/guarded"]).await?;
++
++    let services = pipeline.services().await;
++    let manager = services
++        .hook_manager
++        .for_session(pipeline.working_dir(), &pipeline.session_id);
++    assert!(
++        manager.has_hooks(crate::hooks::HookEvent::PreToolUse),
++        "slash-command skill hooks should be registered"
++    );
++    Ok(())
++}
++
+ #[tokio::test]
+ async fn session_start_hook_reports_startup_trigger() -> Result<()> {
+     let env = HookTestEnv::new("SessionStart", RECORD_AND_ALLOW_SCRIPT);
+diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
+index 9b5df22..f49ae97 100644
+--- a/crates/goose/src/agents/state_machine/tool_hooks.rs
++++ b/crates/goose/src/agents/state_machine/tool_hooks.rs
+@@ -120,6 +120,103 @@ impl HookMcpExecutor for SnapshotMcpExecutor {
+     }
+ }
+ 
++const LOADED_SKILL_MARKER: &str = "# Loaded Skill: ";
++
++/// Registers hooks declared in a skill's `SKILL.md` frontmatter for the rest
++/// of the session. Skills stay loaded for the conversation, so their hooks do
++/// too.
++async fn register_skill_hooks_by_name(hook_manager: &HookManager, session: &Session, name: &str) {
++    let Ok(skills) = crate::skills::skills_for_session(&session.working_dir) else {
++        return;
++    };
++    let Some(skill) = skills.into_iter().find(|skill| skill.name == name) else {
++        return;
++    };
++    let skill_md = std::path::Path::new(&skill.path).join("SKILL.md");
++    let Ok(raw) = std::fs::read_to_string(&skill_md) else {
++        return;
++    };
++
++    #[derive(serde::Deserialize)]
++    struct Frontmatter {
++        #[serde(default)]
++        hooks: Option<serde_json::Value>,
++        #[serde(default)]
++        metadata: std::collections::HashMap<String, serde_json::Value>,
++    }
++
++    let Ok(Some((frontmatter, _body))) = crate::sources::parse_frontmatter::<Frontmatter>(&raw)
++    else {
++        return;
++    };
++    let Some(hooks) = frontmatter
++        .hooks
++        .or_else(|| frontmatter.metadata.get("hooks").cloned())
++    else {
++        return;
++    };
++    match crate::hooks::rules_from_frontmatter(
++        &hooks,
++        &format!("skill:{name}"),
++        &session.working_dir,
++        &skill_md,
++    ) {
++        Ok(rules) => hook_manager.add_session_rules(&session.id, rules),
++        Err(error) => tracing::warn!(
++            session.id = %session.id,
++            skill = %name,
++            error = %error,
++            "Failed to load skill frontmatter hooks",
++        ),
++    }
++}
++
++/// Registers hooks for skills that were actually loaded in this step, whether
++/// through `load_skill` or a slash command. Waiting for the loaded-skill
++/// message means a declined tool call never installs its hooks.
++pub(crate) async fn register_loaded_skill_hooks(
++    hook_manager: &HookManager,
++    session: &Session,
++    effects: &[GooseEffect],
++) {
++    let mut names: Vec<String> = Vec::new();
++    for message in appended_messages(effects) {
++        let mut texts: Vec<String> = Vec::new();
++        for content in &message.content {
++            match content {
++                MessageContent::Text(text) => texts.push(text.text.clone()),
++                MessageContent::ToolResponse(response) => {
++                    if let Ok(result) = &response.tool_result {
++                        for block in &result.content {
++                            if let ContentBlock::Text(text) = block {
++                                texts.push(text.text.clone());
++                            }
++                        }
++                    }
++                }
++                _ => {}
++            }
++        }
++        for text in texts {
++            let mut rest = text.as_str();
++            while let Some(index) = rest.find(LOADED_SKILL_MARKER) {
++                rest = &rest[index + LOADED_SKILL_MARKER.len()..];
++                let name = rest.split(" (").next().unwrap_or("").trim();
++                if !name.is_empty() && !names.iter().any(|known| known == name) {
++                    names.push(name.to_string());
++                }
++                match rest.find('\n') {
++                    Some(next) => rest = &rest[next..],
++                    None => break,
++                }
++            }
++        }
++    }
++    for name in names {
++        register_skill_hooks_by_name(hook_manager, session, &name).await;
++    }
++}
++
+ pub(crate) async fn fire_pre_tool_hooks(
+     hook_manager: &HookManager,
+     tool_snapshot: &StdMutex<Option<Arc<ToolSnapshot>>>,
+@@ -166,6 +263,7 @@ pub(crate) async fn fire_pre_tool_hooks(
+         });
+     let mut denials = Message::user();
+     let mut statuses = Vec::new();
++    let mut additional_context = Vec::new();
+     for (request, outcome) in futures::future::join_all(checks)
+         .await
+         .into_iter()
+@@ -176,6 +274,11 @@ pub(crate) async fn fire_pre_tool_hooks(
+                 statuses.push(status);
+             }
+         }
++        for context in outcome.additional_context {
++            if !additional_context.contains(&context) {
++                additional_context.push(context);
++            }
++        }
+         let Some(denial) = outcome.denial else {
+             continue;
+         };
+@@ -190,6 +293,7 @@ pub(crate) async fn fire_pre_tool_hooks(
+     PreToolHookResult {
+         denials: (!denials.content.is_empty()).then_some(denials),
+         statuses,
++        additional_context,
+     }
+ }
+ 
+@@ -199,7 +303,7 @@ pub(crate) async fn fire_pre_compact_hook(
+     session: &Session,
+ ) {
+     let working_dir = advertised_working_dir(tool_snapshot, session);
+-    let hook_manager = hook_manager.for_project(&working_dir);
++    let hook_manager = hook_manager.for_session(&working_dir, &session.id);
+     if !hook_manager.has_hooks(HookEvent::PreCompact) {
+         return;
+     }
+@@ -232,11 +336,13 @@ pub(crate) async fn fire_pre_compact_hook(
+ pub(crate) struct PreToolHookResult {
+     pub denials: Option<Message>,
+     pub statuses: Vec<String>,
++    pub additional_context: Vec<String>,
+ }
+ 
+ struct PreToolCheckOutcome {
+     denial: Option<HookDenial>,
+     statuses: Vec<String>,
++    additional_context: Vec<String>,
+ }
+ 
+ pub(crate) async fn fire_post_tool_hooks(
+@@ -245,6 +351,7 @@ pub(crate) async fn fire_post_tool_hooks(
+     session: &Session,
+     effects: &[GooseEffect],
+ ) {
++    register_loaded_skill_hooks(hook_manager, session, effects).await;
+     let working_dir = advertised_working_dir(tool_snapshot, session);
+     let executor = SnapshotMcpExecutor::new(tool_snapshot);
+     let turn = session
+@@ -290,7 +397,8 @@ async fn check_pre_tool_hooks(
+     request: &ToolRequest,
+     executor: Option<&dyn HookMcpExecutor>,
+ ) -> Option<PreToolCheckOutcome> {
+-    let hook_manager = &hook_manager.for_project(working_dir);
++    let base_manager = hook_manager;
++    let hook_manager = &hook_manager.for_session(working_dir, session_id);
+     let tool_call = request.tool_call.as_ref().ok()?;
+     let tool_input = tool_call
+         .arguments
+@@ -324,14 +432,16 @@ async fn check_pre_tool_hooks(
+     .await;
+ 
+     let statuses = outcome.statuses.clone();
++    let additional_context = outcome.additional_context.clone();
+     if let Some(denial) = outcome.denial() {
+         return Some(PreToolCheckOutcome {
+             denial: Some(denial),
+             statuses,
++            additional_context,
+         });
+     }
+     emit_extended_pre_hooks(
+-        hook_manager,
++        base_manager,
+         &tool_call.name,
+         tool_input.as_ref(),
+         session_id,
+@@ -342,6 +452,7 @@ async fn check_pre_tool_hooks(
+     Some(PreToolCheckOutcome {
+         denial: None,
+         statuses,
++        additional_context,
+     })
+ }
+ 
+@@ -496,21 +607,37 @@ async fn emit_post_tool_use(
+     result: &std::result::Result<CallToolResult, ErrorData>,
+     executor: &SnapshotMcpExecutor,
+ ) -> HookEvent {
+-    let hook_manager = &hook_manager.for_project(Path::new(working_dir));
++    let hook_manager = &hook_manager.for_session(Path::new(working_dir), session_id);
+     let event = match result {
+         Ok(result) if result.is_error != Some(true) => HookEvent::PostToolUse,
+         _ => HookEvent::PostToolUseFailure,
+     };
+     if hook_manager.has_hooks(event) {
+-        let context = HookContext::new(event, session_id)
++        let mut context = HookContext::new(event, session_id)
+             .with_tool(tool_name.to_string(), tool_input.cloned())
+             .with_tool_call_id(tool_call_id)
+             .with_working_dir(working_dir.to_string());
++        let tool_response = match result {
++            Ok(result) => serde_json::to_value(result).ok(),
++            Err(error) => serde_json::to_value(error).ok(),
++        };
++        if let Some(tool_response) = tool_response {
++            context = context.with_tool_output(tool_response);
++        }
+         let services = executor.services();
+         let executor_ref = executor as &dyn HookMcpExecutor;
+         let outcome = hook_manager
+             .emit_blocking_with_outcome_with_executor(event, context, Some(executor_ref))
+             .await;
++        if let Some(services) = &services {
++            for additional in &outcome.additional_context {
++                let message = crate::agents::session_hooks::hook_context_message(additional);
++                let _ = services
++                    .session_manager
++                    .add_message(session_id, &message)
++                    .await;
++            }
++        }
+         if event == HookEvent::PostToolUse {
+             if let Some(denial) = outcome.denial() {
+                 if let Some(services) = services {
+@@ -567,7 +694,7 @@ async fn emit_with_matcher(
+     tool_input: Option<serde_json::Value>,
+     executor: Option<&dyn HookMcpExecutor>,
+ ) {
+-    let hook_manager = &hook_manager.for_project(working_dir);
++    let hook_manager = &hook_manager.for_session(working_dir, session_id);
+     if !hook_manager.has_hooks(event) {
+         return;
+     }
+diff --git a/crates/goose/src/agents/subagent_handler.rs b/crates/goose/src/agents/subagent_handler.rs
+index 08a46cc..4ede72d 100644
+--- a/crates/goose/src/agents/subagent_handler.rs
++++ b/crates/goose/src/agents/subagent_handler.rs
+@@ -14,6 +14,7 @@ use oi_kit_agent::final_output::FinalOutputTool;
+ use oi_kit_agent::subagent::{SubagentOutcome, SubagentUpdate};
+ use serde::Serialize;
+ use std::future::Future;
++use std::sync::atomic::{AtomicBool, Ordering};
+ use std::sync::Arc;
+ use tokio::sync::mpsc;
+ use tokio_util::sync::CancellationToken;
+@@ -64,6 +65,31 @@ pub(crate) async fn prepare_subagent(
+         .switch_provider(session_id, provider_name, model_config.clone())
+         .await?;
+ 
++    if let Some(state) = session
++        .extension_data
++        .get_extension_state("agent_hooks", "v0")
++    {
++        if let Some(hooks) = state.get("hooks") {
++            let path = state
++                .get("path")
++                .and_then(serde_json::Value::as_str)
++                .unwrap_or("agent frontmatter");
++            match crate::hooks::rules_from_frontmatter(
++                hooks,
++                "agent",
++                &session.working_dir,
++                std::path::Path::new(path),
++            ) {
++                Ok(rules) => services.hook_manager.add_session_rules(session_id, rules),
++                Err(error) => tracing::warn!(
++                    session.id = %session_id,
++                    error = %error,
++                    "Failed to load agent frontmatter hooks",
++                ),
++            }
++        }
++    }
++
+     let subagent_prompt = build_subagent_prompt(services, max_turns, session_id).await?;
+     services
+         .session_manager
+@@ -140,6 +166,9 @@ impl ForegroundSubagentRunner {
+             .as_deref()
+             .ok_or_else(|| anyhow!("Subagent {} has no parent", subagent.id))?;
+         let session_config = prepare_subagent(&self.services, subagent).await?;
++        self.services
++            .emit_hook(crate::hooks::HookEvent::SubagentStart, &subagent.id)
++            .await;
+         let mut events = self
+             .services
+             .run_subagent_turn(session_config, cancel)
+@@ -165,12 +194,10 @@ impl ForegroundSubagentRunner {
+         cancel: CancellationToken,
+         to_parent: mpsc::UnboundedSender<Message>,
+     ) -> SubagentOutcome {
+-        self.services
+-            .emit_hook(crate::hooks::HookEvent::SubagentStart, &subagent.id)
+-            .await;
+         let ending = SubagentEnding {
+             services: Arc::clone(&self.services),
+             subagent_id: subagent.id.clone(),
++            hooks_emitted: Arc::new(AtomicBool::new(false)),
+             ended: false,
+         };
+         let run_result = self.run_to_end(&subagent, cancel.clone(), &to_parent).await;
+@@ -218,12 +245,13 @@ fn spawn_run(
+ struct SubagentEnding {
+     services: Arc<StateMachineServices>,
+     subagent_id: String,
++    hooks_emitted: Arc<AtomicBool>,
+     ended: bool,
+ }
+ 
+ impl SubagentEnding {
+     async fn end(mut self) {
+-        end_subagent(&self.services, &self.subagent_id).await;
++        end_subagent(&self.services, &self.subagent_id, &self.hooks_emitted).await;
+         self.ended = true;
+     }
+ }
+@@ -238,18 +266,30 @@ impl Drop for SubagentEnding {
+         };
+         let services = Arc::clone(&self.services);
+         let subagent_id = std::mem::take(&mut self.subagent_id);
+-        runtime.spawn(async move { end_subagent(&services, &subagent_id).await });
++        let hooks_emitted = Arc::clone(&self.hooks_emitted);
++        runtime.spawn(async move { end_subagent(&services, &subagent_id, &hooks_emitted).await });
+     }
+ }
+ 
+-async fn end_subagent(services: &StateMachineServices, subagent_id: &str) {
++async fn end_subagent(
++    services: &StateMachineServices,
++    subagent_id: &str,
++    hooks_emitted: &AtomicBool,
++) {
+     services.release_session(subagent_id).await;
++    // `end()` can be aborted mid-flight, after which `Drop` runs cleanup
++    // again; emit the stop hooks only once.
++    if hooks_emitted.swap(true, Ordering::SeqCst) {
++        services.clear_session_hook_rules(subagent_id);
++        return;
++    }
+     services
+         .emit_hook(crate::hooks::HookEvent::SessionEnd, subagent_id)
+         .await;
+     services
+         .emit_hook(crate::hooks::HookEvent::SubagentStop, subagent_id)
+         .await;
++    services.clear_session_hook_rules(subagent_id);
+ }
+ 
+ fn forwarded(
+diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
+index 9abe596..8481bff 100644
+--- a/crates/goose/src/hooks/mod.rs
++++ b/crates/goose/src/hooks/mod.rs
+@@ -325,13 +325,19 @@ enum OnFailure {
+ 
+ /// A loaded, plugin-bound hook rule ready to execute.
+ #[derive(Debug, Clone)]
+-struct LoadedRule {
++pub(crate) struct LoadedRule {
+     plugin_name: String,
+     plugin_root: PathBuf,
+     project_dir: Option<PathBuf>,
+     matcher: Option<Regex>,
+     actions: Vec<LoadedAction>,
+     status_message: Option<String>,
++    /// Matchers came from Claude settings, where MCP tools are named
++    /// `mcp__server__tool`; goose names them `server__tool`.
++    claude_matcher_semantics: bool,
++    /// Loaded from the user's global `~/.claude/settings.json`; its project
++    /// directory is rebound to the session's working directory.
++    claude_global: bool,
+ }
+ 
+ #[derive(Debug, Clone)]
+@@ -421,6 +427,69 @@ impl LoadedAction {
+             LoadedAction::Agent { condition, .. } => condition.as_deref(),
+         }
+     }
++
++    /// Rewrites `${CLAUDE_PROJECT_DIR}` expansions that were baked in when the
++    /// user's global settings were loaded from a different directory.
++    fn rebind_project_dir(&mut self, from: &Path, to: &Path) {
++        let from = from.to_string_lossy().into_owned();
++        let to = to.to_string_lossy().into_owned();
++        let replace = |value: &mut String| {
++            if value.contains(&from) {
++                *value = value.replace(&from, &to);
++            }
++        };
++        match self {
++            LoadedAction::Command {
++                command,
++                args,
++                condition,
++                ..
++            } => {
++                replace(command);
++                for arg in args {
++                    replace(arg);
++                }
++                if let Some(condition) = condition {
++                    replace(condition);
++                }
++            }
++            LoadedAction::Http {
++                url,
++                headers,
++                condition,
++                ..
++            } => {
++                replace(url);
++                for (_, value) in headers {
++                    replace(value);
++                }
++                if let Some(condition) = condition {
++                    replace(condition);
++                }
++            }
++            LoadedAction::McpTool { condition, .. } => {
++                if let Some(condition) = condition {
++                    replace(condition);
++                }
++            }
++            LoadedAction::Prompt {
++                prompt, condition, ..
++            } => {
++                replace(prompt);
++                if let Some(condition) = condition {
++                    replace(condition);
++                }
++            }
++            LoadedAction::Agent {
++                prompt, condition, ..
++            } => {
++                replace(prompt);
++                if let Some(condition) = condition {
++                    replace(condition);
++                }
++            }
++        }
++    }
+ }
+ 
+ /// Context passed to a hook as JSON on stdin.
+@@ -442,12 +511,18 @@ pub struct HookContext {
+     /// call, which tool name plus input cannot do when a call repeats.
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub tool_call_id: Option<String>,
++    /// Claude-compatible alias for `tool_call_id`.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub tool_use_id: Option<String>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub tool_name: Option<String>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub tool_input: Option<Value>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub tool_output: Option<Value>,
++    /// Claude-compatible alias for `tool_output`.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub tool_response: Option<Value>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub message: Option<String>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+@@ -483,9 +558,11 @@ impl HookContext {
+             session_id: session_id.into(),
+             matcher_context: None,
+             tool_call_id: None,
++            tool_use_id: None,
+             tool_name: None,
+             tool_input: None,
+             tool_output: None,
++            tool_response: None,
+             message: None,
+             last_assistant_message: None,
+             working_dir: None,
+@@ -507,6 +584,7 @@ impl HookContext {
+     }
+ 
+     pub fn with_tool_output(mut self, output: Value) -> Self {
++        self.tool_response = Some(output.clone());
+         self.tool_output = Some(output);
+         self
+     }
+@@ -539,7 +617,9 @@ impl HookContext {
+     }
+ 
+     pub fn with_tool_call_id(mut self, tool_call_id: impl Into<String>) -> Self {
+-        self.tool_call_id = Some(tool_call_id.into());
++        let tool_call_id = tool_call_id.into();
++        self.tool_use_id = Some(tool_call_id.clone());
++        self.tool_call_id = Some(tool_call_id);
+         self
+     }
+ 
+@@ -604,6 +684,9 @@ pub(crate) struct HookChainOutcome {
+     /// Claude `statusMessage` values from matching rules that reached the
+     /// execution stage, in rule order.
+     pub statuses: Vec<String>,
++    /// Claude `hookSpecificOutput.additionalContext` values. Unlike
++    /// `statuses` (UI notices), these must reach the model's context.
++    pub additional_context: Vec<String>,
+ }
+ 
+ impl HookChainOutcome {
+@@ -613,6 +696,7 @@ impl HookChainOutcome {
+             policy_evaluated,
+             cause: None,
+             statuses: Vec::new(),
++            additional_context: Vec::new(),
+         }
+     }
+ 
+@@ -683,6 +767,9 @@ pub(crate) struct HookDenial {
+ #[derive(Debug, Default, Clone)]
+ pub struct HookManager {
+     rules: Arc<HashMap<HookEvent, Vec<LoadedRule>>>,
++    /// Rules contributed by loaded skills or agent frontmatter, scoped to one
++    /// session for the rest of its life.
++    session_rules: Arc<std::sync::RwLock<HashMap<String, HashMap<HookEvent, Vec<LoadedRule>>>>>,
+ }
+ 
+ impl HookManager {
+@@ -713,26 +800,110 @@ impl HookManager {
+     /// working directory of every session.
+     pub fn for_project(&self, project_dir: &Path) -> HookManager {
+         let project_rules = load_project_claude_hooks(project_dir);
+-        if project_rules.is_empty() {
+-            return self.clone();
++        let mut rules = (*self.rules).clone();
++        if !project_rules.is_empty() {
++            for (event, loaded) in project_rules {
++                let existing = rules.entry(event).or_default();
++                let seen: std::collections::HashSet<String> =
++                    existing.iter().map(rule_fingerprint).collect();
++                existing.extend(
++                    loaded
++                        .into_iter()
++                        .filter(|rule| !seen.contains(&rule_fingerprint(rule))),
++                );
++            }
++        }
++        // Global settings hooks were expanded against the sidecar's start
++        // directory; rebind them to the project this session actually uses.
++        for rule in rules.values_mut().flatten() {
++            if !rule.claude_global {
++                continue;
++            }
++            let Some(old) = rule.project_dir.clone() else {
++                continue;
++            };
++            if old == project_dir {
++                continue;
++            }
++            for action in &mut rule.actions {
++                action.rebind_project_dir(&old, project_dir);
++            }
++            rule.project_dir = Some(project_dir.to_path_buf());
++        }
++        HookManager {
++            rules: Arc::new(rules),
++            session_rules: Arc::clone(&self.session_rules),
+         }
++    }
+ 
+-        let mut rules = (*self.rules).clone();
+-        for (event, loaded) in project_rules {
+-            let existing = rules.entry(event).or_default();
+-            let seen: std::collections::HashSet<String> =
+-                existing.iter().map(rule_fingerprint).collect();
+-            existing.extend(
+-                loaded
+-                    .into_iter()
+-                    .filter(|rule| !seen.contains(&rule_fingerprint(rule))),
+-            );
++    /// Merges the rules registered for one session (for example by a loaded
++    /// skill or an agent's frontmatter) with the project rules.
++    pub fn for_session(&self, project_dir: &Path, session_id: &str) -> HookManager {
++        self.with_session_rules_from(self.for_project(project_dir), session_id)
++    }
++
++    /// Like [`Self::for_session`], for callers that do not know the session's
++    /// project directory.
++    pub fn with_session_rules(&self, session_id: &str) -> HookManager {
++        self.with_session_rules_from(self.clone(), session_id)
++    }
++
++    fn with_session_rules_from(&self, manager: HookManager, session_id: &str) -> HookManager {
++        let session_rules = self
++            .session_rules
++            .read()
++            .ok()
++            .and_then(|rules| rules.get(session_id).cloned());
++        let Some(session_rules) = session_rules else {
++            return manager;
++        };
++        let mut rules = (*manager.rules).clone();
++        for (event, loaded) in session_rules {
++            rules.entry(event).or_default().extend(loaded);
+         }
+         HookManager {
+             rules: Arc::new(rules),
++            session_rules: Arc::clone(&self.session_rules),
++        }
++    }
++
++    pub(crate) fn add_session_rules(
++        &self,
++        session_id: &str,
++        rules: HashMap<HookEvent, Vec<LoadedRule>>,
++    ) {
++        if let Ok(mut guard) = self.session_rules.write() {
++            let sources: std::collections::HashSet<&str> = rules
++                .values()
++                .flatten()
++                .map(|rule| rule.plugin_name.as_str())
++                .collect();
++            let session = guard.entry(session_id.to_string()).or_default();
++            // A reloaded skill or agent replaces its previous rules as a set,
++            // so edited hooks do not leave stale actions behind.
++            if !sources.is_empty() {
++                for existing in session.values_mut() {
++                    existing.retain(|rule| !sources.contains(rule.plugin_name.as_str()));
++                }
++            }
++            for (event, loaded) in rules {
++                let existing = session.entry(event).or_default();
++                let seen: std::collections::HashSet<String> =
++                    existing.iter().map(rule_fingerprint).collect();
++                existing.extend(
++                    loaded
++                        .into_iter()
++                        .filter(|rule| !seen.contains(&rule_fingerprint(rule))),
++                );
++            }
+         }
+     }
+ 
++    pub(crate) fn clear_session_rules(&self, session_id: &str) {
++        if let Ok(mut guard) = self.session_rules.write() {
++            guard.remove(session_id);
++        }
++    }
+     #[cfg(test)]
+     pub(crate) fn from_plugins_for_test(plugins: Vec<DiscoveredPlugin>) -> Self {
+         Self::from_plugins(plugins)
+@@ -773,6 +944,7 @@ impl HookManager {
+ 
+         Self {
+             rules: Arc::new(rules),
++            session_rules: Default::default(),
+         }
+     }
+ 
+@@ -879,6 +1051,54 @@ impl HookManager {
+         result
+     }
+ 
++    /// Runs a background hook action without waiting for it. Used for
++    /// `async`/`asyncRewake` command hooks on every event, including the
++    /// blocking ones.
++    fn spawn_async_action(
++        &self,
++        event: HookEvent,
++        session_id: &str,
++        rule: &LoadedRule,
++        action: &LoadedAction,
++        payload: &str,
++        services: Option<std::sync::Weak<crate::agents::StateMachineServices>>,
++    ) {
++        let manager = self.clone();
++        let rule = rule.clone();
++        let action = action.clone();
++        let session_id = session_id.to_string();
++        let payload = payload.to_string();
++        let rewake = action_async_rewake(&action);
++        tokio::spawn(async move {
++            match manager
++                .run_action(event, &session_id, &rule, &action, &payload, None)
++                .await
++            {
++                Ok(run) if !run.success => {
++                    if rewake && run.exit_code == Some(2) {
++                        wake_session_from_hook(services, &session_id, &run).await;
++                    }
++                    warn!(
++                        plugin = %rule.plugin_name,
++                        event = %event,
++                        action = %action.label(),
++                        "Async plugin hook exited with {:?}: {}",
++                        run.exit_code,
++                        String::from_utf8_lossy(&run.stderr).trim(),
++                    );
++                }
++                Ok(_) => {}
++                Err(err) => warn!(
++                    plugin = %rule.plugin_name,
++                    event = %event,
++                    action = %action.label(),
++                    error = %err,
++                    "Async plugin hook failed",
++                ),
++            }
++        });
++    }
++
+     /// Fire all rules whose matcher matches the event context. Errors from
+     /// individual hooks are logged but never propagated — a misbehaving hook
+     /// MUST NOT crash the host tool.
+@@ -952,12 +1172,16 @@ impl HookManager {
+             return;
+         };
+ 
++        if event == HookEvent::SessionEnd {
++            self.emit_session_end_concurrently(matcher_context, session_id, payload, executor)
++                .await;
++            return;
++        }
++
+         for rule in rules {
+-            if let Some(matcher) = &rule.matcher {
+-                let target = matcher_context.unwrap_or("");
+-                if !matcher.is_match(target) {
+-                    continue;
+-                }
++            let target = matcher_context.unwrap_or("");
++            if !rule_matches(rule, target) {
++                continue;
+             }
+ 
+             for action in &rule.actions {
+@@ -975,41 +1199,14 @@ impl HookManager {
+                     continue;
+                 }
+                 if action.is_async() && !action.needs_executor() {
+-                    let manager = self.clone();
+-                    let rule = rule.clone();
+-                    let action = action.clone();
+-                    let session_id = session_id.to_string();
+-                    let payload = payload.to_string();
+-                    let services = executor.and_then(|executor| executor.services());
+-                    let rewake = action_async_rewake(&action);
+-                    tokio::spawn(async move {
+-                        match manager
+-                            .run_action(event, &session_id, &rule, &action, &payload, None)
+-                            .await
+-                        {
+-                            Ok(run) if !run.success => {
+-                                if rewake && run.exit_code == Some(2) {
+-                                    wake_session_from_hook(services, &session_id, &run).await;
+-                                }
+-                                warn!(
+-                                plugin = %rule.plugin_name,
+-                                event = %event,
+-                                action = %action.label(),
+-                                "Async plugin hook exited with {:?}: {}",
+-                                run.exit_code,
+-                                String::from_utf8_lossy(&run.stderr).trim(),
+-                                );
+-                            }
+-                            Ok(_) => {}
+-                            Err(err) => warn!(
+-                                plugin = %rule.plugin_name,
+-                                event = %event,
+-                                action = %action.label(),
+-                                error = %err,
+-                                "Async plugin hook failed",
+-                            ),
+-                        }
+-                    });
++                    self.spawn_async_action(
++                        event,
++                        session_id,
++                        rule,
++                        action,
++                        payload,
++                        executor.and_then(|executor| executor.services()),
++                    );
+                     continue;
+                 }
+                 debug!(
+@@ -1045,6 +1242,75 @@ impl HookManager {
+         }
+     }
+ 
++    /// SessionEnd runs every matching hook concurrently: each action is capped
++    /// at one second, so a sequential chain would delay close by up to N
++    /// seconds.
++    async fn emit_session_end_concurrently(
++        &self,
++        matcher_context: Option<&str>,
++        session_id: &str,
++        payload: &str,
++        executor: Option<&dyn HookMcpExecutor>,
++    ) {
++        let Some(rules) = self.rules.get(&HookEvent::SessionEnd) else {
++            return;
++        };
++        let target = matcher_context.unwrap_or("");
++        let mut actions = Vec::new();
++        for rule in rules {
++            if !rule_matches(rule, target) {
++                continue;
++            }
++            for action in &rule.actions {
++                if !action_condition_matches(action, payload) {
++                    continue;
++                }
++                if action.needs_executor() && executor.is_none() {
++                    continue;
++                }
++                if action.is_async() && !action.needs_executor() {
++                    self.spawn_async_action(
++                        HookEvent::SessionEnd,
++                        session_id,
++                        rule,
++                        action,
++                        payload,
++                        executor.and_then(|executor| executor.services()),
++                    );
++                    continue;
++                }
++                actions.push((rule, action));
++            }
++        }
++
++        let runs = futures::future::join_all(actions.into_iter().map(|(rule, action)| async move {
++            let label = action.label();
++            let result = self
++                .run_action(HookEvent::SessionEnd, session_id, rule, action, payload, executor)
++                .await;
++            (rule, label, result)
++        }))
++        .await;
++        for (rule, label, result) in runs {
++            match result {
++                Ok(run) if !run.success => warn!(
++                    plugin = %rule.plugin_name,
++                    action = %label,
++                    "SessionEnd hook exited with {:?}: {}",
++                    run.exit_code,
++                    String::from_utf8_lossy(&run.stderr).trim(),
++                ),
++                Ok(_) => {}
++                Err(err) => warn!(
++                    plugin = %rule.plugin_name,
++                    action = %label,
++                    error = %err,
++                    "SessionEnd hook failed",
++                ),
++            }
++        }
++    }
++
+     /// Like [`Self::emit`], but collects banner lines from hook stdout.
+     ///
+     /// If a hook exits successfully and its stdout contains valid JSON with a
+@@ -1062,28 +1328,41 @@ impl HookManager {
+         ctx: HookContext,
+         executor: Option<&dyn HookMcpExecutor>,
+     ) -> Vec<String> {
++        self.emit_collecting_banners_and_context(event, ctx, executor)
++            .await
++            .0
++    }
++
++    /// Like [`Self::emit_collecting_banners_with_executor`], but also returns
++    /// the `additionalContext` values so the caller can put them in the model's
++    /// context.
++    pub async fn emit_collecting_banners_and_context(
++        &self,
++        event: HookEvent,
++        ctx: HookContext,
++        executor: Option<&dyn HookMcpExecutor>,
++    ) -> (Vec<String>, Vec<String>) {
+         let mut banners = Vec::new();
++        let mut contexts = Vec::new();
+         let Some(rules) = self.rules.get(&event) else {
+-            return banners;
++            return (banners, contexts);
+         };
+         if rules.is_empty() {
+-            return banners;
++            return (banners, contexts);
+         }
+ 
+         let payload = match serde_json::to_string(&ctx) {
+             Ok(s) => s,
+             Err(err) => {
+                 warn!(event = %event, error = %err, "Failed to serialize hook context");
+-                return banners;
++                return (banners, contexts);
+             }
+         };
+ 
+         for rule in rules {
+-            if let Some(matcher) = &rule.matcher {
+-                let target = ctx.matcher_context.as_deref().unwrap_or("");
+-                if !matcher.is_match(target) {
+-                    continue;
+-                }
++            let target = ctx.matcher_context.as_deref().unwrap_or("");
++            if !rule_matches(rule, target) {
++                continue;
+             }
+ 
+             for action in &rule.actions {
+@@ -1095,16 +1374,14 @@ impl HookManager {
+                     continue;
+                 }
+                 if action.is_async() && !action.needs_executor() {
+-                    let manager = self.clone();
+-                    let rule = rule.clone();
+-                    let action = action.clone();
+-                    let session_id = ctx.session_id.clone();
+-                    let payload = payload.clone();
+-                    tokio::spawn(async move {
+-                        let _ = manager
+-                            .run_action(event, &session_id, &rule, &action, &payload, None)
+-                            .await;
+-                    });
++                    self.spawn_async_action(
++                        event,
++                        &ctx.session_id,
++                        rule,
++                        action,
++                        &payload,
++                        executor.and_then(|executor| executor.services()),
++                    );
+                     continue;
+                 }
+                 debug!(
+@@ -1117,21 +1394,27 @@ impl HookManager {
+                     .run_action(event, &ctx.session_id, rule, action, &payload, executor)
+                     .await
+                 {
+-                    Ok(run) if run.success => {
+-                        let stdout = String::from_utf8_lossy(&run.stdout);
+-                        if let Some(banner) = extract_banner(stdout.trim()) {
+-                            banners.push(banner);
+-                        }
+-                    }
+                     Ok(run) => {
+-                        warn!(
+-                            plugin = %rule.plugin_name,
+-                            event = %event,
+-                            action = %label,
+-                            "hook exited with {:?}: {}",
+-                            run.exit_code,
+-                            String::from_utf8_lossy(&run.stderr).trim(),
+-                        );
++                        for context in additional_context_from_run(&run) {
++                            if !contexts.contains(&context) {
++                                contexts.push(context);
++                            }
++                        }
++                        if run.success {
++                            let stdout = String::from_utf8_lossy(&run.stdout);
++                            if let Some(banner) = extract_banner(stdout.trim()) {
++                                banners.push(banner);
++                            }
++                        } else {
++                            warn!(
++                                plugin = %rule.plugin_name,
++                                event = %event,
++                                action = %label,
++                                "hook exited with {:?}: {}",
++                                run.exit_code,
++                                String::from_utf8_lossy(&run.stderr).trim(),
++                            );
++                        }
+                     }
+                     Err(err) => {
+                         warn!(
+@@ -1146,7 +1429,7 @@ impl HookManager {
+             }
+         }
+ 
+-        banners
++        (banners, contexts)
+     }
+ 
+     /// Like [`Self::emit`], but stops at the first rule that denies the event
+@@ -1199,6 +1482,7 @@ impl HookManager {
+         let mut policy_evaluated = false;
+         let mut failed = false;
+         let mut statuses: Vec<String> = Vec::new();
++        let mut additional_context: Vec<String> = Vec::new();
+ 
+         for (rule, action) in matched {
+             if !action_condition_matches(action, &payload) {
+@@ -1208,12 +1492,16 @@ impl HookManager {
+                 continue;
+             }
+             if action.is_async() {
+-                debug!(
+-                    plugin = %rule.plugin_name,
+-                    event = %event,
+-                    action = %action.label(),
+-                    "Ignoring an async hook action for a blocking event",
+-                );
++                if !action.needs_executor() {
++                    self.spawn_async_action(
++                        event,
++                        &ctx.session_id,
++                        rule,
++                        action,
++                        &payload,
++                        executor.and_then(|executor| executor.services()),
++                    );
++                }
+                 continue;
+             }
+             if let Some(status) = &rule.status_message {
+@@ -1229,8 +1517,8 @@ impl HookManager {
+             {
+                 Ok(run) => {
+                     for context in additional_context_from_run(&run) {
+-                        if !statuses.contains(&context) {
+-                            statuses.push(context);
++                        if !additional_context.contains(&context) {
++                            additional_context.push(context);
+                         }
+                     }
+                     let verdict = classify_run(&run);
+@@ -1288,6 +1576,7 @@ impl HookManager {
+                         policy_evaluated,
+                         cause: Some(cause),
+                         statuses: std::mem::take(&mut statuses),
++                        additional_context: std::mem::take(&mut additional_context),
+                     };
+                 }
+             }
+@@ -1298,6 +1587,7 @@ impl HookManager {
+             policy_evaluated,
+             cause: failed.then_some(HookOutcomeCause::HookFailure),
+             statuses,
++            additional_context,
+         }
+     }
+ 
+@@ -1312,12 +1602,28 @@ impl HookManager {
+         let target = ctx.matcher_context.as_deref().unwrap_or("");
+         rules
+             .iter()
+-            .filter(|rule| rule.matcher.as_ref().is_none_or(|m| m.is_match(target)))
++            .filter(|rule| rule_matches(rule, target))
+             .flat_map(|rule| rule.actions.iter().map(move |action| (rule, action)))
+             .collect()
+     }
+ }
+ 
++/// Claude settings matchers spell MCP tools `mcp__server__tool`, while goose
++/// calls them `server__tool`. Test the alias too so copied deny hooks keep
++/// working instead of silently never firing.
++fn rule_matches(rule: &LoadedRule, target: &str) -> bool {
++    let Some(matcher) = &rule.matcher else {
++        return true;
++    };
++    if matcher.is_match(target) {
++        return true;
++    }
++    rule.claude_matcher_semantics
++        && target.contains("__")
++        && !target.starts_with("mcp__")
++        && matcher.is_match(&format!("mcp__{target}"))
++}
++
+ fn serialization_failure_outcome(
+     matched: &[(&LoadedRule, &LoadedAction)],
+     event: HookEvent,
+@@ -1335,12 +1641,14 @@ fn serialization_failure_outcome(
+             policy_evaluated: false,
+             cause: Some(HookOutcomeCause::HookFailure),
+             statuses: rule.status_message.iter().cloned().collect(),
++            additional_context: Vec::new(),
+         },
+         _ => HookChainOutcome {
+             decision: HookDecision::Allow,
+             policy_evaluated: false,
+             cause: Some(HookOutcomeCause::HookFailure),
+             statuses: Vec::new(),
++            additional_context: Vec::new(),
+         },
+     }
+ }
+@@ -1498,8 +1806,6 @@ fn classify_output(output: &HookRun) -> HookVerdict {
+         permission_decision: Option<String>,
+         #[serde(rename = "permissionDecisionReason")]
+         permission_decision_reason: Option<String>,
+-        #[serde(rename = "additionalContext")]
+-        additional_context: Option<String>,
+     }
+ 
+     #[derive(Deserialize)]
+@@ -1708,7 +2014,10 @@ fn condition_matches(condition: &str, payload: &str) -> bool {
+     }
+ 
+     let canonical = claude_tool_alias(condition_tool).unwrap_or(condition_tool);
+-    let names: Vec<&str> = canonical.split('|').collect();
++    let names: Vec<&str> = canonical
++        .split('|')
++        .map(|name| name.trim().strip_prefix("mcp__").unwrap_or(name.trim()))
++        .collect();
+     if !names.contains(&tool_name) {
+         return false;
+     }
+@@ -1840,18 +2149,22 @@ fn claude_project_settings_paths(root: &Path) -> Vec<(PathBuf, PathBuf)> {
+     ]
+ }
+ 
+-fn claude_settings_paths(project_root: Option<&Path>) -> Vec<(PathBuf, PathBuf)> {
++fn claude_settings_paths(project_root: Option<&Path>) -> Vec<(PathBuf, PathBuf, bool)> {
+     let mut paths = Vec::new();
+     // Unit tests must not pick up the developer's real Claude settings.
+     if !cfg!(test) {
+         if let Some(home) = dirs::home_dir() {
+             let settings = home.join(".claude").join("settings.json");
+             let project_dir = project_root.map(Path::to_path_buf).unwrap_or(home);
+-            paths.push((settings, project_dir));
++            paths.push((settings, project_dir, true));
+         }
+     }
+     if let Some(root) = project_root {
+-        paths.extend(claude_project_settings_paths(root));
++        paths.extend(
++            claude_project_settings_paths(root)
++                .into_iter()
++                .map(|(path, dir)| (path, dir, false)),
++        );
+     }
+     paths
+ }
+@@ -1860,9 +2173,54 @@ fn load_claude_hooks(project_root: Option<&Path>) -> HashMap<HookEvent, Vec<Load
+     load_claude_hook_paths(claude_settings_paths(project_root))
+ }
+ 
++fn action_fingerprint(action: &LoadedAction) -> String {
++    match action {
++        LoadedAction::Command {
++            command,
++            shell,
++            args,
++            timeout,
++            on_failure,
++            run_async,
++            async_rewake,
++            condition,
++        } => format!(
++            "command\u{1f}{command}\u{1f}{shell:?}\u{1f}{}\u{1f}{timeout:?}\u{1f}{on_failure:?}\u{1f}{run_async}\u{1f}{async_rewake}\u{1f}{condition:?}",
++            args.join("\u{1e}")
++        ),
++        LoadedAction::Http {
++            url,
++            headers,
++            timeout,
++            condition,
++        } => format!("http\u{1f}{url}\u{1f}{headers:?}\u{1f}{timeout:?}\u{1f}{condition:?}"),
++        LoadedAction::McpTool {
++            server,
++            tool,
++            arguments,
++            timeout,
++            condition,
++        } => format!(
++            "mcp\u{1f}{server}\u{1f}{tool}\u{1f}{}\u{1f}{timeout:?}\u{1f}{condition:?}",
++            serde_json::to_string(arguments).unwrap_or_default()
++        ),
++        LoadedAction::Prompt {
++            prompt,
++            timeout,
++            condition,
++        } => format!("prompt\u{1f}{prompt}\u{1f}{timeout:?}\u{1f}{condition:?}"),
++        LoadedAction::Agent {
++            agent,
++            prompt,
++            timeout,
++            condition,
++        } => format!("agent\u{1f}{agent:?}\u{1f}{prompt}\u{1f}{timeout:?}\u{1f}{condition:?}"),
++    }
++}
++
+ fn rule_fingerprint(rule: &LoadedRule) -> String {
+     let matcher = rule.matcher.as_ref().map(Regex::as_str).unwrap_or_default();
+-    let actions: Vec<String> = rule.actions.iter().map(LoadedAction::label).collect();
++    let actions: Vec<String> = rule.actions.iter().map(action_fingerprint).collect();
+     format!(
+         "{}\u{1f}{matcher}\u{1f}{}\u{1f}{}",
+         rule.plugin_name,
+@@ -1872,12 +2230,19 @@ fn rule_fingerprint(rule: &LoadedRule) -> String {
+ }
+ 
+ fn load_project_claude_hooks(root: &Path) -> HashMap<HookEvent, Vec<LoadedRule>> {
+-    load_claude_hook_paths(claude_project_settings_paths(root))
++    load_claude_hook_paths(
++        claude_project_settings_paths(root)
++            .into_iter()
++            .map(|(path, dir)| (path, dir, false))
++            .collect(),
++    )
+ }
+ 
+-fn load_claude_hook_paths(paths: Vec<(PathBuf, PathBuf)>) -> HashMap<HookEvent, Vec<LoadedRule>> {
++fn load_claude_hook_paths(
++    paths: Vec<(PathBuf, PathBuf, bool)>,
++) -> HashMap<HookEvent, Vec<LoadedRule>> {
+     let mut out: HashMap<HookEvent, Vec<LoadedRule>> = HashMap::new();
+-    for (path, project_dir) in paths {
++    for (path, project_dir, global) in paths {
+         if !path.is_file() {
+             continue;
+         }
+@@ -1888,7 +2253,14 @@ fn load_claude_hook_paths(paths: Vec<(PathBuf, PathBuf)>) -> HashMap<HookEvent,
+             CLAUDE_HOOK_TIMEOUT_SECS,
+             true,
+         ) {
+-            Ok(loaded) => {
++            Ok(mut loaded) => {
++                if global {
++                    for rules in loaded.values_mut() {
++                        for rule in rules {
++                            rule.claude_global = true;
++                        }
++                    }
++                }
+                 for (event, rules) in loaded {
+                     out.entry(event).or_default().extend(rules);
+                 }
+@@ -1914,9 +2286,46 @@ fn load_hooks_file_with(
+         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+     let parsed: HooksFile =
+         serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
++    parse_hook_map(
++        parsed.hooks,
++        source_name,
++        root,
++        path,
++        default_timeout_secs,
++        claude_matcher_semantics,
++    )
++}
++
++/// Parses hooks from a skill or agent's YAML frontmatter. The value is the
++/// `hooks:` mapping; it uses Claude settings semantics and timeouts.
++pub(crate) fn rules_from_frontmatter(
++    hooks: &Value,
++    source_name: &str,
++    root: &Path,
++    path: &Path,
++) -> Result<HashMap<HookEvent, Vec<LoadedRule>>> {
++    let hooks: HashMap<String, Value> =
++        serde_json::from_value(hooks.clone()).context("reading frontmatter hooks")?;
++    parse_hook_map(
++        hooks,
++        source_name,
++        root,
++        path,
++        CLAUDE_HOOK_TIMEOUT_SECS,
++        true,
++    )
++}
+ 
++fn parse_hook_map(
++    hooks: HashMap<String, Value>,
++    source_name: &str,
++    root: &Path,
++    path: &Path,
++    default_timeout_secs: u64,
++    claude_matcher_semantics: bool,
++) -> Result<HashMap<HookEvent, Vec<LoadedRule>>> {
+     let mut out: HashMap<HookEvent, Vec<LoadedRule>> = HashMap::new();
+-    for (event_name, raw_payload) in parsed.hooks {
++    for (event_name, raw_payload) in hooks {
+         let Some(event) = HookEvent::from_name(&event_name) else {
+             debug!(source = source_name, event = %event_name, "Ignoring unknown hook event");
+             continue;
+@@ -2097,6 +2506,8 @@ fn load_hooks_file_with(
+                 matcher,
+                 actions,
+                 status_message,
++                claude_matcher_semantics,
++                claude_global: false,
+             });
+         }
+     }
+@@ -3175,6 +3586,7 @@ mod tests {
+         let deny = |cause: HookOutcomeCause, reason: &str| {
+             HookChainOutcome {
+                 statuses: Vec::new(),
++                additional_context: Vec::new(),
+                 decision: HookDecision::Deny {
+                     reason: reason.to_string(),
+                     plugin: "guard".to_string(),
+@@ -3248,6 +3660,7 @@ mod tests {
+ 
+         let deny = payload(&HookChainOutcome {
+             statuses: Vec::new(),
++            additional_context: Vec::new(),
+             decision: HookDecision::Deny {
+                 reason: "blocked by test policy".to_string(),
+                 plugin: "test-plugin".to_string(),
+@@ -3262,6 +3675,7 @@ mod tests {
+ 
+         let failed_open = payload(&HookChainOutcome {
+             statuses: Vec::new(),
++            additional_context: Vec::new(),
+             decision: HookDecision::Allow,
+             policy_evaluated: false,
+             cause: Some(HookOutcomeCause::HookFailure),
+@@ -3271,6 +3685,7 @@ mod tests {
+ 
+         let failed_closed = payload(&HookChainOutcome {
+             statuses: Vec::new(),
++            additional_context: Vec::new(),
+             decision: HookDecision::Deny {
+                 reason: "the hook exited with status 3 and no usable decision".to_string(),
+                 plugin: "test-plugin".to_string(),
+@@ -3854,7 +4269,7 @@ mod tests {
+     }
+ 
+     #[tokio::test]
+-    async fn hook_specific_output_additional_context_becomes_status() {
++    async fn hook_specific_output_additional_context_is_model_context() {
+         let outcome = run_chain(
+             HookEvent::PreToolUse,
+             vec![action(
+@@ -3863,7 +4278,8 @@ mod tests {
+         )
+         .await;
+ 
+-        assert_eq!(outcome.statuses, vec!["context note".to_string()]);
++        assert_eq!(outcome.statuses, Vec::<String>::new());
++        assert_eq!(outcome.additional_context, vec!["context note".to_string()]);
+     }
+ 
+     #[test]
+@@ -3892,6 +4308,34 @@ mod tests {
+         assert_eq!(timeout, Duration::from_secs(600));
+     }
+ 
++    #[tokio::test]
++    async fn session_end_hooks_run_concurrently() {
++        #[cfg(windows)]
++        let command = "powershell -NoProfile -Command \"Start-Sleep -Milliseconds 900\"";
++        #[cfg(unix)]
++        let command = "sleep 1";
++
++        let tmp = tempfile::tempdir().unwrap();
++        let manager = manager_for(
++            tmp.path(),
++            HookEvent::SessionEnd,
++            &[("p", vec![action(command), action(command)])],
++        );
++        let started = std::time::Instant::now();
++        manager
++            .emit(
++                HookEvent::SessionEnd,
++                HookContext::new(HookEvent::SessionEnd, "s"),
++            )
++            .await;
++
++        assert!(
++            started.elapsed() < std::time::Duration::from_millis(1600),
++            "SessionEnd hooks should run concurrently, took {:?}",
++            started.elapsed()
++        );
++    }
++
+     #[tokio::test]
+     async fn mcp_tool_hook_can_deny_with_an_executor() {
+         let manager = mcp_tool_manager();
+@@ -4110,6 +4554,185 @@ mod tests {
+         assert!(!mcp.is_match("mcp__policy__check"));
+     }
+ 
++    #[tokio::test]
++    async fn claude_mcp_regex_matchers_match_goose_tool_names() {
++        let tmp = tempfile::tempdir().unwrap();
++        let project = tmp.path().canonicalize().unwrap();
++        let settings = serde_json::json!({
++            "hooks": {
++                "PreToolUse": [{
++                    "matcher": "mcp__github__.*",
++                    "hooks": [{
++                        "type": "command",
++                        "command": "echo '{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"guarded\"}}'"
++                    }]
++                }]
++            }
++        });
++        write_claude_settings(&project, "settings.json", &settings.to_string());
++
++        let manager = HookManager::load(Some(&project));
++        let denied = manager
++            .emit_blocking_with_outcome(
++                HookEvent::PreToolUse,
++                HookContext::new(HookEvent::PreToolUse, "s")
++                    .with_tool("github__create_issue", None),
++            )
++            .await;
++        match denied.decision {
++            HookDecision::Deny { reason, .. } => assert_eq!(reason, "guarded"),
++            other => panic!("expected deny, got {other:?}"),
++        }
++
++        let allowed = manager
++            .emit_blocking_with_outcome(
++                HookEvent::PreToolUse,
++                HookContext::new(HookEvent::PreToolUse, "s").with_tool("developer__shell", None),
++            )
++            .await;
++        assert_eq!(allowed.decision, HookDecision::Allow);
++    }
++
++    #[test]
++    fn global_hook_project_dir_is_rebound_per_project() {
++        let global = Path::new("G:/global");
++        let project = Path::new("G:/project");
++        let rule = LoadedRule {
++            plugin_name: "claude".to_string(),
++            plugin_root: global.to_path_buf(),
++            project_dir: Some(global.to_path_buf()),
++            matcher: None,
++            actions: vec![LoadedAction::Command {
++                command: global.join("guard.sh").to_string_lossy().into_owned(),
++                args: vec![global.join("arg.txt").to_string_lossy().into_owned()],
++                shell: None,
++                timeout: Duration::from_secs(1),
++                on_failure: OnFailure::Allow,
++                run_async: false,
++                async_rewake: false,
++                condition: None,
++            }],
++            status_message: None,
++            claude_matcher_semantics: true,
++            claude_global: true,
++        };
++        let mut rules = HashMap::new();
++        rules.insert(HookEvent::PreToolUse, vec![rule]);
++        let manager = HookManager {
++            rules: Arc::new(rules),
++            session_rules: Default::default(),
++        };
++
++        let bound = manager.for_project(project);
++        let bound_rule = &bound.rules[&HookEvent::PreToolUse][0];
++        assert_eq!(bound_rule.project_dir.as_deref(), Some(project));
++        let LoadedAction::Command { command, args, .. } = &bound_rule.actions[0] else {
++            panic!("expected command action");
++        };
++        let project_text = project.to_string_lossy();
++        let global_text = global.to_string_lossy();
++        assert!(command.contains(project_text.as_ref()));
++        assert!(!command.contains(global_text.as_ref()));
++        assert!(args[0].contains(project_text.as_ref()));
++    }
++
++    #[tokio::test]
++    async fn frontmatter_session_rules_are_scoped_and_clearable() {
++        let manager = HookManager::default();
++        let rules = rules_from_frontmatter(
++            &serde_json::json!({
++                "PreToolUse": [{
++                    "matcher": "shell",
++                    "hooks": [{
++                        "type": "command",
++                        "command": "echo '{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"skill guard\"}}'"
++                    }]
++                }]
++            }),
++            "skill:guarded",
++            Path::new("."),
++            Path::new("SKILL.md"),
++        )
++        .expect("frontmatter rules");
++        manager.add_session_rules("s1", rules);
++
++        let context = || {
++            HookContext::new(HookEvent::PreToolUse, "s1").with_tool("shell", None)
++        };
++        let scoped = manager.for_session(Path::new("."), "s1");
++        assert!(scoped.has_hooks(HookEvent::PreToolUse));
++        let outcome = scoped
++            .emit_blocking_with_outcome(HookEvent::PreToolUse, context())
++            .await;
++        match outcome.decision {
++            HookDecision::Deny { reason, .. } => assert_eq!(reason, "skill guard"),
++            other => panic!("expected deny, got {other:?}"),
++        }
++
++        let other = manager.for_session(Path::new("."), "s2");
++        assert!(!other.has_hooks(HookEvent::PreToolUse));
++
++        manager.clear_session_rules("s1");
++        assert!(!manager
++            .for_session(Path::new("."), "s1")
++            .has_hooks(HookEvent::PreToolUse));
++    }
++
++    #[test]
++    fn claude_if_conditions_strip_the_mcp_prefix() {
++        let payload = serde_json::json!({ "tool_name": "policy__check" }).to_string();
++        assert!(condition_matches("mcp__policy__check", &payload));
++        assert!(!condition_matches("mcp__other__check", &payload));
++    }
++
++    #[test]
++    fn hook_context_serializes_claude_tool_aliases() {
++        let context = HookContext::new(HookEvent::PostToolUse, "s")
++            .with_tool("shell", None)
++            .with_tool_call_id("call-1")
++            .with_tool_output(serde_json::json!({ "stdout": "x" }));
++        let value = serde_json::to_value(&context).unwrap();
++        assert_eq!(value["tool_use_id"], "call-1");
++        assert_eq!(value["tool_call_id"], "call-1");
++        assert_eq!(value["tool_response"]["stdout"], "x");
++        assert_eq!(value["tool_output"]["stdout"], "x");
++    }
++
++    #[cfg(windows)]
++    #[tokio::test]
++    async fn async_command_hook_runs_on_the_blocking_path() {
++        let tmp = tempfile::tempdir().unwrap();
++        let project = tmp.path().canonicalize().unwrap();
++        let marker = tmp.path().join("async-blocking-marker.txt");
++        write_claude_settings(
++            &project,
++            "settings.json",
++            &format!(
++                r#"{{"hooks":{{"PostToolUse":[{{"matcher":"Bash","hooks":[{{"type":"command","command":"powershell","args":["-NoProfile","-Command","Start-Sleep -Milliseconds 300; Set-Content -LiteralPath '{}' -Value hit"],"async":true}}]}}]}}}}"#,
++                hook_path(&marker).replace('\\', "\\\\")
++            ),
++        );
++
++        let manager = HookManager::load(Some(&project));
++        let outcome = manager
++            .emit_blocking_with_outcome(
++                HookEvent::PostToolUse,
++                HookContext::new(HookEvent::PostToolUse, "s").with_tool("shell", None),
++            )
++            .await;
++        assert_eq!(outcome.decision, HookDecision::Allow);
++
++        let mut found = false;
++        for _ in 0..100 {
++            if marker.exists() {
++                found = true;
++                break;
++            }
++            tokio::time::sleep(Duration::from_millis(100)).await;
++        }
++        assert!(found, "async hook did not run within 10s");
++    }
++
+     #[test]
+     fn parses_async_and_rewake_flags() {
+         let manager = prompt_hook_manager(
+diff --git a/crates/goose/src/skills/mod.rs b/crates/goose/src/skills/mod.rs
+index ae60a77..53fd1bd 100644
+--- a/crates/goose/src/skills/mod.rs
++++ b/crates/goose/src/skills/mod.rs
+@@ -32,6 +32,9 @@ pub struct SkillFrontmatter {
+     pub name: Option<String>,
+     #[serde(default)]
+     pub description: String,
++    /// Optional hooks, active while the skill is loaded.
++    #[serde(default)]
++    pub hooks: Option<Value>,
+     /// Free-form bag for caller-defined fields. Per the agentskills.io spec
+     /// (<https://agentskills.io/specification#frontmatter>), arbitrary
+     /// metadata lives in this nested mapping so it doesn't collide with
+@@ -266,11 +269,35 @@ pub(crate) fn build_skill_md(
+     description: &str,
+     content: &str,
+     metadata: &HashMap<String, Value>,
++) -> String {
++    build_skill_md_with_hooks(name, description, content, metadata, None)
++}
++
++pub(crate) fn build_skill_md_with_hooks(
++    name: &str,
++    description: &str,
++    content: &str,
++    metadata: &HashMap<String, Value>,
++    hooks: Option<&Value>,
+ ) -> String {
+     let safe_desc = description.replace('\'', "''");
+     let mut md = String::from("---\n");
+     md.push_str(&format!("name: {}\n", name));
+     md.push_str(&format!("description: '{}'\n", safe_desc));
++    if let Some(hooks) = hooks {
++        let yaml = serde_yaml::to_string(hooks).unwrap_or_default();
++        if !yaml.trim().is_empty() {
++            md.push_str("hooks:\n");
++            for line in yaml.lines() {
++                if line.is_empty() {
++                    continue;
++                }
++                md.push_str("  ");
++                md.push_str(line);
++                md.push('\n');
++            }
++        }
++    }
+     if !metadata.is_empty() {
+         md.push_str("metadata:\n");
+         // Use YAML for the nested metadata block. We render it with serde_yaml
+diff --git a/crates/goose/src/sources.rs b/crates/goose/src/sources.rs
+index cd9fdb4..bb4135e 100644
+--- a/crates/goose/src/sources.rs
++++ b/crates/goose/src/sources.rs
+@@ -4,9 +4,9 @@
+ 
+ use crate::config::paths::Paths;
+ use crate::skills::{
+-    build_skill_md, discover_skills, infer_skill_name, is_global_skill_dir,
+-    parse_skill_frontmatter, resolve_discoverable_skill_dir, resolve_skill_dir, skill_base_dir,
+-    validate_skill_name,
++    build_skill_md, build_skill_md_with_hooks, discover_skills, infer_skill_name,
++    is_global_skill_dir, parse_skill_frontmatter, resolve_discoverable_skill_dir,
++    resolve_skill_dir, skill_base_dir, validate_skill_name,
+ };
+ use crate::source_roots::SourceRoot;
+ use agent_client_protocol::Error;
+@@ -165,6 +165,14 @@ fn read_existing_skill_properties(skill_dir: &Path) -> HashMap<String, serde_jso
+     }
+ }
+ 
++fn read_existing_skill_hooks(skill_dir: &Path) -> Option<serde_json::Value> {
++    let raw = read_source_path(&skill_dir.join("SKILL.md")).ok()?;
++    match parse_frontmatter::<crate::skills::SkillFrontmatter>(&raw) {
++        Ok(Some((meta, _))) => meta.hooks,
++        _ => None,
++    }
++}
++
+ /// Read the properties bag out of an existing project file.
+ fn read_existing_project_properties(file: &Path) -> HashMap<String, serde_json::Value> {
+     let raw = match read_source_path(file) {
+@@ -773,6 +781,7 @@ pub fn update_source_with_roots(
+                 Some(p) => p,
+                 None => read_existing_skill_properties(&dir),
+             };
++            let existing_hooks = read_existing_skill_hooks(&dir);
+ 
+             let target_dir = if name == current_dir_name {
+                 dir.clone()
+@@ -795,7 +804,13 @@ pub fn update_source_with_roots(
+             };
+ 
+             let file_path = target_dir.join("SKILL.md");
+-            let md = build_skill_md(name, description, content, &resolved_properties);
++            let md = build_skill_md_with_hooks(
++                name,
++                description,
++                content,
++                &resolved_properties,
++                existing_hooks.as_ref(),
++            );
+             fs::write(&file_path, md).map_err(|e| {
+                 Error::internal_error().data(format!("Failed to write SKILL.md: {e}"))
+             })?;
+@@ -1626,6 +1641,38 @@ mod tests {
+         assert!(format!("{:?}", err).contains("projectDir"));
+     }
+ 
++    #[test]
++    fn updating_a_skill_preserves_top_level_hooks() {
++        let tmp = TempDir::new().unwrap();
++        let skill_dir = tmp.path().join(".agents").join("skills").join("portable");
++        std::fs::create_dir_all(&skill_dir).unwrap();
++        std::fs::write(
++            skill_dir.join("SKILL.md"),
++            "---\nname: portable\ndescription: describes itself\nhooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n        - type: command\n          command: \"true\"\n---\nbody goes here\n",
++        )
++        .unwrap();
++
++        update_source_with_roots(
++            SourceType::Skill,
++            skill_dir.to_str().unwrap(),
++            "portable",
++            "updated description",
++            "updated body",
++            UpdateSourceOptions {
++                properties: None,
++                additional_roots: &[],
++            },
++        )
++        .unwrap();
++
++        let raw = std::fs::read_to_string(skill_dir.join("SKILL.md")).unwrap();
++        assert!(
++            raw.contains("hooks:\n  PreToolUse:"),
++            "hooks dropped: {raw}"
++        );
++        assert!(raw.contains("updated body"));
++    }
++
+     #[test]
+     fn export_then_import_roundtrip() {
+         let tmp = TempDir::new().unwrap();

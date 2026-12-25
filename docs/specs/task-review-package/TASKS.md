@@ -14,4 +14,4 @@
 - [x] T007 [FR-008] 在 `ui/src/useLedger.ts` 与 `ui/src/components/SubagentPanel.tsx` 显示账本任务摘要，包括标题、状态与审查结论。
 - [x] T008 [NFR-001] 在 `review_package.rs` 将 diff 上限设为 256 KiB，按字符边界截断并追加标记。
 - [x] T009 [P] [NFR-002] 应用只读 `ledger.json`，不在生成审查包前后改写账本；`ui/src/ledger.ts` 保留可选的简报路径与 base/head。
-- [x] T010 [FR-002] 在 `apps/desktop/src-tauri/src/main.rs` 注册审查包命令，并由 `patches/goose/0058-sdd-ledger-skill.patch`、`patches/goose/0059-plan-sdd-reference.patch` 记录简报与审查包约定。
+- [x] T010 [FR-002] 在 `apps/desktop/src-tauri/src/main.rs` 注册审查包命令，并由 Zoder 托管技能 `apps/desktop/src-tauri/skills/sdd.md`、`apps/desktop/src-tauri/skills/plan.md` 记录简报与审查包约定（2026-12-25 前由 goose 内容补丁 0058/0059 承载）。

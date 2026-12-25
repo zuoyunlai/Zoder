@@ -17,6 +17,11 @@ export default defineConfig({
   testDir: "./e2e",
   timeout: 30_000,
   fullyParallel: false,
+  // Every worker points its browser at the same single fake agent (4399);
+  // the unbounded CPU/2 default saturated that one Node process and flaked
+  // the pairing-page tests ("Failed to fetch" on the draft sync, stalled
+  // replies). Four workers keep the suite under a minute with headroom.
+  workers: 4,
   use: {
     baseURL: `http://localhost:${PREVIEW_PORT}`,
     channel: "chrome",

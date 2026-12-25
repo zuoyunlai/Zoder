@@ -20,6 +20,10 @@ import {
 import { backendAuthHintText } from "../../backendAuthHint";
 import { loadBackendModels } from "../../backendModels";
 import { useAppStore } from "../../state/store";
+import {
+  providerReloadMessageKey,
+  reloadAfterProviderChange,
+} from "../../providerReload";
 
 interface ModelEntry {
   name: string;
@@ -349,6 +353,21 @@ export function ModelSettings() {
     return null;
   }
 
+  async function applyProviderReload() {
+    const outcome = await reloadAfterProviderChange();
+    if (outcome.status === "failed") {
+      setMessage(null);
+      setError(
+        t("配置已更新，但重连失败：{message}", {
+          message: outcome.error ?? "",
+        }),
+      );
+      return;
+    }
+    setError(null);
+    setMessage(t(providerReloadMessageKey(outcome.status)));
+  }
+
   async function save() {
     if (!editing) return;
     const validation = validate(editing.draft);
@@ -413,7 +432,7 @@ export function ModelSettings() {
       setEditing(null);
       setKeyInput("");
       setError(null);
-      setMessage(t("已保存，重启应用后生效"));
+      await applyProviderReload();
     } catch (saveError) {
       setMessage(
         providerSaved
@@ -437,7 +456,7 @@ export function ModelSettings() {
       setEditing((previous) =>
         previous ? { ...previous, hasKey: false } : previous,
       );
-      setMessage(t("密钥已清除，重启应用后生效"));
+      await applyProviderReload();
       await load();
     } catch (clearError) {
       setError(
@@ -453,7 +472,7 @@ export function ModelSettings() {
         file: provider.file,
       });
       await load();
-      setMessage(t("已删除，重启应用后生效"));
+      await applyProviderReload();
     } catch (deleteError) {
       setError(
         deleteError instanceof Error
@@ -531,7 +550,7 @@ export function ModelSettings() {
             ) : null}
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            {t("密钥写入 Windows 凭据管理器；重启应用后注入环境变量。")}
+            {t("密钥写入 Windows 凭据管理器；保存后自动重连内置后端生效。")}
           </p>
         </div>
 
@@ -844,7 +863,7 @@ export function ModelSettings() {
           {t("模型供应商")}
         </h3>
         <p className="mt-1 text-xs text-muted-foreground">
-          {t("填入各提供商的 API 密钥即可使用其模型；保存后重启应用生效。")}
+          {t("填入各提供商的 API 密钥即可使用其模型；保存后自动重连生效。")}
         </p>
       </div>
 

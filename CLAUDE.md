@@ -71,6 +71,7 @@ powershell -File scripts/test-goose-patches.ps1 -Full
 | `docs/runbook.md` | 构建、验证、补丁、发布与故障恢复手册 |
 | `docs/compatibility/claude-code-compat.md` | Claude Code 格式与事件的事实基线 |
 | `docs/superpowers/plans/` | 实施计划 |
+| `docs/product-strategy.md` | 产品定位、支柱、阶段路线、指标与取舍（不是规格） |
 
 ## 约定
 

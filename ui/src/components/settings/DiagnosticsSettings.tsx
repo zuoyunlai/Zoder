@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { errorText as errorMessage } from "../../errors";
-import { Activity, Copy } from "lucide-react";
+import { Activity, Copy, Download } from "lucide-react";
 import { useCapability } from "../../backendCapabilities";
 import { useT } from "../../i18n";
 import { redactText } from "../../redaction";
+import { allFeatureFlags } from "../../features";
+import { getLocalMetrics } from "../../metrics";
+import { buildDiagnosticsExport } from "../../diagnosticsExport";
+import { contractSnapshot } from "../../backendContract";
 import { useAppStore } from "../../state/store";
 import { listBackends } from "../../backendAdmin";
 import { backendLabel } from "../../backendProfiles";
@@ -37,6 +41,7 @@ export function DiagnosticsSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [exportedPath, setExportedPath] = useState<string | null>(null);
   const [backends, setBackends] = useState<AuditUsageBackend[]>([]);
   const tRef = useRef(t);
   tRef.current = t;
@@ -98,6 +103,40 @@ export function DiagnosticsSettings() {
     }
   }
 
+  async function exportPackage() {
+    if (!report) return;
+    setError(null);
+    setExportedPath(null);
+    try {
+      const { backendStatus, backendInfo } = useAppStore.getState();
+      const content = buildDiagnosticsExport({
+        report,
+        metrics: getLocalMetrics(),
+        features: allFeatureFlags(),
+        contract: contractSnapshot(
+          backendStatus?.kind,
+          backendInfo?.agentCapabilities ?? null,
+        ),
+      });
+      const stamp = new Date()
+        .toISOString()
+        .slice(0, 19)
+        .replace(/[:T]/g, "-");
+      const path = await invoke<string | null>("save_file_as", {
+        defaultName: `zoder-diagnostics-${stamp}.json`,
+        content,
+        title: t("导出诊断包"),
+        filterLabel: t("JSON 文件"),
+        extension: "json",
+      });
+      if (path) setExportedPath(path);
+    } catch (exportError) {
+      setError(
+        t("导出失败：{message}", { message: errorMessage(exportError) }),
+      );
+    }
+  }
+
   if (disabled) {
     return (
       <div className="space-y-4 text-sm">
@@ -155,7 +194,22 @@ export function DiagnosticsSettings() {
           <Copy className="h-3.5 w-3.5" />
           {copied ? t("已复制") : t("复制 JSON")}
         </button>
+        <button
+          type="button"
+          onClick={() => void exportPackage()}
+          disabled={!report || busy}
+          className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm disabled:opacity-50"
+        >
+          <Download className="h-3.5 w-3.5" />
+          {t("导出诊断包")}
+        </button>
       </div>
+
+      {exportedPath ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          {t("已导出到 {path}", { path: exportedPath })}
+        </p>
+      ) : null}
 
       {!currentId ? (
         <p className="text-sm text-muted-foreground">{t("请先选择会话")}</p>

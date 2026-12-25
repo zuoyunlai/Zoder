@@ -81,6 +81,10 @@ export interface ComposerFanout {
   onSharedWorkspaceChange: (shared: boolean) => void;
 }
 
+export interface ComposerCollaboration {
+  onOpen: () => void;
+}
+
 export interface ComposerModel {
   providerLabel: string;
   modelLabel: string;
@@ -135,6 +139,7 @@ export interface ComposerProps {
   mode?: ComposerMode;
   backend?: ComposerBackend;
   fanout?: ComposerFanout;
+  collaboration?: ComposerCollaboration;
   model?: ComposerModel;
   menuActions?: ComposerMenuAction[];
   dictation?: { recording: boolean; busy: boolean; message: string | null };
@@ -170,6 +175,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   mode,
   backend,
   fanout,
+  collaboration,
   model,
   menuActions = [],
   dictation,
@@ -1176,6 +1182,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     </option>
                   ))}
                 </select>
+              ) : null}
+              {collaboration ? (
+                <button
+                  type="button"
+                  aria-label={t("协作模板")}
+                  onClick={collaboration.onOpen}
+                  className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  {t("协作模板")}
+                </button>
               ) : null}
               {fanout ? (
                 <div

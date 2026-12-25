@@ -117,6 +117,79 @@ if ($patchFiles.Count -eq 0) {
 }
 
 $rows = @($patchFiles | ForEach-Object { Measure-PatchFile -PatchFile $_ })
+
+# Capability ledger (backend-contract FR-006/FR-007): every patch must map to
+# a manifest capability ID or a maintenance category, and only capability
+# patches count toward the private in-process budget.
+$capabilityMapPath = Join-Path $PatchDir 'capability-map.json'
+$capabilityErrors = New-Object System.Collections.Generic.List[string]
+$capabilityMap = $null
+if (Test-Path -LiteralPath $capabilityMapPath) {
+    $capabilityMap = [System.IO.File]::ReadAllText($capabilityMapPath) | ConvertFrom-Json
+} else {
+    $capabilityErrors.Add("capability map missing: $capabilityMapPath")
+}
+$maintenanceCategories = @('test-format', 'upstream-candidate', 'bridge-candidate')
+$upstreamStatusValues = @('not-submitted', 'submitted', 'accepted', 'merged')
+$knownCapabilities = @()
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PatchDir)
+$manifestPath = Join-Path $repoRoot 'ui\src\backendContract.json'
+$manifest = $null
+if (Test-Path -LiteralPath $manifestPath) {
+    $manifest = [System.IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json
+    $knownCapabilities = @($manifest.deepCapabilities | ForEach-Object { $_.id })
+    if ($capabilityMap -and $capabilityMap.contractVersion -ne $manifest.contractVersion) {
+        $capabilityErrors.Add("capability map contractVersion '$($capabilityMap.contractVersion)' != manifest '$($manifest.contractVersion)'")
+    }
+} else {
+    $capabilityErrors.Add("backend contract manifest missing: $manifestPath")
+}
+foreach ($row in $rows) {
+    $entry = $null
+    if ($capabilityMap -and $capabilityMap.patches) {
+        $prop = $capabilityMap.patches.PSObject.Properties[$row.file]
+        if ($prop) { $entry = $prop.Value }
+    }
+    if (-not $entry) {
+        $capabilityErrors.Add("unmapped patch: $($row.file)")
+        $row | Add-Member -NotePropertyName capabilityId -NotePropertyValue $null -Force
+        $row | Add-Member -NotePropertyName maintenance -NotePropertyValue 'unmapped' -Force
+        $row | Add-Member -NotePropertyName upstreamStatus -NotePropertyValue $null -Force
+        continue
+    }
+    $capabilityId = if ($entry.capabilityId) { [string]$entry.capabilityId } else { $null }
+    $maintenance = if ($entry.maintenance) { [string]$entry.maintenance } else { $null }
+    $upstreamStatus = if ($entry.upstreamStatus) { [string]$entry.upstreamStatus } else { $null }
+    if ($capabilityId -and $maintenance) {
+        $capabilityErrors.Add("patch has both capabilityId and maintenance: $($row.file)")
+    } elseif (-not $capabilityId -and -not $maintenance) {
+        $capabilityErrors.Add("patch has neither capabilityId nor maintenance: $($row.file)")
+    }
+    if ($capabilityId -and ($knownCapabilities -notcontains $capabilityId)) {
+        $capabilityErrors.Add("patch $($row.file) references unknown capabilityId: $capabilityId")
+    }
+    if ($maintenance -and ($maintenanceCategories -notcontains $maintenance)) {
+        $capabilityErrors.Add("patch $($row.file) has unknown maintenance category: $maintenance")
+    }
+    if ($upstreamStatus -and ($upstreamStatusValues -notcontains $upstreamStatus)) {
+        $capabilityErrors.Add("patch $($row.file) has unknown upstreamStatus: $upstreamStatus")
+    }
+    $row | Add-Member -NotePropertyName capabilityId -NotePropertyValue $capabilityId -Force
+    $row | Add-Member -NotePropertyName maintenance -NotePropertyValue $maintenance -Force
+    $row | Add-Member -NotePropertyName upstreamStatus -NotePropertyValue $upstreamStatus -Force
+}
+$privateRows = @($rows | Where-Object { $_.capabilityId })
+$privateAdded = [int](($privateRows | Measure-Object -Property added -Sum).Sum)
+$privateRemoved = [int](($privateRows | Measure-Object -Property removed -Sum).Sum)
+$maintenanceBreakdown = [ordered]@{}
+foreach ($category in $maintenanceCategories) {
+    $matched = @($rows | Where-Object { $_.maintenance -eq $category })
+    $maintenanceBreakdown[$category] = [ordered]@{
+        patches = $matched.Count
+        added = [int](($matched | Measure-Object -Property added -Sum).Sum)
+        removed = [int](($matched | Measure-Object -Property removed -Sum).Sum)
+    }
+}
 $addedTotal = [int](($rows | Measure-Object -Property added -Sum).Sum)
 $removedTotal = [int](($rows | Measure-Object -Property removed -Sum).Sum)
 $oiKitCount = @($rows | Where-Object { $_.oiKit }).Count
@@ -135,18 +208,22 @@ if (Test-Path -LiteralPath $BaselinePath) {
     $baseline = [System.IO.File]::ReadAllText($BaselinePath) | ConvertFrom-Json
     $baselineInternal = @($baseline.internalPatchFiles)
     $newInternal = @($rows | Where-Object { $_.internal -and ($baselineInternal -notcontains $_.file) } | ForEach-Object { $_.file })
+    $baselinePrivatePatches = if ($null -ne $baseline.privateInProcessPatches) { [int]$baseline.privateInProcessPatches } else { [int]$baseline.patches }
+    $baselinePrivateAdded = if ($null -ne $baseline.privateInProcessAdded) { [int]$baseline.privateInProcessAdded } else { [int]$baseline.added }
     $comparison = [ordered]@{
         baselineDate = $baseline.date
         patchesDelta = $rows.Count - [int]$baseline.patches
         addedDelta = $addedTotal - [int]$baseline.added
         removedDelta = $removedTotal - [int]$baseline.removed
+        privateInProcessPatchesDelta = $privateRows.Count - $baselinePrivatePatches
+        privateInProcessAddedDelta = $privateAdded - $baselinePrivateAdded
         oiKitDelta = $oiKitCount - [int]$baseline.oiKitPatches
         stateMachineDelta = $stateMachineCount - [int]$baseline.stateMachinePatches
         internalUnionDelta = $internalCount - [int]$baseline.internalUnion
         newInternalPatches = $newInternal
         regression = (
-            $rows.Count -gt [int]$baseline.patches -or
-            $addedTotal -gt [int]$baseline.added -or
+            $privateRows.Count -gt $baselinePrivatePatches -or
+            $privateAdded -gt $baselinePrivateAdded -or
             $internalCount -gt [int]$baseline.internalUnion -or
             $newInternal.Count -gt 0
         )
@@ -159,6 +236,7 @@ $failed = $false
 if ($FailOnRegression) {
     if (-not $comparison) { throw "baseline missing for -FailOnRegression: $BaselinePath" }
     if ($comparison.regression) { $failed = $true }
+    if ($capabilityErrors.Count -gt 0) { $failed = $true }
 }
 if ($exceedsMaxPatches -or $exceedsMaxAdded) { $failed = $true }
 
@@ -168,6 +246,12 @@ $payload = [ordered]@{
     patches = $rows.Count
     added = $addedTotal
     removed = $removedTotal
+    capabilityMapPath = $capabilityMapPath
+    capabilityErrors = @($capabilityErrors)
+    privateInProcessPatches = $privateRows.Count
+    privateInProcessAdded = $privateAdded
+    privateInProcessRemoved = $privateRemoved
+    maintenance = $maintenanceBreakdown
     oiKitPatches = $oiKitCount
     stateMachinePatches = $stateMachineCount
     bothPatches = $bothCount
@@ -203,14 +287,19 @@ if ($Json) {
     )
 } else {
     Write-Output ("patches={0} added={1} removed={2}" -f $rows.Count, $addedTotal, $removedTotal)
+    Write-Output ("private in-process: patches={0} added={1} removed={2}" -f $privateRows.Count, $privateAdded, $privateRemoved)
+    Write-Output ("maintenance: " + (($maintenanceBreakdown.Keys | ForEach-Object { "$_=$($maintenanceBreakdown[$_].patches)" }) -join ' '))
+    foreach ($capabilityError in $capabilityErrors) {
+        Write-Output ("capability map error: {0}" -f $capabilityError)
+    }
     Write-Output ("touches: oi-kit={0} state_machine={1} both={2} internal_union={3} ({4}%)" -f $oiKitCount, $stateMachineCount, $bothCount, $internalCount, $internalPercent)
     Write-Output ("top5 added={0} ({1}% of all added lines)" -f $top5Added, $top5Share)
     foreach ($row in $topRows) {
         Write-Output ("  {0}: +{1}/-{2} [{3}]" -f $row.file, $row.added, $row.removed, $row.layer)
     }
     if ($comparison) {
-        Write-Output ("baseline {0}: patches {1:+0;-0;0}, added {2:+0;-0;0}, removed {3:+0;-0;0}, oi-kit {4:+0;-0;0}, state_machine {5:+0;-0;0}, internal_union {6:+0;-0;0}" -f
-            $comparison.baselineDate, $comparison.patchesDelta, $comparison.addedDelta, $comparison.removedDelta, $comparison.oiKitDelta, $comparison.stateMachineDelta, $comparison.internalUnionDelta)
+        Write-Output ("baseline {0}: patches {1:+0;-0;0}, added {2:+0;-0;0}, removed {3:+0;-0;0}, private_in_process {4:+0;-0;0}, private_added {5:+0;-0;0}, oi-kit {6:+0;-0;0}, state_machine {7:+0;-0;0}, internal_union {8:+0;-0;0}" -f
+            $comparison.baselineDate, $comparison.patchesDelta, $comparison.addedDelta, $comparison.removedDelta, $comparison.privateInProcessPatchesDelta, $comparison.privateInProcessAddedDelta, $comparison.oiKitDelta, $comparison.stateMachineDelta, $comparison.internalUnionDelta)
         if ($newInternal.Count -gt 0) {
             Write-Output ("new internal patches: {0}" -f ($newInternal -join ', '))
         } else {

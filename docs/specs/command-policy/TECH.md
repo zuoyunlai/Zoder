@@ -14,11 +14,13 @@
 
 - 纯函数层解析命令并按段匹配：干净命令从前缀匹配，复合命令在 token 序列中寻找连续子序列（FR-003）。
 - 首 token 取 basename 并在 Windows 下折叠大小写（FR-004）。
+- prompt 与 forbidden 规则在整条命令的任意 token 位置匹配；allow 规则在干净命令下只锚定首 token（FR-011）。复合命令的 allow 仍由“复杂命令不自动放行”守卫转为 prompt。
+- 结构化检查在 `evaluate` 内实现：`git` 后任意位置的 `-c` 配置覆盖、`find` 的 `-exec`/`-execdir`，返回带固定说明的 prompt（FR-012）。
 - 规则合并顺序为内置规则、用户规则、用户学习规则、项目规则、项目学习规则；求值取最严格决策（FR-002）。
+- 项目规则优先 `.zoder/command_rules.yaml`，缺失时回退 `.rustcode/command_rules.yaml`，每次求值读取（FR-013、NFR-001）。
 - 审批检查器在工具级权限之前求值；forbidden 直接拒绝，prompt 在 Auto 模式转拒绝，否则要求审批；allow 仍受工具级拒绝约束（FR-005 至 FR-007）。
 - 学习路径只接受非解释器、非复合命令的前缀，且始终允许时若命中内置 prompt 则不写文件（FR-008）。
 - 规则文件超过上限或读取失败时返回空规则并记录警告，逐条解析失败也跳过（FR-009、NFR-001）。
-- 项目规则每次求值读取，不缓存，保证修改即时生效（NFR-001）。
 - 未选方案：只做整工具权限或只匹配干净前缀；两者都会留下复合命令绕过。
 
 ## 宪法检查
@@ -41,15 +43,15 @@
 
 ## 测试
 
-- `command_policy` 内联测试：前缀匹配、最严格决策、复合命令、引号、非 shell 工具、Windows 路径（FR-002 至 FR-004）。
-- `command_policy_manager` 内联测试：项目规则收紧、坏规则跳过、超限忽略、学习去重、前缀提取（FR-001、FR-008、FR-009）。
+- `command_policy` 内联测试：前缀匹配、最严格决策、复合命令、引号、非 shell 工具、Windows 路径、全位置匹配、allow 锚定、结构化 `git -c` 与 `find -exec`（FR-002 至 FR-004、FR-010 至 FR-012）。
+- `command_policy_manager` 内联测试：项目规则收紧、坏规则跳过、超限忽略、学习去重、前缀提取、`.zoder` 主目录与 `.rustcode` 回退（FR-001、FR-008、FR-009、FR-013）。
 - `permission_inspector` 与 `tool_approval` 内联测试：prompt 转审批、forbidden 拒绝、显式拒绝不被覆盖、Auto 模式拒绝、拒绝原因透传（FR-005 至 FR-007）。
 - `PermissionDialog.test.tsx`、`permission.test.ts`：策略说明渲染与状态保存（FR-005）。
 - `scripts/check-patch-compat.ps1 -Pinned` 与 `scripts/test-goose-patches.ps1`（SC-002）。
 
 ## 回滚
 
-- 移除 `0006-command-policy.patch` 并重建 sidecar，即回到整工具权限。
+- 移除 `0076-command-policy-hardening.patch` 并重建 sidecar，即回到 0006 的行为；移除 0006 即回到整工具权限。
 - 用户与项目规则文件保留但不被读取，可随时删除。
 - 界面策略说明在无原因时自然不渲染，无需数据迁移。
 

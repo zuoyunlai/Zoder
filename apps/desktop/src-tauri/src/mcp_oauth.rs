@@ -160,6 +160,29 @@ struct PendingFlow {
     client_secret: Option<String>,
     token_endpoint: String,
     listener: Option<TcpListener>,
+    /// Audit batch 3: flows the user never finished used to keep their PKCE
+    /// verifier and bound loopback listener alive until the process exited.
+    started_at: std::time::Instant,
+}
+
+/// A flow that was never completed is swept after twice the callback window:
+/// the verifier is dead weight and the bound port is a local resource.
+const PENDING_FLOW_TTL: std::time::Duration =
+    std::time::Duration::from_secs(2 * CALLBACK_TIMEOUT_SECS);
+
+/// Drops expired flows (closing their loopback listeners) before the caller
+/// touches the map.
+fn sweep_expired_flows(map: &mut HashMap<String, PendingFlow>) {
+    let expired: Vec<String> = map
+        .iter()
+        .filter(|(_, flow)| flow.started_at.elapsed() >= PENDING_FLOW_TTL)
+        .map(|(state, _)| state.clone())
+        .collect();
+    for state in expired {
+        if let Some(mut flow) = map.remove(&state) {
+            flow.listener.take();
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -399,6 +422,11 @@ async fn register_client(
         .registration_endpoint
         .as_deref()
         .ok_or_else(|| "授权服务器不支持动态客户端注册".to_string())?;
+    // Audit C11: every other endpoint from the metadata goes through this
+    // check; the registration POST (which carries the redirect_uri) did not.
+    if !valid_endpoint(endpoint) {
+        return Err("注册端点无效".to_string());
+    }
     let response = client
         .post(endpoint)
         .timeout(Duration::from_secs(10))
@@ -631,22 +659,24 @@ pub async fn mcp_oauth_begin(host_id: String, server_id: String) -> Result<AuthS
     if let Some(revocation) = metadata.revocation_endpoint.as_deref() {
         crate::secrets::set_mcp_oauth(&host_id, &server_id, "revocation_endpoint", revocation)?;
     }
-    pending_flows()
+    let mut map = pending_flows()
         .lock()
-        .map_err(|_| "OAuth 状态锁不可用".to_string())?
-        .insert(
-            state.clone(),
-            PendingFlow {
-                host_id,
-                server_id,
-                verifier,
-                redirect_uri: redirect_uri.clone(),
-                client_id,
-                client_secret,
-                token_endpoint: metadata.token_endpoint,
-                listener: Some(listener),
-            },
-        );
+        .map_err(|_| "OAuth 状态锁不可用".to_string())?;
+    sweep_expired_flows(&mut map);
+    map.insert(
+        state.clone(),
+        PendingFlow {
+            host_id,
+            server_id,
+            verifier,
+            redirect_uri: redirect_uri.clone(),
+            client_id,
+            client_secret,
+            token_endpoint: metadata.token_endpoint,
+            listener: Some(listener),
+            started_at: std::time::Instant::now(),
+        },
+    );
     open_browser(&auth_url)?;
     Ok(AuthStart {
         auth_url,
@@ -847,28 +877,6 @@ pub async fn mcp_oauth_refresh(host_id: String, server_id: String) -> Result<OAu
     crate::features::require(crate::features::SHARED_LIBRARY)?;
     refresh_for(&host_id, &server_id).await?;
     status_for(&host_id, &server_id)
-}
-
-/// Returns a usable access token, refreshing first when expired. Long sessions
-/// call this before wiring an HTTP MCP session; a failed refresh reports that
-/// re-authorization is required instead of failing silently.
-#[tauri::command]
-pub async fn mcp_oauth_ensure_token(host_id: String, server_id: String) -> Result<String, String> {
-    crate::features::require(crate::features::SHARED_LIBRARY)?;
-    let token = crate::secrets::get_mcp_oauth(&host_id, &server_id, "token");
-    let refresh = crate::secrets::get_mcp_oauth(&host_id, &server_id, "refresh").is_some();
-    let expires_at = crate::secrets::get_mcp_oauth(&host_id, &server_id, "expires_at")
-        .and_then(|value| value.parse::<u64>().ok());
-    match token
-        .as_deref()
-        .map(|_| token_action(expires_at, refresh, now_secs()))
-    {
-        Some(TokenAction::Usable) => Ok(token.unwrap_or_default()),
-        Some(TokenAction::NeedsRefresh) => {
-            Ok(refresh_for(&host_id, &server_id).await?.access_token)
-        }
-        _ => Err("需要重新授权：令牌已过期或未登录".to_string()),
-    }
 }
 
 #[tauri::command]

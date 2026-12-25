@@ -1,4 +1,22 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { logError } from "./log";
 import { createVersionedStorage } from "./settings/schema";
+
+/**
+ * Synchronizes the Rust-side active workspace root (audit S11). Local file
+ * commands reject a renderer-supplied root that differs from this value; a
+ * failed sync is logged and the command path fails closed on its own.
+ */
+export async function setActiveWorkspace(
+  workspace: string | null,
+): Promise<void> {
+  if (!isTauri()) return;
+  try {
+    await invoke("workspace_set_active", { workspace });
+  } catch (error) {
+    logError("set-active-workspace", error);
+  }
+}
 
 export interface DirEntry {
   name: string;

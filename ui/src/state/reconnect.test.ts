@@ -537,6 +537,7 @@ describe("backend-aware reconnect", () => {
         "restart_backend",
         "snapshot_warm",
         "thread_list",
+        "workspace_set_active",
         "workspace_trust_status",
       ]);
     } finally {

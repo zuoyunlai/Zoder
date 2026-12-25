@@ -1,39 +1,109 @@
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { useT } from "../i18n";
+import {
+  BRIDGE_CAPABILITIES,
+  capabilityStates,
+  readDeepContract,
+  type DeepContractHandshake,
+  type ProtectionState,
+} from "../backendContract";
+import { useAppStore } from "../state/store";
 
-const BRIDGE_LINE =
-  "Zoder 桥：MCP 凭据在桥内解析且不写入日志、方法级审计、按后端隔离的审批路由与 Zoder MCP 授权。";
+export interface ProtectionLine {
+  key: string;
+  items?: string[];
+}
 
 /**
- * Protection scope matrix for the active backend (FR-007). Every backend kind
- * shows what it protects on its own and what the Zoder bridge guarantees —
- * bundled via Zoder's goose patches, external without those patches, and
- * terminal-hosted with structured capabilities degraded.
+ * Protection scope matrix for the active backend (FR-001/FR-003). Every line
+ * is derived from the versioned capability manifest plus the active backend's
+ * `initialize` handshake, so a backend without the declared deep contract can
+ * never be shown as fully protected.
  */
-function protectionLines(kind: string): string[] {
-  if (kind === "bundled") {
-    return [
-      "后端内保护：工作区信任、命令策略、工具输出脱敏与密钥代理（来自 Zoder 的 goose 补丁）。",
-      BRIDGE_LINE,
-    ];
-  }
+/** The three backend kinds shown in the protection matrix (FR-004). */
+export const PROTECTION_MATRIX_KINDS = [
+  { kind: "bundled", label: "goose（内置）" },
+  { kind: "stdio", label: "外部 ACP 后端" },
+  { kind: "terminal", label: "终端托管后端" },
+] as const;
+
+const BRIDGE_TEMPLATE = "桥基线（所有后端）：{items}";
+const FULL_TEMPLATE = "完整（内置 goose 进程内）：{items}";
+const PARTIAL_TEMPLATE = "桥层部分：{items}";
+const UNAVAILABLE_TEMPLATE = "不可用：{items}";
+const NOT_GUARANTEED_BUNDLED =
+  "不保障：未标为完整的项不享有内置 goose 的进程内保证。";
+const NOT_GUARANTEED_EXTERNAL =
+  "不保障：不继承 Zoder 的 goose 深度能力，上述保护需由你自行把关。";
+const NO_DEEP_CONTRACT =
+  "内置 goose 未声明深度契约，深度能力按桥层部分或不可用降级。";
+const TERMINAL_DEGRADED =
+  "终端托管降级：不提供结构化审批卡、能力探测与工具卡，能力层级低于结构化 ACP 后端。";
+const TERMINAL_APPROVAL =
+  "权限与交互提示需在终端视图直接回答，不经过结构化审批。";
+
+export function protectionLines(
+  kind: string,
+  handshake: DeepContractHandshake | null = null,
+  disabled: readonly string[] = [],
+): ProtectionLine[] {
+  const bridgeItems = BRIDGE_CAPABILITIES.map((capability) => capability.label);
+  const states = capabilityStates(kind, handshake, disabled);
+  const byState = (state: ProtectionState) =>
+    states.filter((entry) => entry.state === state).map((entry) => entry.label);
+
+  const lines: ProtectionLine[] = [];
   if (kind === "terminal") {
-    return [
-      "终端托管降级：不提供结构化审批卡、能力探测与工具卡，能力层级低于结构化 ACP 后端。",
-      "权限与交互提示需在终端视图直接回答，不经过结构化审批。",
-    ];
+    lines.push({ key: TERMINAL_DEGRADED }, { key: TERMINAL_APPROVAL });
   }
-  return [
-    "外部后端以当前用户权限运行，不继承 Zoder 的 goose 补丁：工作区信任、命令策略和工具输出脱敏需由你自行把关。",
-    BRIDGE_LINE,
-  ];
+  lines.push({ key: BRIDGE_TEMPLATE, items: bridgeItems });
+
+  const full = byState("full");
+  const partial = byState("partial");
+  const unavailable = byState("unavailable");
+  if (full.length > 0) lines.push({ key: FULL_TEMPLATE, items: full });
+  if (partial.length > 0) lines.push({ key: PARTIAL_TEMPLATE, items: partial });
+  if (unavailable.length > 0) {
+    lines.push({ key: UNAVAILABLE_TEMPLATE, items: unavailable });
+  }
+
+  if (kind === "bundled") {
+    if (!handshake) lines.push({ key: NO_DEEP_CONTRACT });
+    if (partial.length > 0 || unavailable.length > 0) {
+      lines.push({ key: NOT_GUARANTEED_BUNDLED });
+    } else {
+      lines.push({ key: "不保障项：无。" });
+    }
+  } else {
+    lines.push({ key: NOT_GUARANTEED_EXTERNAL });
+  }
+  return lines;
+}
+
+export function formatProtectionLines(
+  lines: ProtectionLine[],
+  t: (text: string, params?: Record<string, string>) => string,
+): string[] {
+  return lines.map((line) => {
+    if (!line.items) return t(line.key);
+    const items = line.items.map((item) => t(item)).join(t("、"));
+    return t(line.key, { items });
+  });
 }
 
 export function BackendProtectionNotice({ kind }: { kind?: string }) {
   const t = useT();
+  const caps = useAppStore(
+    (state) => state.backendInfo?.agentCapabilities ?? null,
+  );
   if (!kind) return null;
+  const handshake = readDeepContract(caps);
   const bundled = kind === "bundled";
-  const Icon = bundled ? ShieldCheck : ShieldAlert;
+  const fullForBundled =
+    bundled && handshake != null && capabilityStates(kind, handshake).every(
+      (entry) => entry.state === "full",
+    );
+  const Icon = fullForBundled ? ShieldCheck : ShieldAlert;
   return (
     <section
       role="note"
@@ -42,9 +112,11 @@ export function BackendProtectionNotice({ kind }: { kind?: string }) {
     >
       <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
       <div className="space-y-0.5">
-        {protectionLines(kind).map((line) => (
-          <p key={line}>{t(line)}</p>
-        ))}
+        {formatProtectionLines(protectionLines(kind, handshake), t).map(
+          (line) => (
+            <p key={line}>{line}</p>
+          ),
+        )}
       </div>
     </section>
   );

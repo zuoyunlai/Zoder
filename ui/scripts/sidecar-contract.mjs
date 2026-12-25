@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 // Nightly smoke test for the sidecar ACP contract.
 //
-// Spawns a real engine binary, waits for its secret-key gated `/ready` probe,
-// then drives `initialize`, `session/new` and `session/load` over the ACP
-// WebSocket. No prompt
+// Spawns a real engine binary, waits for an authenticated readiness probe
+// (the MCP app proxy route, which validates the per-run secret), then drives
+// `initialize`, `session/new` and `session/load` over the ACP WebSocket. No prompt
 // is ever sent, so the check needs no model credentials and no network.
 //
 // Usage: ZODER_ENGINE_BIN=<path to engine binary> npm --prefix ui run test:sidecar-contract
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -75,7 +75,7 @@ function homeEnv(home) {
   };
 }
 
-/** Last socket-table failure, surfaced if the run times out waiting for /ready. */
+/** Last socket-table failure, surfaced if the run times out waiting for readiness. */
 let tableError = "";
 
 /**
@@ -126,13 +126,15 @@ function listeningPorts(pid) {
 }
 
 async function readyPort(port) {
+  // No `/ready` patch: reuse the upstream MCP app proxy shell, which returns
+  // 401 for a wrong secret and a distinctive page only for the real sidecar.
   try {
-    const response = await fetch(`http://127.0.0.1:${port}/ready`, {
-      headers: { "X-Secret-Key": token },
-      signal: AbortSignal.timeout(2_000),
-    });
+    const response = await fetch(
+      `http://127.0.0.1:${port}/mcp-app-proxy?secret=${encodeURIComponent(token)}`,
+      { signal: AbortSignal.timeout(2_000) },
+    );
     if (response.status !== 200) return false;
-    return (await response.text()).includes("ok");
+    return (await response.text()).includes("MCP App Sandbox");
   } catch {
     return false;
   }
@@ -273,13 +275,13 @@ async function main() {
       childExit = { code, signal };
     });
 
-    // 1) Discover the next port the engine listens on and probe /ready.
+    // 1) Discover the next port the engine listens on and probe readiness.
     const deadline = Date.now() + WAIT_MS;
     for (;;) {
       if (childError) throw childError;
       if (childExit) {
         throw new Error(
-          `engine exited before /ready (code=${childExit.code}, signal=${childExit.signal})`,
+          `engine exited before readiness (code=${childExit.code}, signal=${childExit.signal})`,
         );
       }
       const candidates = listeningPorts(child.pid ?? 0);
@@ -292,7 +294,7 @@ async function main() {
       if (port) break;
       if (Date.now() >= deadline) {
         throw new Error(
-          `timed out after ${WAIT_MS} ms waiting for /ready; listening ports: [${
+          `timed out after ${WAIT_MS} ms waiting for readiness; listening ports: [${
             candidates.join(", ") || "none"
           }]${tableError ? `; last socket-table error: ${tableError}` : ""}`,
         );
@@ -332,7 +334,62 @@ async function main() {
         `initialize result is missing agentCapabilities: ${JSON.stringify(initialized)}`,
       );
     }
-    console.log("initialize ok");
+    // The bundled sidecar must declare the same deep contract as the UI
+    // manifest (ADR 0009 / backend-contract FR-002). A missing or stale
+    // declaration would silently degrade every deep capability in the UI.
+    {
+      const manifest = JSON.parse(
+        readFileSync(join(repoRoot, "ui", "src", "backendContract.json"), "utf8"),
+      );
+      const declared = initialized.agentCapabilities?._meta?.zoder?.deepContract;
+      const expected = (manifest.deepCapabilities ?? []).map((entry) => entry.id);
+      const actual = Array.isArray(declared?.capabilities) ? declared.capabilities : [];
+      if (
+        declared?.version !== manifest.contractVersion ||
+        actual.length !== expected.length ||
+        !expected.every((id) => actual.includes(id))
+      ) {
+        throw new Error(
+          `deepContract mismatch: expected version ${manifest.contractVersion} with [${expected.join(", ")}], got ${JSON.stringify(declared)}`,
+        );
+      }
+    }
+    console.log("initialize ok (deepContract declared)");
+
+    // 2b) The app ships its Zoder methodology skills as ordinary files in
+    // `<goose config dir>/skills/<name>/SKILL.md` instead of compiled builtins
+    // (see apps/desktop/src-tauri/src/skill_pack.rs). With GOOSE_PATH_ROOT set
+    // above, the engine's config dir is `<home>/config`, so this proves the
+    // upstream skill discovery still picks up an app-provided skill there. If
+    // an upstream upgrade ever stops scanning config_dir/skills, the bundled
+    // methodology skills would silently disappear from the product.
+    {
+      const skillDir = join(home, "config", "skills", "zoder-contract-skill");
+      mkdirSync(skillDir, { recursive: true });
+      writeFileSync(
+        join(skillDir, "SKILL.md"),
+        "---\nname: zoder-contract-skill\ndescription: Zoder sidecar contract smoke skill\n---\n\nSmoke pack body.\n",
+      );
+      const listed = await rpc(
+        socket,
+        99,
+        "_goose/unstable/sources/list",
+        { type: "skill", projectDir: home, includeProjectSources: false },
+        WAIT_MS,
+      );
+      const found = (listed?.sources ?? []).find(
+        (source) => source.name === "zoder-contract-skill",
+      );
+      if (!found) {
+        throw new Error(
+          "skill in <goose config dir>/skills was not discovered by _goose/unstable/sources/list",
+        );
+      }
+      if (found.global !== true) {
+        throw new Error(`config-dir skill should be global, got global=${found.global}`);
+      }
+    }
+    console.log("config-dir skill discovered ok (global)");
 
     // 3) session/new in the temp home; no prompt follows.
     const session = await rpc(

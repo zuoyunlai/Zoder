@@ -31,21 +31,29 @@ fn is_hex_ref(value: &str) -> bool {
     (4..=40).contains(&value.len()) && value.chars().all(|ch| ch.is_ascii_hexdigit())
 }
 
+/// Deadline for the review package's git reads. The package generation runs on
+/// the UI thread's request path, so a hung git must fail instead of blocking.
+const GIT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
+
 fn run_git_limited(
     workspace: &Path,
     args: &[&str],
     limit: usize,
 ) -> Result<(String, bool), String> {
-    let mut command = crate::platform::quiet_command("git");
+    let mut command = crate::platform::git_command();
     command
         .arg("-C")
         .arg(workspace)
         .args(["-c", "core.quotepath=false", "-c", "core.autocrlf=false"])
         .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_CONFIG_NOSYSTEM", "1");
-    let output = crate::platform::run_command_capped(command, limit, 64 * 1024)
-        .map_err(|error| format!("无法运行 git：{error}"))?;
+        .env("GIT_TERMINAL_PROMPT", "0");
+    let output = crate::platform::run_command_capped(
+        command,
+        limit,
+        64 * 1024,
+        std::time::Instant::now() + GIT_DEADLINE,
+    )
+    .map_err(|error| format!("无法运行 git：{error}"))?;
     if !output.truncated && !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }

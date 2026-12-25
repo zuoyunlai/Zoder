@@ -1,0 +1,70 @@
+﻿diff --git a/crates/goose/src/acp/server.rs b/crates/goose/src/acp/server.rs
+index a302211..1744518 100644
+--- a/crates/goose/src/acp/server.rs
++++ b/crates/goose/src/acp/server.rs
+@@ -417,8 +417,26 @@ fn agent_capabilities_meta() -> Option<Meta> {
+         goose.insert("localInference".to_string(), serde_json::json!({}));
+     }
+ 
++    let mut zoder = serde_json::Map::new();
++    zoder.insert(
++        "deepContract".to_string(),
++        serde_json::json!({
++            "version": "1.0.0",
++            "capabilities": [
++                "workspace-trust",
++                "command-policy",
++                "secret-hygiene",
++                "claude-hooks",
++                "skill-agent-semantics",
++                "acp-extensions",
++                "model-reliability"
++            ]
++        }),
++    );
++
+     let mut meta = serde_json::Map::new();
+     meta.insert("goose".to_string(), serde_json::Value::Object(goose));
++    meta.insert("zoder".to_string(), serde_json::Value::Object(zoder));
+     Some(meta)
+ }
+ 
+@@ -3819,6 +3837,38 @@ print(\"hello, world\")
+         );
+     }
+ 
++    #[test]
++    fn test_agent_capabilities_advertise_zoder_deep_contract() {
++        let meta = agent_capabilities_meta().expect("capabilities meta");
++        let contract = meta
++            .get("zoder")
++            .and_then(|zoder| zoder.get("deepContract"))
++            .expect("zoder deepContract marker");
++        assert_eq!(
++            contract.get("version").and_then(|value| value.as_str()),
++            Some("1.0.0")
++        );
++        let capabilities: Vec<&str> = contract
++            .get("capabilities")
++            .and_then(|value| value.as_array())
++            .expect("capability list")
++            .iter()
++            .filter_map(|value| value.as_str())
++            .collect();
++        assert_eq!(
++            capabilities,
++            vec![
++                "workspace-trust",
++                "command-policy",
++                "secret-hygiene",
++                "claude-hooks",
++                "skill-agent-semantics",
++                "acp-extensions",
++                "model-reliability",
++            ]
++        );
++    }
++
+     #[tokio::test]
+     async fn initialize_stamps_the_protocol_version_goose_implements() {
+         let root = tempfile::tempdir().unwrap();

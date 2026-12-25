@@ -790,8 +790,8 @@ mod tests {
     }
     const ENGINE_HOOK_PATCHES: &str = concat!(
         include_str!("../../../../patches/goose/0009-claude-settings-hooks.patch"),
-        include_str!("../../../../patches/goose/0014-prompt-hooks.patch"),
-        include_str!("../../../../patches/goose/0015-agent-hooks.patch"),
+        include_str!("../../../../patches/goose/0013-claude-hooks-core.patch"),
+        include_str!("../../../../patches/goose/0013-claude-hooks-core.patch"),
     );
 
     fn hooks_fixture(relative: &str) -> PathBuf {

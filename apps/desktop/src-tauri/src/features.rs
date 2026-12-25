@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const FEATURES_FILE: &str = "features.json";
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 const CORRUPT_PREFIX: &str = "features.corrupt-";
 const MAX_BYTES: usize = crate::persist::DEFAULT_MAX_BYTES;
 
@@ -44,13 +44,18 @@ pub const DEFAULTS: [(&str, bool); 16] = [
     (PREVIEW, true),
     (LOCAL_CONTROL, true),
     (TERMINAL, false),
-    (EXTERNAL_BACKEND, false),
+    (EXTERNAL_BACKEND, true),
     (REMOTE_WORKSPACE, false),
-    (MULTI_BACKEND, false),
-    (SHARED_LIBRARY, false),
+    (MULTI_BACKEND, true),
+    (SHARED_LIBRARY, true),
     (ZODER_MCP, false),
     (TERMINAL_BACKEND, false),
 ];
+
+/// Switches whose default flipped from off to on in version 2
+/// (differentiation-visibility FR-002). Version-1 files cannot distinguish an
+/// untouched `false` from an explicit off, so migration adopts the new default.
+const V2_RECOMMENDED: [&str; 3] = [EXTERNAL_BACKEND, MULTI_BACKEND, SHARED_LIBRARY];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,6 +102,13 @@ pub fn load_flags(root: &Path) -> Result<BTreeMap<String, bool>, String> {
     let path = features_path(root);
     match crate::persist::load_json::<FeaturesFile>(&path, MAX_BYTES, CORRUPT_PREFIX)? {
         Some(file) if file.version == VERSION => Ok(merged(&file)),
+        Some(file) if file.version == 1 => {
+            let mut flags = merged(&file);
+            for id in V2_RECOMMENDED {
+                flags.insert(id.to_string(), true);
+            }
+            Ok(flags)
+        }
         Some(file) => Err(format!(
             "{} 的版本 {} 不受支持",
             path.display(),
@@ -165,7 +177,7 @@ pub fn set_flags(
         MAX_BYTES,
         CORRUPT_PREFIX,
         |file| {
-            if file.version != 0 && file.version != VERSION {
+            if file.version != 0 && file.version != 1 && file.version != VERSION {
                 return Err(format!(
                     "{} 的版本 {} 不受支持",
                     path.display(),
@@ -203,6 +215,7 @@ fn should_stop_pooled_runtimes(
 pub fn features_set(
     flags: BTreeMap<String, bool>,
     state: tauri::State<'_, crate::goose::BackendState>,
+    app: tauri::AppHandle,
 ) -> Result<BTreeMap<String, bool>, String> {
     let root = crate::data_root()?;
     let before = load_flags(&root).unwrap_or_else(|_| defaults());
@@ -210,7 +223,45 @@ pub fn features_set(
     if should_stop_pooled_runtimes(&before, &after) {
         crate::bootstrap::stop_pooled_runtimes(&state);
     }
+    stop_services_for_turned_off_flags(&before, &after, &state, &app);
     Ok(after)
+}
+
+/// Kill switches also stop the live services they own: a turned-off flag must
+/// not leave PTYs, SSH children, loopback services or preview tickets running
+/// (audit S4). Best effort: stopping one service never blocks the others.
+fn stop_services_for_turned_off_flags(
+    before: &BTreeMap<String, bool>,
+    after: &BTreeMap<String, bool>,
+    state: &tauri::State<'_, crate::goose::BackendState>,
+    app: &tauri::AppHandle,
+) {
+    use tauri::Manager;
+    let turned_off = |id: &str| {
+        before.get(id).copied().unwrap_or_else(|| default_for(id))
+            && !after.get(id).copied().unwrap_or_else(|| default_for(id))
+    };
+    if turned_off(TERMINAL) {
+        if let Some(terminal) = app.try_state::<crate::terminal::TerminalState>() {
+            let _ = crate::terminal::stop_all_terminals(&terminal);
+        }
+    }
+    if turned_off(REMOTE_WORKSPACE) {
+        if crate::bootstrap::retire_remote_session(state.inner()) {
+            crate::bootstrap::bump_reconnect_epoch(state.inner());
+        }
+        if let Some(sftp) = app.try_state::<crate::remote_fs::SftpState>() {
+            sftp.close_all();
+        }
+    }
+    if turned_off(PREVIEW) {
+        if let Some(preview) = app.try_state::<crate::preview_proxy::PreviewState>() {
+            crate::preview_proxy::clear_preview_state(&preview);
+        }
+    }
+    if turned_off(LOCAL_CONTROL) {
+        let _ = crate::local_control::stop_local_control(app.clone());
+    }
 }
 
 #[cfg(test)]
@@ -235,12 +286,15 @@ mod tests {
     #[test]
     fn defaults_match_ui_and_risky_switches_start_off() {
         let root = temp_root("defaults");
+        // differentiation-visibility FR-002: the recommended differentiation
+        // switches default on so a fresh install can see them.
+        for id in [MULTI_BACKEND, SHARED_LIBRARY, EXTERNAL_BACKEND] {
+            assert!(is_enabled(&root, id), "{id} must default on");
+            assert!(require_enabled(&root, id).is_ok());
+        }
         for id in [
-            MULTI_BACKEND,
-            SHARED_LIBRARY,
             ZODER_MCP,
             TERMINAL_BACKEND,
-            EXTERNAL_BACKEND,
             REMOTE_WORKSPACE,
             TERMINAL,
             LSP_DIAGNOSTICS,
@@ -254,17 +308,36 @@ mod tests {
     }
 
     #[test]
+    fn version_one_files_migrate_the_recommended_switches_on() {
+        let root = temp_root("migrate");
+        fs::write(
+            features_path(&root),
+            br#"{"version":1,"flags":{"ExternalBackend":false,"MultiBackend":false,"SharedLibrary":false,"ZoderMcp":true}}"#,
+        )
+        .unwrap();
+        let flags = load_flags(&root).unwrap();
+        for id in V2_RECOMMENDED {
+            assert_eq!(flags.get(id), Some(&true), "{id}");
+        }
+        assert_eq!(flags.get(ZODER_MCP), Some(&true));
+        // A version-2 explicit false is preserved on the next load.
+        set_flags(&root, BTreeMap::from([(MULTI_BACKEND.to_string(), false)])).unwrap();
+        assert!(!is_enabled(&root, MULTI_BACKEND));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn disabling_multi_backend_or_external_backend_stops_pooled_runtimes() {
         let mut before = defaults();
-        let mut after = before.clone();
-        assert!(!should_stop_pooled_runtimes(&before, &after));
         before.insert(MULTI_BACKEND.to_string(), true);
-        after.insert(MULTI_BACKEND.to_string(), true);
+        before.insert(EXTERNAL_BACKEND.to_string(), true);
+        let mut after = before.clone();
         assert!(!should_stop_pooled_runtimes(&before, &after));
         after.insert(MULTI_BACKEND.to_string(), false);
         assert!(should_stop_pooled_runtimes(&before, &after));
 
         let mut external_before = defaults();
+        external_before.insert(MULTI_BACKEND.to_string(), true);
         external_before.insert(EXTERNAL_BACKEND.to_string(), true);
         let mut external_after = external_before.clone();
         external_after.insert(EXTERNAL_BACKEND.to_string(), false);
@@ -272,7 +345,6 @@ mod tests {
             &external_before,
             &external_after
         ));
-        assert!(!should_stop_pooled_runtimes(&after, &external_after));
     }
 
     #[test]
@@ -305,7 +377,9 @@ mod tests {
         let root = temp_root("corrupt");
         fs::write(features_path(&root), b"{not json").unwrap();
         assert!(load_flags(&root).is_err());
-        assert!(!is_enabled(&root, MULTI_BACKEND));
+        // Corrupt files fall back to the documented defaults: recommended on,
+        // risky/new off.
+        assert!(is_enabled(&root, MULTI_BACKEND));
         assert!(!is_enabled(&root, ZODER_MCP));
         // Loading a corrupt file backs it up and leaves it for inspection.
         assert!(fs::read_dir(&root).unwrap().flatten().any(|entry| entry
@@ -315,7 +389,8 @@ mod tests {
 
         fs::write(features_path(&root), br#"{"version":99,"flags":{}}"#).unwrap();
         assert!(load_flags(&root).is_err());
-        assert!(!is_enabled(&root, MULTI_BACKEND));
+        assert!(is_enabled(&root, MULTI_BACKEND));
+        assert!(!is_enabled(&root, ZODER_MCP));
         fs::remove_dir_all(root).ok();
     }
 
@@ -364,6 +439,14 @@ mod tests {
             cwd: String::new(),
             env_names: vec![],
         };
+        set_flags(
+            &root,
+            BTreeMap::from([
+                (EXTERNAL_BACKEND.to_string(), false),
+                (TERMINAL_BACKEND.to_string(), false),
+            ]),
+        )
+        .unwrap();
         assert!(require_backend_transport(&root, &stdio).is_err());
         assert!(require_backend_transport(&root, &terminal).is_err());
         set_flags(

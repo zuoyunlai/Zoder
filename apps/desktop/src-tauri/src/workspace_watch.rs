@@ -242,6 +242,26 @@ fn run_watch(
         | FILE_NOTIFY_CHANGE_SIZE;
     let change_filter = ChangeFilter::new(&root);
 
+    // Audit C8: the debounce sleep and the callback used to run on this
+    // thread with no directory read pending, so every change landing inside
+    // that window (and inside the callback) was silently lost. Batches are
+    // handed to a drainer thread while the loop re-arms the read immediately;
+    // the kernel queues changes while a batch is being delivered.
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<String>>();
+    {
+        let stop = Arc::clone(&stop);
+        let on_change = on_change;
+        std::thread::spawn(move || {
+            while let Ok(paths) = rx.recv() {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                on_change(paths);
+            }
+        });
+    }
+
     loop {
         if stop.load(Ordering::Relaxed) {
             break;
@@ -317,11 +337,9 @@ fn run_watch(
             continue;
         }
 
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        if stop.load(Ordering::Relaxed) {
-            break;
-        }
-        on_change(paths);
+        // Audit C8: hand the batch off and let the loop re-arm the read at
+        // once; the drainer thread owns the debounce and the callback.
+        let _ = tx.send(paths);
     }
 
     // SAFETY: this is the final cleanup: cancel any outstanding I/O, wait for

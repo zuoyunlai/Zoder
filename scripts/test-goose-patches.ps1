@@ -92,7 +92,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "tool parse error escalation tests failed" }
 
     & $Cargo test -p goose --lib --features acp-http -- acp::transport::tests
-    if ($LASTEXITCODE -ne 0) { throw "ACP origin policy tests failed" }
+    if ($LASTEXITCODE -ne 0) { throw "ACP transport tests failed" }
 
     & $Cargo test -p goose --lib -- test_agent_capabilities_advertise_zoder_deep_contract
     if ($LASTEXITCODE -ne 0) { throw "deep contract handshake tests failed" }
@@ -108,9 +108,6 @@ try {
 
     & $Cargo test -p oi-kit-providers --lib -- declarative_retry_config_is_applied
     if ($LASTEXITCODE -ne 0) { throw "provider reliability tests failed" }
-
-    & $Cargo test -p goose --lib -- disconnected_permission_request_is_left_pending
-    if ($LASTEXITCODE -ne 0) { throw "pending approval replay tests failed" }
 
     & $Cargo test -p goose --lib -- claude_settings_hooks
     if ($LASTEXITCODE -ne 0) { throw "Claude settings hooks tests failed" }

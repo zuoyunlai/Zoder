@@ -126,6 +126,11 @@ const GATED_COMMANDS: &[&str] = &[
     "stop_skill_probe",
     "list_claude_agents",
     "validate_workspace",
+    "workspace_set_active",
+    "prepare_example_workspace",
+    "team_assets_export",
+    "team_assets_import_plan",
+    "team_assets_import_apply",
     "create_workspace",
     "list_workspace_dir",
     "search_workspace_files",
@@ -199,7 +204,6 @@ const GATED_COMMANDS: &[&str] = &[
     "mcp_oauth_complete_paste",
     "mcp_oauth_status",
     "mcp_oauth_refresh",
-    "mcp_oauth_ensure_token",
     "mcp_oauth_sign_out",
     "orchestration_list",
     "orchestration_policy_get",
@@ -228,6 +232,7 @@ const GATED_COMMANDS: &[&str] = &[
     "terminal_backend_stop",
     "terminal_backend_list",
     "terminal_backend_status",
+    "fetch_theme_url",
 ];
 
 fn main() {

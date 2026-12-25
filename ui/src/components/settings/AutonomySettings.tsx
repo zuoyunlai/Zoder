@@ -46,6 +46,7 @@ export function AutonomySettings() {
   const [tools, setTools] = useState<ToolListItem[]>([]);
   const [query, setQuery] = useState("");
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (disabled) return;
@@ -73,8 +74,16 @@ export function AutonomySettings() {
   ) {
     if (entries.length === 0) return;
     setSaving(true);
+    setError(null);
+    const previous = tools;
     try {
       await setToolPermissions(entries);
+    } catch (cause) {
+      // Audit C12: the local rows were already flipped; a failed save used to
+      // fail silently while the panel claimed the stricter level. Restore the
+      // server-known state and surface the failure.
+      setTools(previous);
+      setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setSaving(false);
     }
@@ -199,6 +208,11 @@ export function AutonomySettings() {
           );
         })}
       </ul>
+      {error ? (
+        <p role="alert" className="mt-2 text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
       {filtered.length === 0 ? (
         <p className="text-xs text-muted-foreground">{t("未找到工具")}</p>
       ) : null}

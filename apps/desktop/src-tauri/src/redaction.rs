@@ -27,6 +27,33 @@ pub fn redact(text: &str) -> String {
     redact_with(default_patterns(), text)
 }
 
+/// Cheap pre-filter used by the ACP bridge on every upstream frame to the UI.
+/// A secret token format must be present before the regex pass runs, so the
+/// common plain frame only pays a few `contains` checks (ADR 0008).
+pub fn redact_if_secret(text: &str) -> std::borrow::Cow<'_, str> {
+    const HINTS: [&str; 14] = [
+        "sk-",
+        "AIza",
+        "AKIA",
+        "ASIA",
+        "github_pat_",
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "xox",
+        "xapp-",
+        "_live_",
+        "eyJ",
+    ];
+    if HINTS.iter().any(|hint| text.contains(hint)) {
+        std::borrow::Cow::Owned(redact(text))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
 pub fn redact_with(patterns: &[Regex], text: &str) -> String {
     let mut output = text.to_string();
     for pattern in patterns {
@@ -41,7 +68,7 @@ pub fn redact_with(patterns: &[Regex], text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{redact, redact_with};
+    use super::{redact, redact_if_secret, redact_with};
     use regex::Regex;
 
     const TOKENS: &[&str] = &[
@@ -81,6 +108,20 @@ mod tests {
         let output = redact(&format!("{} and {}", TOKENS[0], TOKENS[4]));
         assert!(!output.contains(TOKENS[0]), "{output}");
         assert!(!output.contains(TOKENS[4]), "{output}");
+    }
+
+    #[test]
+    fn redact_if_secret_only_allocates_for_token_like_input() {
+        let plain = "{\"method\":\"session/update\",\"params\":{\"text\":\"hello\"}}";
+        assert!(matches!(
+            redact_if_secret(plain),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        let secret = format!("{{\"text\":\"{}\"}}", TOKENS[0]);
+        let masked = redact_if_secret(&secret);
+        assert!(matches!(masked, std::borrow::Cow::Owned(_)));
+        assert!(!masked.contains(TOKENS[0]));
+        assert!(masked.contains(&"*".repeat(TOKENS[0].len())));
     }
 
     #[test]

@@ -486,6 +486,9 @@ fn emit_terminal_chunk(
 /// Buffers stderr until a newline and sanitizes each complete line before it
 /// reaches the ring or `terminal://output` (NFR-005). Splitting on bytes keeps a
 /// multi-byte UTF-8 sequence split across reads intact until its line is complete.
+/// A line longer than [`STDERR_TAIL_MAX_BYTES`] is flushed with a truncation
+/// marker instead of growing the buffer without bound (audit C7).
+const STDERR_TAIL_MAX_BYTES: usize = 64 * 1024;
 fn feed_sanitized_stderr(
     raw: &[u8],
     tail: &mut Vec<u8>,
@@ -493,6 +496,20 @@ fn feed_sanitized_stderr(
     sender: &SyncSender<ReaderMessage>,
 ) -> bool {
     tail.extend_from_slice(raw);
+    // Audit C7: a remote program can emit a giant line without any newline;
+    // without a bound the pending buffer grew with the output.
+    if tail.len() >= STDERR_TAIL_MAX_BYTES {
+        let line = std::mem::take(tail);
+        let sanitized = crate::remote_ssh::sanitize_stderr(&String::from_utf8_lossy(&line));
+        if !emit_terminal_chunk(
+            format!("{sanitized}\n[stderr 行过长，已截断]\n").as_bytes(),
+            ring,
+            sender,
+        ) {
+            return false;
+        }
+        return true;
+    }
     while let Some(end) = tail.iter().position(|byte| *byte == b'\n') {
         let line: Vec<u8> = tail.drain(..=end).collect();
         let sanitized = crate::remote_ssh::sanitize_stderr(&String::from_utf8_lossy(&line));
@@ -1247,6 +1264,7 @@ pub fn terminal_start(
     state: State<'_, TerminalState>,
     workspace: String,
 ) -> Result<TerminalInfo, String> {
+    crate::features::require(crate::features::TERMINAL)?;
     // FR-005: this command spawns a *local* PowerShell. Under a declared-remote
     // scope the `workspace` string is a POSIX path, so it must not be canonicalized
     // into a local directory and given a shell -- the same guard the path commands in
@@ -1464,6 +1482,7 @@ pub async fn terminal_start_ssh(
     backend_state: State<'_, crate::goose::BackendState>,
     state: State<'_, TerminalState>,
 ) -> Result<TerminalInfo, String> {
+    crate::features::require(crate::features::TERMINAL)?;
     let command_line = resolve_ssh_terminal(&profile_id, &workspace)?;
     {
         let guard = lock_terminal_map(&state.0)?;
@@ -1620,16 +1639,22 @@ fn drain_all_terminals(guard: &mut HashMap<String, Terminal>) -> Vec<Terminal> {
     guard.drain().map(|(_, terminal)| terminal).collect()
 }
 
-#[tauri::command(async)]
-pub fn terminal_stop_all(state: State<'_, TerminalState>) -> Result<(), String> {
+/// Stops every terminal and bumps the generation so in-flight starts are
+/// rejected. Shared by the command and the Terminal kill switch (audit S4).
+pub(crate) fn stop_all_terminals(state: &TerminalState) -> Result<(), String> {
     let removed = {
-        let mut guard = lock_state(&state)?;
+        let mut guard = lock_terminal_map(&state.0)?;
         let removed = drain_all_terminals(&mut guard);
         state.1.fetch_add(1, Ordering::SeqCst);
         removed
     };
     drop(removed);
     Ok(())
+}
+
+#[tauri::command(async)]
+pub fn terminal_stop_all(state: State<'_, TerminalState>) -> Result<(), String> {
+    stop_all_terminals(&state)
 }
 
 #[tauri::command(async)]
@@ -1692,13 +1717,18 @@ pub fn terminal_restart(
                 return Err("终端未启动".to_string());
             };
             drop(old);
+            // Audit C6: capture the generation before the spawn and re-check
+            // after it, exactly like `terminal_start`; otherwise a
+            // `terminal_stop_all` landing mid-restart leaves a live PTY with
+            // no tab to stop it from.
+            let generation = state.1.load(Ordering::SeqCst);
             let terminal = spawn_for(&app, &id, &root, &command_line, "PowerShell")?;
             let info = terminal.info();
-            let mut guard = lock_terminal_map(&state.0)?;
+            let guard = lock_terminal_map(&state.0)?;
             if guard.len() >= MAX_TERMINALS {
                 return Err("终端数量已达上限".to_string());
             }
-            guard.insert(id, terminal);
+            insert_started_terminal(&state, guard, terminal, generation)?;
             Ok(info)
         }
         RestartTarget::Ssh {
@@ -1714,13 +1744,15 @@ pub fn terminal_restart(
                 return Err("终端未启动".to_string());
             };
             drop(old);
+            // Audit C6: same generation re-check as the local arm above.
+            let generation = state.1.load(Ordering::SeqCst);
             let terminal = spawn_ssh_for(&app, &id, &remote_workspace, &profile_id, &command_line)?;
             let info = terminal.info();
-            let mut guard = lock_terminal_map(&state.0)?;
+            let guard = lock_terminal_map(&state.0)?;
             if guard.len() >= MAX_TERMINALS {
                 return Err("终端数量已达上限".to_string());
             }
-            guard.insert(id, terminal);
+            insert_started_terminal(&state, guard, terminal, generation)?;
             Ok(info)
         }
     }

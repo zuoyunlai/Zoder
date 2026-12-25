@@ -869,6 +869,12 @@ fn diagnose(
     Ok(result)
 }
 
+/// Audit S3: language servers run inside the workspace, so a workspace must
+/// be explicitly trusted before one is spawned for it.
+fn diagnostics_trusted(backend: &crate::goose::BackendState, workspace: &str) -> bool {
+    crate::workspace_trust::is_trusted(&backend.home, workspace)
+}
+
 #[tauri::command]
 pub async fn lsp_diagnostics(
     app: tauri::AppHandle,
@@ -879,6 +885,11 @@ pub async fn lsp_diagnostics(
     force: Option<bool>,
 ) -> Result<DiagnosticsResult, String> {
     crate::workspace_scope::require_local_scope(&backend)?;
+    if !diagnostics_trusted(&backend, &workspace) {
+        // Audit S3: starting rust-analyzer / tsserver inside an untrusted
+        // workspace lets repo config execute code (build.rs, tsconfig plugins).
+        return Ok(unavailable());
+    }
     use tauri::Manager;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<LspState>();

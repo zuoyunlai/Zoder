@@ -13,6 +13,7 @@ export interface PermissionDialogProps {
     description?: string;
     sessionId?: string;
     childThreadName?: string;
+    bridgeNotice?: { reason: string; matched?: string };
   };
   onAllow: (optionId: string) => void;
   onReject: () => void;
@@ -87,9 +88,15 @@ export function PermissionDialog({
     };
   }, []);
 
+  // Audit C13: `permission` is rebuilt on every sync (background approvals,
+  // status notices), and refocusing on object identity yanked the focus back
+  // to "allow once" mid-review. Only a genuinely different request refocuses.
+  const focusKey = permission.sessionId
+    ? `${permission.sessionId}:${permission.options[0]?.optionId ?? ""}`
+    : `${permission.title}:${permission.options[0]?.optionId ?? ""}`;
   useEffect(() => {
     firstAllow.current?.focus();
-  }, [permission]);
+  }, [focusKey]);
 
   return (
     <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-6">
@@ -113,6 +120,19 @@ export function PermissionDialog({
         {permission.childThreadName ? (
           <p className="mt-2 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">
             {t("子线程 {name} 正在请求权限").replace("{name}", permission.childThreadName)}
+          </p>
+        ) : null}
+        {permission.bridgeNotice ? (
+          <p
+            role="note"
+            className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-200"
+          >
+            {permission.bridgeNotice.reason === "destructive-command"
+              ? t(
+                  "桥层提示：该请求命中高危命令模式（{matched}）。请核对命令后再批准；外部后端不继承 Zoder 命令策略。",
+                  { matched: permission.bridgeNotice.matched ?? "—" },
+                )
+              : t("桥层提示：请核对工具请求后再批准。")}
           </p>
         ) : null}
         <p className="mt-2 break-words text-sm text-muted-foreground">
