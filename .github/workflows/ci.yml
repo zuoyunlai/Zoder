@@ -42,7 +42,7 @@ jobs:
         working-directory: ui
         run: npm ci
 
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
         with:
           tool: cargo-deny@0.22.3
 
@@ -82,7 +82,7 @@ jobs:
         with:
           workspaces: 'apps/desktop/src-tauri -> target'
 
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
         with:
           tool: cargo-llvm-cov@0.9.4
 
